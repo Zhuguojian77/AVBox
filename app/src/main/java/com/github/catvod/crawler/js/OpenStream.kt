@@ -1,6 +1,6 @@
 package com.github.catvod.crawler.js
 
-import com.github.avbox.osc.util.AppLog
+import com.zpro.avbox.util.AppLog
 import okhttp3.Call
 import okhttp3.Response
 import okio.Buffer

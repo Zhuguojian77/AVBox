@@ -1,7 +1,7 @@
 package com.github.catvod
 
-import com.github.avbox.osc.server.RemoteServer
-import com.github.avbox.osc.util.AppContextHolder
+import com.zpro.avbox.server.RemoteServer
+import com.zpro.avbox.util.AppContextHolder
 
 class Proxy {
 

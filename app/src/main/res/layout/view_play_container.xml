@@ -9,7 +9,7 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <com.github.avbox.osc.player.danmu.PlayerDanmakuView
+    <com.zpro.avbox.player.danmu.PlayerDanmakuView
         android:id="@+id/danmaku"
         android:layout_width="match_parent"
         android:layout_height="match_parent"

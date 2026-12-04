@@ -2,8 +2,8 @@ package com.github.catvod.crawler.js
 
 import androidx.annotation.Keep
 
-import com.github.avbox.osc.util.KV
-import com.github.avbox.osc.util.AppLog
+import com.zpro.avbox.util.KV
+import com.zpro.avbox.util.AppLog
 import com.whl.quickjs.wrapper.Function
 
 class local {

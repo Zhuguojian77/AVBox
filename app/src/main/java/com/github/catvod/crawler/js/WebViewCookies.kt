@@ -2,8 +2,8 @@ package com.github.catvod.crawler.js
 
 import android.webkit.CookieManager
 
-import com.github.avbox.osc.net.HttpClients
-import com.github.avbox.osc.util.AppLog
+import com.zpro.avbox.net.HttpClients
+import com.zpro.avbox.util.AppLog
 
 import okhttp3.Cookie
 import okhttp3.CookieJar

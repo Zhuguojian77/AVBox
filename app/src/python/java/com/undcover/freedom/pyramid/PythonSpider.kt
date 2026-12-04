@@ -9,8 +9,8 @@ import androidx.media3.common.util.UriUtil
 
 import com.chaquo.python.PyObject
 import com.github.catvod.crawler.Spider
-import com.github.avbox.osc.util.AppLog
-import com.github.avbox.osc.util.RegexUtils
+import com.zpro.avbox.util.AppLog
+import com.zpro.avbox.util.RegexUtils
 
 import org.json.JSONArray
 import org.json.JSONException

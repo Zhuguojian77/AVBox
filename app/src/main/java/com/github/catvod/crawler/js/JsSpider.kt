@@ -5,11 +5,11 @@ import android.text.TextUtils
 import android.util.Base64
 
 import com.github.catvod.crawler.Spider
-import com.github.avbox.osc.io.FileUtils
-import com.github.avbox.osc.net.ProxyHeaderPolicy
-import com.github.avbox.osc.util.AppLog
-import com.github.avbox.osc.util.MD5
-import com.github.avbox.osc.util.RegexUtils
+import com.zpro.avbox.io.FileUtils
+import com.zpro.avbox.net.ProxyHeaderPolicy
+import com.zpro.avbox.util.AppLog
+import com.zpro.avbox.util.MD5
+import com.zpro.avbox.util.RegexUtils
 
 import com.whl.quickjs.wrapper.ContextSetter
 import com.whl.quickjs.wrapper.Function

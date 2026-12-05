@@ -17,6 +17,9 @@
    需要宿主能力一律走端口（`ServerQueryPorts` / `PlaybackPorts` / `ControlManager.onProxyPortReady`）。
 4. **`data` 在依赖图底部**：只依赖 `bean` / `io` / `util` / `event`，不得依赖
    `api` / `base` / `server` / `player` / `sourcedata`。
+4b. **`offline`（离线缓存引擎）只向下依赖**：允许依赖 `data` / `io` / `util` / `bean` / `sourcedata`，
+   不得被 `data` / `player.core` / `server` 反向依赖（`player` 只允许用它的只读播放索引 `OfflinePlayback`）。
+
 5. **Composable 只渲染**：不得 import `api` / `base` / `data` / `sourcedata` / `net`
    （`*ViewModel` 与 `AppBootstrap` 除外）—— 数据由 ViewModel 暴露为 state。
    门禁只判定 `@Composable` 文件；Activity 与 ViewModel 不在判定域（VM → Repository / ApiConfig
@@ -53,6 +56,11 @@ python .tools/playstate_gate.py     # PlayState 单一真源
 python .tools/i18n_gate.py          # ui 层硬闸门须 0 处
 ```
 
+**改了离线缓存（`offline/` 包、`OfflineMediaMerger`、`OfflineTaskManager`）额外必做**：
+`MediaMuxer` 写坏不会报错，构建与单测**都发现不了**，必须真机确认产物可播。
+不变量与判据见 `skill/avbox-mobile-ui-spec.md` §6.23，日志与症状对照见
+`skill/avbox-offline-cache-troubleshooting.md`。
+
 ## 红线
 
 - **小修改禁止跑测试**
@@ -64,3 +72,9 @@ python .tools/i18n_gate.py          # ui 层硬闸门须 0 处
   改签名会表现为“启动正常、点开某个源才崩”。细则见 `skill/avbox-kotlin-migration-spec.md` §3.2。
 - **裁剪依赖前先读 `skill/avbox-mobile-ui-spec.md` §6.3**：动态加载的爬虫 jar 需要宿主提供。
   gson / okhttp / zxing，静态引用为 0 也不代表能删。
+- **改离线缓存前先读 `skill/avbox-mobile-ui-spec.md` §6.23 的「关键不变量」**。其中三条由真机缺陷得出，
+  违反会**静默**产出坏数据（构建与单测都发现不了）：
+  ①MP4 转封装必须按 `extractor.sampleTrackIndex` **交错**写入 —— 按轨道逐条写会产出「有体积、不报错、
+  打不开」的文件，`MediaMuxer` 不校验时间戳单调性；②产物必须回读自检（`OfflineMediaProbe`），
+  **muxer 的返回值不是可信信号**；③`downloadedBytes` 必须节流落库（3s），只在暂停/完成写会让
+  「大小/占用」全程不动而进度条照走（`live` 与 DB 是两条通道，别混用）。

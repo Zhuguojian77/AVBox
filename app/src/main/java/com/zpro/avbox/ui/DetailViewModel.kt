@@ -11,6 +11,10 @@ import com.zpro.avbox.bean.AbsXml
 import com.zpro.avbox.bean.Movie
 import com.zpro.avbox.bean.VodInfo
 import com.zpro.avbox.data.AppGraph
+import com.zpro.avbox.data.OfflineEpisode
+import com.zpro.avbox.offline.OfflineNetwork
+import com.zpro.avbox.offline.OfflineNotice
+import com.zpro.avbox.offline.OfflineTaskManager
 import com.zpro.avbox.data.EpisodeTotals
 import com.zpro.avbox.data.HistoryWriter
 import com.zpro.avbox.data.VodFollow
@@ -293,6 +297,14 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     val sourcesSearching = _sourcesSearching.asStateFlow()
     private val _episodeSheet = MutableStateFlow(false)
     val episodeSheet = _episodeSheet.asStateFlow()
+    private val _offlineSheet = MutableStateFlow(false)
+    val offlineSheet = _offlineSheet.asStateFlow()
+    private val _offlineNotice = MutableStateFlow(false)
+    val offlineNotice = _offlineNotice.asStateFlow()
+    private val _offlineCachedIndices = MutableStateFlow<Set<Int>>(emptySet())
+    val offlineCachedIndices = _offlineCachedIndices.asStateFlow()
+    private val _offlineQueueCount = MutableStateFlow(0)
+    val offlineQueueCount = _offlineQueueCount.asStateFlow()
     private val _toastEvent = MutableSharedFlow<String>(
         extraBufferCapacity = 1,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -375,6 +387,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         }
         observeUiEvents()
         observeEngineState()
+        observeOfflineRepository()
     }
 
     private var engineStateJob: Job? = null
@@ -524,13 +537,20 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     }
 
     private fun commitVodInfo(info: VodInfo) {
+        val lineChanged = info.playFlag != vodInfo?.playFlag || info.id != vodInfo?.id
         vodInfo = info
         _vodUi.update { it?.copy(info = info, rev = it.rev + 1) }
+        if (lineChanged) {
+            _offlineCachedIndices.value = emptySet()
+            observeOfflineIndices()
+        }
     }
 
     private fun publishVodInfo(info: VodInfo?) {
         vodInfo = info
         _vodUi.value = info?.let { VodUiSnapshot(0, it) }
+        _offlineCachedIndices.value = emptySet()
+        observeOfflineIndices()
     }
 
     internal fun onPlayRequested(entry: DetailPlaybackEntry) {
@@ -593,6 +613,121 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     fun dismissEpisodeSheet() {
         _episodeSheet.value = false
         sendCommand(PlaybackCommand.SetEpisodeSheetOpen(false))
+    }
+
+    // ---- 离线缓存 ----
+
+    fun openOfflineSheet() {
+        if (vodInfo?.seriesMap?.get(vodInfo?.playFlag).isNullOrEmpty()) {
+            _toastEvent.tryEmit(str(R.string.detail_no_playable_content))
+            return
+        }
+        if (!OfflineNotice.accepted()) {
+            _offlineNotice.value = true
+            return
+        }
+        _offlineSheet.value = true
+    }
+
+    fun closeOfflineSheet() {
+        _offlineSheet.value = false
+    }
+
+    fun acceptOfflineNotice() {
+        OfflineNotice.accept()
+        _offlineNotice.value = false
+        _offlineSheet.value = true
+    }
+
+    fun dismissOfflineNotice() {
+        _offlineNotice.value = false
+    }
+
+    /** 当前线路已缓存完成的集下标（弹层里显示为不可选）。 */
+    private fun observeOfflineIndices() {
+        if (vodId.isEmpty()) {
+            _offlineCachedIndices.value = emptySet()
+            _offlineQueueCount.value = 0
+            return
+        }
+        val cached = offlineEpisodes.value
+        _offlineCachedIndices.value = cached
+            .filter {
+                it.sourceKey == sourceKey && it.vodId == vodId && it.flag == vodInfo?.playFlag &&
+                    it.status == OfflineEpisode.STATUS_DONE
+            }
+            .map { it.episodeIndex }
+            .toSet()
+        _offlineQueueCount.value = cached.count {
+            it.sourceKey == sourceKey && it.vodId == vodId &&
+                it.status != OfflineEpisode.STATUS_DONE
+        }
+    }
+
+    /** 离线缓存全集快照：订阅一次，随下载完成/删除自动更新弹层状态。 */
+    private val offlineEpisodes = MutableStateFlow<List<OfflineEpisode>>(emptyList())
+
+    private fun observeOfflineRepository() {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                AppGraph.offlineRepository.observeAllEpisodes().collect { episodes ->
+                    withContext(Dispatchers.Main) {
+                        offlineEpisodes.value = episodes
+                        observeOfflineIndices()
+                    }
+                }
+            } catch (th: Throwable) {
+                AppLog.e("DetailViewModel", th)
+            }
+        }
+    }
+
+    /** 批量入队当前线路的若干集。 */
+    fun enqueueOfflineDownload(indices: Collection<Int>) {
+        val info = vodInfo ?: return
+        val flag = info.playFlag
+        val list = info.seriesMap?.get(flag).orEmpty()
+        if (list.isEmpty() || indices.isEmpty()) return
+        if (OfflineNotice.wifiOnly() && !OfflineNetwork.isWifiConnected(AppContextHolder.context())) {
+            _toastEvent.tryEmit(str(R.string.offline_wifi_required))
+            return
+        }
+        val key = sourceKey
+        val id = vodId
+        val name = info.name
+        val pic = info.pic
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = AppGraph.offlineRepository.allEpisodes()
+                .filter { it.sourceKey == key && it.vodId == id && it.flag == flag }
+                .associateBy { it.episodeIndex }
+            val now = System.currentTimeMillis()
+            val targets = indices.distinct().sorted().mapNotNull { index ->
+                val series = list.getOrNull(index) ?: return@mapNotNull null
+                if (existing[index]?.status == OfflineEpisode.STATUS_DONE) return@mapNotNull null
+                OfflineNotice.buildEpisode(
+                    sourceKey = key,
+                    vodId = id,
+                    vodName = name,
+                    vodPic = pic,
+                    flag = flag,
+                    episodeIndex = index,
+                    episodeName = series.name,
+                    rawUrl = series.url,
+                    existing = existing[index],
+                    now = now,
+                )
+            }
+            withContext(Dispatchers.Main) {
+                if (targets.isEmpty()) {
+                    _toastEvent.tryEmit(str(R.string.offline_already_cached))
+                    return@withContext
+                }
+                OfflineTaskManager.enqueue(targets)
+                _offlineSheet.value = false
+                _toastEvent.tryEmit(str(R.string.offline_enqueued, targets.size))
+                observeOfflineIndices()
+            }
+        }
     }
 
     private fun retryDetailOnce(reason: String): Boolean {

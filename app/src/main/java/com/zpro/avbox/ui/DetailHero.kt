@@ -2,6 +2,7 @@ package com.zpro.avbox.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -82,14 +83,14 @@ import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import com.zpro.avbox.R
 import com.zpro.avbox.ui.player.PLAYER_PRESS_SCALE
-import com.zpro.avbox.ui.player.playerPressEffect
+import com.zpro.avbox.ui.components.AVBoxOptionMenu
 import com.zpro.avbox.ui.components.HeroImageSizes
 import com.zpro.avbox.ui.components.ImagePalette
 import com.zpro.avbox.ui.components.LocalTopBarGlassBackdrop
 import com.zpro.avbox.ui.components.PosterSize
-import com.zpro.avbox.ui.components.PressMorphButtonShapes
 import com.zpro.avbox.ui.components.TopBarActionBox
 import com.zpro.avbox.ui.components.VodPoster
+import com.zpro.avbox.ui.components.glassTopBarSurface
 import com.zpro.avbox.ui.components.isRatingNote
 import com.zpro.avbox.ui.components.pressScale
 import com.zpro.avbox.ui.components.rememberHeroImageSizes
@@ -98,8 +99,6 @@ import com.zpro.avbox.ui.components.tmdbUrlOf
 import com.zpro.avbox.ui.page.TmdbPosterStyle
 import com.zpro.avbox.ui.theme.AppThemeState
 import com.zpro.avbox.util.TmdbImages
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import java.util.Locale
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
@@ -157,13 +156,26 @@ private val HeroPlayCapsuleMinWidth = 180.dp
 
 private val HeroPlayCapsuleHorizontalPadding = 32.dp
 
-private val HeroCircleButtonSize = 50.dp
+private val HeroCircleButtonSize = 40.dp
 
-private val HeroCircleButtonSpacing = 24.dp
+private val HeroCircleIconSize = 22.dp
+
+private val HeroCircleButtonSpacing = 16.dp
 
 private val HeroActionSpacing = 16.dp
 
-private val HeroButtonRowSpacing = 16.dp
+private val HeroButtonRowSpacing = 12.dp
+
+private val DetailSourcePillHeight = 36.dp
+
+private val DetailSourcePillHorizontalPadding = 12.dp
+
+private val DetailSourcePillIconSize = 18.dp
+
+private val DetailSourcePillMaxTextWidth = 96.dp
+
+/** 玻璃药丸形状：连续胶囊，与顶部按钮同一族。 */
+private val ContinuousCapsule = RoundedCornerShape(percent = 50)
 
 private val HeroLogoHeight = 84.dp
 
@@ -191,7 +203,8 @@ internal fun DetailTopScrim(modifier: Modifier = Modifier, alpha: Float = 1f) {
             .background(
                 Brush.verticalGradient(
                     0f to Color.Black.copy(alpha = DetailTopScrimAlpha * alpha.coerceIn(0f, 1f)),
-                    1f to Color.Transparent,
+                    // 用同色的 0 alpha 收尾，别用 `Color.Transparent`（透明黑会让插值偏灰）
+                    1f to Color.Black.copy(alpha = 0f),
                 ),
             ),
     )
@@ -211,10 +224,10 @@ internal fun DetailHero(
     followed: Boolean,
     onPosterPic: (String) -> Unit,
     onSeed: (Int?) -> Unit,
-    onBack: () -> Unit,
     onPlay: () -> Unit,
     onMusic: () -> Unit,
     onCast: () -> Unit,
+    onDownload: () -> Unit,
     onCollect: () -> Unit,
     onFollow: () -> Unit,
     vm: DetailViewModel,
@@ -222,7 +235,6 @@ internal fun DetailHero(
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
-    val glassBackdrop = rememberLayerBackdrop(onDraw = { drawContent() })
     val circleColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = HeroCircleAlpha)
     val detail = rememberTmdbDetail(vm, title, altTitle, year)
     val ratingText = detail?.rating
@@ -259,12 +271,6 @@ internal fun DetailHero(
                 .heightIn(min = configuration.screenHeightDp.dp)
                 .clipToBounds(),
         ) {
-            DetailHeroTopActions(
-                collected = collected,
-                onBack = onBack,
-                onCollect = onCollect,
-                fallbackColor = circleColor,
-            )
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -293,8 +299,11 @@ internal fun DetailHero(
                     onToggleDescription = { descriptionExpanded = !descriptionExpanded },
                     onPlay = onPlay,
                     followed = followed,
+                    collected = collected,
+                    onCollect = onCollect,
                     onMusic = onMusic,
                     onCast = onCast,
+                    onDownload = onDownload,
                     onFollow = onFollow,
                     captionColor = captionColor,
                     flat = true,
@@ -327,31 +336,24 @@ internal fun DetailHero(
                         )
                     },
             ) {
-                Box(modifier = Modifier.fillMaxSize().layerBackdrop(glassBackdrop)) {
-                    DetailHeroPoster(
-                        vm = vm,
-                        title = title,
-                        altTitle = altTitle,
-                        picture = picture,
-                        year = year,
-                        onImage = { image ->
-                            scope.launch {
-                                val seed = withContext(Dispatchers.Default) { ImagePalette.seedOf(image) }
-                                onSeed(seed)
-                            }
-                        },
-                        onBackdropPic = onPosterPic,
-                        paused = rollPaused,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-            }
-            CompositionLocalProvider(LocalTopBarGlassBackdrop provides glassBackdrop) {
-                DetailHeroTopActions(
-                    collected = collected,
-                    onBack = onBack,
-                    onCollect = onCollect,
-                    fallbackColor = circleColor,
+                // 采样层统一由 DetailScreen 负责（它把 pageBackdrop 挂在海报层上）。
+                // 这里不要再挂自己的 layerBackdrop：重复录制同一份内容，
+                // 且若把玻璃按钮也框进去会自采样递归。
+                DetailHeroPoster(
+                    vm = vm,
+                    title = title,
+                    altTitle = altTitle,
+                    picture = picture,
+                    year = year,
+                    onImage = { image ->
+                        scope.launch {
+                            val seed = withContext(Dispatchers.Default) { ImagePalette.seedOf(image) }
+                            onSeed(seed)
+                        }
+                    },
+                    onBackdropPic = onPosterPic,
+                    paused = rollPaused,
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
             Column(
@@ -383,8 +385,11 @@ internal fun DetailHero(
             onToggleDescription = { descriptionExpanded = !descriptionExpanded },
             onPlay = onPlay,
             followed = followed,
+            collected = collected,
+            onCollect = onCollect,
             onMusic = onMusic,
             onCast = onCast,
+            onDownload = onDownload,
             onFollow = onFollow,
             captionColor = captionColor,
             modifier = Modifier.padding(
@@ -397,11 +402,22 @@ internal fun DetailHero(
     }
 }
 
+/**
+ * 详情页顶部吸顶栏。
+ *
+ * 只保留**返回**与**换源**两个动作：收藏下移到播放按钮下方的操作栏（`DetailActionRow`），
+ * 片源不再占一整个横向列表（`SourceSection`），改为这里的下拉面板 —— UI 复用
+ * `AVBoxOptionMenu`（与设置页「默认启动页」点开的那套一致）。
+ *
+ * 吸顶：外层由 `DetailScreen` 的 `DetailStickyTopBar` 负责常驻与滚动进度，
+ * 本函数只管内容与玻璃底。
+ */
 @Composable
-private fun DetailHeroTopActions(
-    collected: Boolean,
+internal fun DetailHeroTopActions(
+    currentSourceName: String?,
+    sourceNames: List<String>,
+    onSelectSource: (Int) -> Unit,
     onBack: () -> Unit,
-    onCollect: () -> Unit,
     fallbackColor: Color,
 ) {
     Row(
@@ -418,18 +434,69 @@ private fun DetailHeroTopActions(
             fallbackColor = fallbackColor,
         )
         Spacer(Modifier.weight(1f))
-        TopBarActionBox(
-            iconRes = if (collected) R.drawable.ic_tab_collect_filled else R.drawable.ic_tab_collect,
-            contentDescription = stringResource(
-                if (collected) R.string.detail_uncollect else R.string.detail_collect,
-            ),
-            onClick = onCollect,
+        SourceSwitchAction(
+            currentSourceName = currentSourceName,
+            sourceNames = sourceNames,
+            onSelect = onSelectSource,
             fallbackColor = fallbackColor,
-            tint = if (collected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+/**
+ * 换源按钮：图标 + 当前源名，点开是设置页同款单选面板。
+ *
+ * 只有 1 个源（或无其它候选）时不弹面板，直接忽略点击 —— 避免点了出现只有一个「当前源」的空面板。
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun SourceSwitchAction(
+    currentSourceName: String?,
+    sourceNames: List<String>,
+    onSelect: (Int) -> Unit,
+    fallbackColor: Color,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    // 菜单锚点必须就是按钮本身：早先把 `Row(按钮)` 和 `Box(菜单)` 写成兄弟节点，
+    // 外层 `Row` 会把它们当成两个子项横向排开，菜单锚点落在按钮**右侧**，
+    // 弹出时正好盖住按钮。用 Box 包起来，锚点 = 按钮区域，菜单自然落在下方。
+    Box {
+        Row(
+            modifier = Modifier
+                .height(DetailSourcePillHeight)
+                .glassTopBarSurface(ContinuousCapsule, fallbackColor)
+                .clickable { expanded = true }
+                .padding(horizontal = DetailSourcePillHorizontalPadding),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_detail_switch_source),
+                contentDescription = stringResource(R.string.detail_switch_source),
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(DetailSourcePillIconSize),
+            )
+            if (!currentSourceName.isNullOrEmpty()) {
+                Text(
+                    text = currentSourceName,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .padding(start = 6.dp)
+                        .widthIn(max = DetailSourcePillMaxTextWidth),
+                )
+            }
+        }
+        AVBoxOptionMenu(
+            expanded = expanded,
+            options = sourceNames,
+            selectedIndex = sourceNames.indexOf(currentSourceName),
+            onSelect = { index ->
+                expanded = false
+                onSelect(index)
             },
+            onDismissRequest = { expanded = false },
         )
     }
 }
@@ -444,8 +511,11 @@ private fun DetailHeroInfoBlock(
     onToggleDescription: () -> Unit,
     onPlay: () -> Unit,
     followed: Boolean,
+    collected: Boolean,
+    onCollect: () -> Unit,
     onMusic: () -> Unit,
     onCast: () -> Unit,
+    onDownload: () -> Unit,
     onFollow: () -> Unit,
     captionColor: Color,
     flat: Boolean = false,
@@ -471,35 +541,47 @@ private fun DetailHeroInfoBlock(
             )
         }
         val playInteraction = remember { MutableInteractionSource() }
-        Button(
-            onClick = onPlay,
+        // 玻璃播放按钮：原来是实心 primary 胶囊，和顶部按钮的毛玻璃语言不一致
+        Box(
             modifier = Modifier
                 .padding(top = HeroActionSpacing)
                 .widthIn(min = HeroPlayCapsuleMinWidth)
                 .height(HeroPlayCapsuleHeight)
-                .pressScale(playInteraction, PLAYER_PRESS_SCALE),
-            shapes = PressMorphButtonShapes,
-            contentPadding = PaddingValues(horizontal = HeroPlayCapsuleHorizontalPadding),
-            interactionSource = playInteraction,
+                .pressScale(playInteraction, PLAYER_PRESS_SCALE)
+                .glassTopBarSurface(ContinuousCapsule, MaterialTheme.colorScheme.primaryContainer)
+                .clickable(
+                    interactionSource = playInteraction,
+                    indication = null,
+                    onClick = onPlay,
+                ),
+            contentAlignment = Alignment.Center,
         ) {
-            Image(
-                painter = painterResource(R.drawable.player_ic_play),
-                contentDescription = null,
-                colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onPrimary),
-                modifier = Modifier.size(22.dp),
-            )
-            Text(
-                text = stringResource(R.string.common_play),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.padding(start = 6.dp),
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = HeroPlayCapsuleHorizontalPadding),
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.player_ic_play),
+                    contentDescription = null,
+                    colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onPrimaryContainer),
+                    modifier = Modifier.size(22.dp),
+                )
+                Text(
+                    text = stringResource(R.string.common_play),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(start = 6.dp),
+                )
+            }
         }
         DetailActionRow(
             followed = followed,
+            collected = collected,
             onMusic = onMusic,
             onCast = onCast,
+            onDownload = onDownload,
+            onCollect = onCollect,
             onFollow = onFollow,
             modifier = Modifier.padding(top = HeroButtonRowSpacing),
         )
@@ -509,8 +591,11 @@ private fun DetailHeroInfoBlock(
 @Composable
 internal fun DetailActionRow(
     followed: Boolean,
+    collected: Boolean,
     onMusic: () -> Unit,
     onCast: () -> Unit,
+    onDownload: () -> Unit,
+    onCollect: () -> Unit,
     onFollow: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -532,6 +617,20 @@ internal fun DetailActionRow(
             onClick = onCast,
         )
         HeroCircleButton(
+            iconRes = R.drawable.ic_play_cache,
+            contentDescription = stringResource(R.string.offline_download_title),
+            selected = false,
+            onClick = onDownload,
+        )
+        HeroCircleButton(
+            iconRes = if (collected) R.drawable.ic_tab_collect_filled else R.drawable.ic_tab_collect,
+            contentDescription = stringResource(
+                if (collected) R.string.detail_uncollect else R.string.detail_collect,
+            ),
+            selected = collected,
+            onClick = onCollect,
+        )
+        HeroCircleButton(
             iconRes = R.drawable.ic_tab_following,
             contentDescription = stringResource(R.string.tab_following),
             selected = followed,
@@ -547,18 +646,23 @@ private fun HeroCircleButton(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    // 只去掉白色底板，按下仍要有反馈：圆形 ink 涟漪 + 轻微缩放。
+    // clip(CircleShape) 必须在 clickable 之前，否则涟漪被裁成方的；
+    // 共享一个 interactionSource，涟漪与缩放由同一次按压驱动。
+    val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
             .size(HeroCircleButtonSize)
-            .playerPressEffect(onTap = onClick)
-            .detailGlass(CircleShape),
+            .clip(CircleShape)
+            .clickable(interactionSource = interaction, indication = LocalIndication.current, onClick = onClick)
+            .pressScale(interaction, PLAYER_PRESS_SCALE),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             painter = painterResource(iconRes),
             contentDescription = contentDescription,
-            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(24.dp),
+            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(HeroCircleIconSize),
         )
     }
 }

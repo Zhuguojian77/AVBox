@@ -40,6 +40,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.zpro.avbox.BuildConfig
 import com.zpro.avbox.R
 import com.zpro.avbox.io.FileUtils
 import com.zpro.avbox.net.HttpClients
@@ -57,6 +58,7 @@ import com.zpro.avbox.ui.components.SettingsGroup
 import com.zpro.avbox.ui.components.SettingsOptionMenuRow
 import com.zpro.avbox.ui.components.SettingsRow
 import com.zpro.avbox.ui.settings.UiSettingsState
+import com.zpro.avbox.util.DebugLogExporter
 import com.zpro.avbox.util.DefaultConfig
 import com.zpro.avbox.util.HistoryHelper
 import com.zpro.avbox.util.SearchSettingsState
@@ -309,6 +311,25 @@ fun SettingsPage(
                     )
                 }
 
+                if (BuildConfig.DEBUG) {
+                    SettingsCard(SettingsCardPosition.MIDDLE) {
+                        SettingsRow(
+                            title = stringResource(R.string.settings_export_log),
+                            subtitle = stringResource(R.string.settings_export_log_subtitle),
+                            iconRes = R.drawable.ic_file_choose,
+                            onClick = {
+                                if (!DebugLogExporter.share(context)) {
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.settings_export_log_empty),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
+                        )
+                    }
+                }
+
                 SettingsCard(SettingsCardPosition.LAST) {
                     SettingsRow(
                         title = stringResource(R.string.settings_github),
@@ -359,7 +380,7 @@ private fun AboutSheet(versionName: String, onDismiss: () -> Unit) {
 
 private const val AboutSheetHeightFraction = 0.6f
 
-private const val GITHUB_REPO_URL = "https://github.com/XiaochangXu/AVBox"
+private const val GITHUB_REPO_URL = "https://github.com/Zhuguojian77/AVBox"
 
 private fun openExternalUrl(context: Context, url: String) {
     try {

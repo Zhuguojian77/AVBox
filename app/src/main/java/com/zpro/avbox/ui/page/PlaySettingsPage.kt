@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.zpro.avbox.R
+import com.zpro.avbox.offline.OfflineNotice
 import com.zpro.avbox.player.BasePlayerView
 import com.zpro.avbox.player.PlaybackService
 import com.zpro.avbox.player.controller.PlayerTextFormat
@@ -50,6 +51,7 @@ fun PlaySettingsScreen(onNavigateBack: () -> Unit) {
     var showPrewarmWarning by remember { mutableStateOf(false) }
     var sliderPreloadDuration by remember(config.preloadDuration) { mutableStateOf(config.preloadDuration) }
     var sliderCacheSize by remember(config.exoCacheSizeMb) { mutableStateOf(config.exoCacheSizeMb) }
+    var offlineWifiOnly by remember { mutableStateOf(OfflineNotice.wifiOnly()) }
 
     val listState = rememberScrollState()
     AppTopBarScaffold(
@@ -240,7 +242,7 @@ fun PlaySettingsScreen(onNavigateBack: () -> Unit) {
                         onCheckedChange = { PlaybackSettingsState.playCache = it },
                     )
                 }
-                SettingsCard(SettingsCardPosition.LAST) {
+                SettingsCard(SettingsCardPosition.MIDDLE) {
                     SettingsSliderRow(
                         title = stringResource(R.string.preload_cache_size),
                         leadingIconRes = R.drawable.ic_cache_size,
@@ -253,6 +255,18 @@ fun PlaySettingsScreen(onNavigateBack: () -> Unit) {
                             if (sliderCacheSize != config.exoCacheSizeMb) {
                                 PlaybackSettingsState.exoCacheSizeMb = sliderCacheSize
                             }
+                        },
+                    )
+                }
+                SettingsCard(SettingsCardPosition.LAST) {
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.offline_wifi_only),
+                        leadingIconRes = R.drawable.ic_tab_offline,
+                        subtitle = stringResource(R.string.offline_wifi_only_subtitle),
+                        checked = offlineWifiOnly,
+                        onCheckedChange = {
+                            offlineWifiOnly = it
+                            OfflineNotice.setWifiOnly(it)
                         },
                     )
                 }

@@ -130,4 +130,7 @@ object KVKeys {
     const val TMDB_IMAGE_BASE = "tmdb_image_base"
     const val TMDB_API_BASE_DEFAULT = "https://api.tmdb.org"
     const val TMDB_IMAGE_BASE_DEFAULT = "https://images.tmdb.org/t/p"
+    const val OFFLINE_WIFI_ONLY = "offline_wifi_only"
+    const val OFFLINE_WIFI_ONLY_DEFAULT = true
+    const val OFFLINE_NOTICE_ACCEPTED = "offline_notice_accepted"
 }

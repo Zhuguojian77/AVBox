@@ -356,18 +356,31 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
 
     fun beginCastWait() {
         cancelCastWait()
+        // 从点了投屏到拿到地址要解析（最长 CAST_URL_WAIT_MS），这段空窗期先给个 loading
+        setCastPreparing(true)
         castWaitJob = scope.launch {
-            withTimeoutOrNull(CAST_URL_WAIT_MS) {
+            val url = withTimeoutOrNull(CAST_URL_WAIT_MS) {
                 scheduler.webPlayUrlFlow.first { !it.isNullOrEmpty() }
             }
             endCastPrepare()
+            setCastPreparing(false)
+            if (url.isNullOrEmpty()) {
+                // 超时没拿到地址：别静默什么都不发生，明确告诉用户
+                Toast.makeText(hostContext, hostContext.getString(R.string.toast_no_cast_url), Toast.LENGTH_SHORT).show()
+                return@launch
+            }
             showCast()
         }
+    }
+
+    fun setCastPreparing(value: Boolean) {
+        overlays.setCastPreparing(value)
     }
 
     fun cancelCastWait() {
         castWaitJob?.cancel()
         castWaitJob = null
+        setCastPreparing(false)
     }
 
     fun clearCastAbort() {

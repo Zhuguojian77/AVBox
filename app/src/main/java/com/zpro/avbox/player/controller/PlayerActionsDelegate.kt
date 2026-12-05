@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import com.zpro.avbox.R
 import com.zpro.avbox.api.ApiConfig
 import com.zpro.avbox.bean.ParseBean
+import com.zpro.avbox.offline.OfflinePlayback
 import com.zpro.avbox.player.ExoPlayer
 import com.zpro.avbox.player.state.LockVisibility
 import com.zpro.avbox.player.state.PlayerActions
@@ -385,9 +386,21 @@ internal class PlayerActionsDelegate(private val host: VideoPlayerController) : 
         val view = host.videoView ?: return
         host.state.updateSysTime(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()))
         InfoOsdText.readBattery(host.context, host.state)
-        val speed = runCatching { view.tcpSpeed }.getOrDefault(0L)
-        host.state.updateNetSpeedTopRight(PlayerTextFormat.displaySpeed(speed, true))
-        host.state.updateNetSpeedCenter(PlayerTextFormat.displaySpeed(speed, false))
+        // 本地文件（缓存视频 / 本地视频）没有网络流量，网速恒为 0 B/s，是纯噪音 —— 直接清空
+        val local = OfflinePlayback.isLocalPath(runCatching { view.currentUrl }.getOrNull())
+        host.state.updateLocalPlayback(local)
+        val speed = if (local) {
+            0L
+        } else {
+            runCatching { view.tcpSpeed }.getOrDefault(0L)
+        }
+        if (local) {
+            host.state.updateNetSpeedTopRight("")
+            host.state.updateNetSpeedCenter("")
+        } else {
+            host.state.updateNetSpeedTopRight(PlayerTextFormat.displaySpeed(speed, true))
+            host.state.updateNetSpeedCenter(PlayerTextFormat.displaySpeed(speed, false))
+        }
         val size = runCatching { view.videoSize }.getOrDefault(intArrayOf(0, 0))
         host.state.updateVideoSize(host.videoSizeGate.textFor(size[0], size[1]))
         host.state.updateVideoQuality(host.videoSizeGate.qualityFor(size[0], size[1]))

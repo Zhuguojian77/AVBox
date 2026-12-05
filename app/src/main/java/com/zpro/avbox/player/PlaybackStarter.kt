@@ -21,6 +21,7 @@ import com.zpro.avbox.util.KV
 import com.zpro.avbox.util.AppLog
 import com.zpro.avbox.util.MD5
 import com.zpro.avbox.sourcedata.Thunder
+import com.zpro.avbox.offline.OfflinePlayback
 import org.json.JSONException
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -70,6 +71,9 @@ class PlaybackStarter(private val host: Host) {
         fun inheritProgressIfNeeded()
 
         fun migrateProgressOnLineSwitch()
+
+        /** 标记当前播放源是不是本地文件（缓存/本地视频）：决定是否显示网速。 */
+        fun markLocalPlayback(local: Boolean)
 
         fun clearInheritProgress()
 
@@ -209,6 +213,30 @@ class PlaybackStarter(private val host: Host) {
 
         val seriesUrl = requireNotNull(vs.url)
         val thunderGen = host.resolverCurrentGen()
+        // 离线优先：本集已有缓存文件时直接喂本地路径，不再解析/代理/净化
+        val localFile = if (OfflinePlayback.isLocalPath(seriesUrl)) {
+            seriesUrl
+        } else {
+            OfflinePlayback.cachedFileFor(
+                host.sourceKey(),
+                vod.id,
+                vod.playFlag,
+                vod.playIndex,
+            )
+        }
+        if (!localFile.isNullOrEmpty()) {
+            AppLog.i("echo-offline-play: " + localFile)
+            host.view()?.showParse(false)
+            host.cancelPlayTimeout()
+            // 本地播放（缓存 / 本地视频）没有网络流量：网速显示恒为 0，直接标记为不显示
+            host.markLocalPlayback(true)
+            val localUri = OfflinePlayback.toPlayableUri(localFile)
+            // 投屏面板靠 webPlayUrl 取地址：离线页没有解析流程，这里补上，
+            // 否则投屏按钮点下去只会弹「没有投屏地址」
+            host.setWebPlayUrl(localUri)
+            playUrl(thunderGen, localUri, null)
+            return
+        }
         val magnetPending = Thunder.isMagnetUrl(seriesUrl)
         if (Thunder.play(seriesUrl, object : Thunder.ThunderCallback {
                 override fun status(code: Int, info: String) {
@@ -269,6 +297,14 @@ class PlaybackStarter(private val host: Host) {
 
     fun playUrl(url: String, headers: HashMap<String, String>?) {
         host.syncDecodeFromGlobal()
+        // 本地缓存文件（含降级模式的本地 index.m3u8）不走代理、不做 M3U8 净化
+        if (OfflinePlayback.isLocalPath(url)) {
+            host.updateAttemptState { it.copy(localProxySession = false) }
+            host.markLocalPlayback(true)
+            goPlayUrl(OfflinePlayback.toPlayableUri(url), null)
+            return
+        }
+        host.markLocalPlayback(false)
         val target = attachProxySiteKey(url)
         host.updateAttemptState { it.copy(localProxySession = SourcePolicy.isLocalProxyUrl(target)) }
         SlowOpenSignal.reset()

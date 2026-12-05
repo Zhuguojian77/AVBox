@@ -178,6 +178,8 @@ class KVKeySpec : KVDecoder.TypeRegistry {
             })
             register(KVKeys.SOURCE_NAME_CACHE, object : TypeToken<HashMap<String, String>>() {
             })
+            register(KVKeys.OFFLINE_WIFI_ONLY, true)
+            register(KVKeys.OFFLINE_NOTICE_ACCEPTED, false)
         }
     }
 }

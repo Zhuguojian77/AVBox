@@ -1,0 +1,268 @@
+package com.zpro.avbox.ui
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.addCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.lifecycle.lifecycleScope
+import com.zpro.avbox.R
+import com.zpro.avbox.bean.VodInfo
+import com.zpro.avbox.data.AppGraph
+import com.zpro.avbox.data.OfflineEpisode
+import com.zpro.avbox.offline.OfflinePlayback
+import com.zpro.avbox.player.PageHost
+import com.zpro.avbox.player.PlaybackSession
+import com.zpro.avbox.ui.base.BaseActivity
+import com.zpro.avbox.ui.player.PlayContainer
+import com.zpro.avbox.ui.theme.AVBoxTheme
+import com.zpro.avbox.ui.theme.enableTransparentEdgeToEdge
+import com.zpro.avbox.ui.player.CastSheet
+import com.zpro.avbox.util.PermissionHelper
+import com.zpro.avbox.util.SpiderStorageNotice
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * 离线播放页：把一组已完成缓存集构造成 [VodInfo] 喂给现有 [PlayContainer]。
+ *
+ * 复用同一套播放内核/手势/选集/进度，因此离线与在线观看进度天然互通
+ * （`progressKey` 由原始 sourceKey/vodId/flag/index 组成，与在线一致）。
+ */
+class OfflinePlayerActivity : BaseActivity(), PageHost {
+
+    companion object {
+        private const val EXTRA_GROUP_KEY = "groupKey"
+
+        private const val EXTRA_EPISODE_INDEX = "episodeIndex"
+
+        fun start(context: Context, groupKey: String, episodeIndex: Int) {
+            context.startActivity(
+                Intent(context, OfflinePlayerActivity::class.java)
+                    .putExtra(EXTRA_GROUP_KEY, groupKey)
+                    .putExtra(EXTRA_EPISODE_INDEX, episodeIndex),
+            )
+        }
+    }
+
+    private var playContainer: PlayContainer? = null
+
+    private var pendingGroupKey: String = ""
+
+    private var pendingIndex: Int = 0
+
+    /** 已缓存完成、可离线播放的集（选集面板的数据源） */
+    private var doneEpisodes: List<OfflineEpisode> = emptyList()
+
+    /** 选集面板是否展开（Compose 覆盖层读它） */
+    private val episodeSheetOpen = mutableStateOf(false)
+
+    private var episodeSheetView: ComposeView? = null
+
+    /** 当前是否横屏：决定选集面板从右侧滑入还是从底部弹出 */
+    private val landscapeState = mutableStateOf(false)
+
+    private val localSubtitlePicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) playContainer?.onLocalSubtitlePicked(uri)
+    }
+
+    override fun shouldRefreshAutoSize(): Boolean = true
+
+    override fun keepStatusBarHidden(): Boolean = true
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        landscapeState.value = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+    }
+
+    override fun init() {
+        pendingGroupKey = intent?.getStringExtra(EXTRA_GROUP_KEY).orEmpty()
+        pendingIndex = intent?.getIntExtra(EXTRA_EPISODE_INDEX, 0) ?: 0
+        if (pendingGroupKey.isEmpty()) {
+            finish()
+            return
+        }
+        enableTransparentEdgeToEdge()
+        // 播放页进页即全屏：状态栏隐藏（走 BaseActivity 的实现，别再空覆盖）
+        hideSysBar()
+        landscapeState.value = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        onBackPressedDispatcher.addCallback(this) {
+            // 选集面板开着时先收面板，别直接退出播放页
+            if (episodeSheetOpen.value) {
+                closeEpisodeSheet()
+            } else {
+                finish()
+            }
+        }
+        lifecycleScope.launch(Dispatchers.IO) {
+            val episodes = AppGraph.offlineRepository.allEpisodes()
+                .filter { it.groupKey() == pendingGroupKey }
+            val done = OfflinePlayback.doneEpisodes(episodes)
+            withContext(Dispatchers.Main) {
+                if (done.isEmpty()) {
+                    Toast.makeText(
+                        this@OfflinePlayerActivity,
+                        R.string.offline_file_missing,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    finish()
+                    return@withContext
+                }
+                startPlayback(done)
+            }
+        }
+    }
+
+    private fun startPlayback(done: List<OfflineEpisode>) {
+        doneEpisodes = done
+        val first = done.first()
+        val flag = first.flag.orEmpty()
+        val series = ArrayList<VodInfo.VodSeries>(done.size)
+        var startIndex = 0
+        done.forEachIndexed { position, episode ->
+            series.add(VodInfo.VodSeries(episode.episodeName, OfflinePlayback.toPlayableUri(episode.localFilePath.orEmpty())))
+            if (episode.episodeIndex == pendingIndex) startIndex = position
+        }
+        val seriesMap = LinkedHashMap<String?, MutableList<VodInfo.VodSeries>>()
+        seriesMap[flag] = series
+        val flags = arrayListOf(VodInfo.VodSeriesFlag(flag))
+        val vod = VodInfo(
+            id = first.vodId,
+            name = first.vodName,
+            pic = first.vodPic,
+            playFlag = flag,
+            playIndex = startIndex,
+            seriesFlags = flags,
+            seriesMap = seriesMap,
+            sourceKey = first.sourceKey,
+        )
+        val container = ensurePlayContainer()
+        mountEpisodeSheet(container)
+        container.setData(PlaybackSession(vod, first.sourceKey, false))
+    }
+
+    private fun ensurePlayContainer(): PlayContainer {
+        val existing = playContainer
+        if (existing != null) return existing
+        val created = PlayContainer(this)
+        created.pageHostRef = this
+        // 与在线播放一致：视频尺寸就绪后，非竖屏视频切横屏
+        created.videoSizeReadyListener = { portraitVideo ->
+            if (!portraitVideo) {
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
+        }
+        playContainer = created
+        setContentView(created)
+        return created
+    }
+
+    /** 选集面板：叠在播放容器之上的 Compose 覆盖层（离线页没有 DetailViewModel）。 */
+    private fun mountEpisodeSheet(container: PlayContainer) {
+        val existing = episodeSheetView
+        if (existing != null) return
+        val overlay = ComposeView(this).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            // 面板关着时整个 View 不参与命中测试，否则全屏覆盖层会吞掉播放器手势
+            visibility = android.view.View.GONE
+        }
+        episodeSheetView = overlay
+        container.addView(
+            overlay,
+            android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        overlay.setContent {
+            AVBoxTheme {
+                val open = episodeSheetOpen.value
+                // 投屏面板也走这里渲染：离线页没有 `DetailScreen` / `MusicPlayerScreen`,
+                // 只设 `PlayerUiState.castSheet` 不会有任何消费方 —— 面板压根不出现
+                // （表现为「点投屏没反应」，且反复点击会不断 create 新 token）
+                val castSheet = playContainer?.uiState()?.castSheet
+                // 显隐跟着面板状态走：都关着就 GONE，避免全屏覆盖层拦住播放器手势
+                LaunchedEffect(open, castSheet != null) {
+                    overlay.visibility = if (open || castSheet != null) {
+                        android.view.View.VISIBLE
+                    } else {
+                        android.view.View.GONE
+                    }
+                }
+                OfflineEpisodeSheet(
+                    open = open,
+                    episodes = doneEpisodes,
+                    currentEpisodeIndex = pendingIndex,
+                    slideFromEnd = landscapeState.value,
+                    onDismiss = { closeEpisodeSheet() },
+                    onSelect = { episode -> switchToEpisode(episode) },
+                )
+                if (castSheet != null) {
+                    CastSheet(castSheet) { playContainer?.uiState()?.dismissCastSheet() }
+                }
+            }
+        }
+    }
+
+    private fun closeEpisodeSheet() {
+        episodeSheetOpen.value = false
+        playContainer?.setEpisodeSheetOpen(false)
+    }
+
+    private fun switchToEpisode(episode: OfflineEpisode) {
+        closeEpisodeSheet()
+        pendingIndex = episode.episodeIndex
+        startPlayback(doneEpisodes)
+    }
+
+    override fun context(): Context = this
+
+    override fun isPageAlive(): Boolean = !isFinishing && !isDestroyed
+
+    override fun runOnUi(action: Runnable) {
+        runOnUiThread(action)
+    }
+
+    override fun toast(text: CharSequence) {
+        runOnUiThread { Toast.makeText(this, text, Toast.LENGTH_SHORT).show() }
+    }
+
+    override fun launchLocalSubtitlePicker() {
+        try {
+            SpiderStorageNotice.suppress()
+            localSubtitlePicker.launch(arrayOf("*/*"))
+        } catch (e: Exception) {
+            Toast.makeText(this, getString(R.string.toast_file_picker_unavailable), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun requestNotificationPermission() {
+        PermissionHelper.requestNotificationIfNeeded(this)
+    }
+
+    override fun showEpisodeSheet() {
+        if (doneEpisodes.isEmpty()) return
+        // 离线页没有 DetailViewModel，选集面板由本页自己的 Compose 覆盖层渲染；
+        // 这里仍要置位 `episodeSheetOpen`，让播放器知道面板盖住了画面（触摸转发判定）
+        playContainer?.setEpisodeSheetOpen(true)
+        episodeSheetOpen.value = true
+    }
+
+    override fun onPlaybackLinesExhausted(): Boolean = false
+
+    override fun onDestroy() {
+        playContainer?.hostDestroy()
+        playContainer = null
+        super.onDestroy()
+    }
+}

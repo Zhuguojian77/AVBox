@@ -17,7 +17,7 @@ object AppLog {
     private const val MAX_LOG_LENGTH = 3000
 
     private val FILE_LOG = BuildConfig.DEBUG
-    private val FILE_LOG_PREFIXES = arrayOf("echo-preload", "echo-setDataSource", "echo-play-cache", "echo-kv", "echo-progress", "echo-bar-draw", "echo-exo", "echo-music", "echo-lyric", "echo-sub", "echo-danmu", "echo-p2", "echo-p3", "echo-p4", "echo-p5", "clearCache", "echo--jar", "echo-local-src", "echo-setTrack", "echo-autoRetry", "echo-player", "echo-switch", "echo-goPlayUrl", "echo-history", "echo-iso", "echo-render", "echo-surface", "echo-output-size", "echo-picture", "echo-anime4k", "echo--list", "echo--getList", "echo--parse", "echo--getSort", "echo--sort", "echo-detail", "echo-thunder", "echo-proxy", "echo-home-backdrop", "echo-cast", "echo-resolvePlayUrl", "echo-playM3u8", "echo-tmdb", "echo-live", "echo-load", "echo-zero-start", "echo-storage", "echo-config-refresh", "echo-boot")
+    private val FILE_LOG_PREFIXES = arrayOf("echo-preload", "echo-setDataSource", "echo-play-cache", "echo-kv", "echo-progress", "echo-bar-draw", "echo-exo", "echo-music", "echo-lyric", "echo-sub", "echo-danmu", "echo-p2", "echo-p3", "echo-p4", "echo-p5", "clearCache", "echo--jar", "echo-local-src", "echo-setTrack", "echo-autoRetry", "echo-player", "echo-switch", "echo-goPlayUrl", "echo-history", "echo-iso", "echo-render", "echo-surface", "echo-output-size", "echo-picture", "echo-anime4k", "echo--list", "echo--getList", "echo--parse", "echo--getSort", "echo--sort", "echo-detail", "echo-thunder", "echo-proxy", "echo-home-backdrop", "echo-cast", "echo-resolvePlayUrl", "echo-playM3u8", "echo-tmdb", "echo-live", "echo-load", "echo-zero-start", "echo-storage", "echo-config-refresh", "echo-boot", "echo-offline")
     private const val FILE_LOG_NAME = "preload_debug.log"
     private const val FILE_LOG_BACKUP = ".1"
     internal const val FILE_LOG_MAX_BYTES = 8L * 1024 * 1024
@@ -83,13 +83,16 @@ object AppLog {
     fun d(tag: String?, msg: String?) {
         if (!BuildConfig.DEBUG) return
         Log.d(TAG, tag + ": " + msg)
-        fileLog("D", msg.toString())
+        // 同样要带 tag，否则 echo-offline-* 的 debug 行不会落盘
+        fileLog("D", if (tag.isNullOrEmpty()) msg.toString() else tag + ": " + msg)
     }
 
     @JvmStatic
     fun e(tag: String?, msg: String?, tr: Throwable?) {
         Log.e(TAG, tag + ": " + msg, tr)
-        fileLog("E", msg.toString())
+        // 必须把 tag 拼进来：fileLog 按消息前缀匹配白名单，只传 msg 会让所有
+        // 带 tag 的错误行被静默丢弃（表现为"文件里只有 INFO，没有 ERROR"）。
+        fileLog("E", if (tag.isNullOrEmpty()) msg.toString() else tag + ": " + msg)
         if (tr != null) tr.printStackTrace()
     }
 

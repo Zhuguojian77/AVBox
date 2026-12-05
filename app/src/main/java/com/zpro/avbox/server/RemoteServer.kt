@@ -96,25 +96,37 @@ class RemoteServer(port: Int, context: Context) : NanoHTTPD(port) {
             }
             if (firstByte >= 0) probe?.unread(firstByte)
             val stream = if (probe != null && m3u8) ProxyBodyStream(probe, url) else probe
-            val response = NanoHTTPD.newChunkedResponse(
-                nanoStatus(status),
-                mime,
-                stream
-            )
+            var headers: Map<String, String>? = null
             if (rs.size >= 4 && rs[3] is Map<*, *>) {
                 @Suppress("UNCHECKED_CAST")
                 val mapHeader = rs[3] as Map<String, String>
-                if (mapHeader.isNotEmpty()) {
-                    for (key in mapHeader.keys) {
-                        response.addHeader(key, mapHeader[key])
-                    }
-                }
+                if (mapHeader.isNotEmpty()) headers = mapHeader
             }
+            val response = buildProxyResponse(nanoStatus(status), mime, stream, headers)
             return response
         } catch (th: Throwable) {
             AppLog.e("echo-proxy error: " + th.message)
             return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.INTERNAL_ERROR, NanoHTTPD.MIME_PLAINTEXT, "500")
         }
+    }
+
+    private fun buildProxyResponse(
+        status: NanoHTTPD.Response.IStatus,
+        mime: String,
+        stream: InputStream?,
+        headers: Map<String, String>?,
+    ): NanoHTTPD.Response {
+        val length = headers?.get("Content-Length")?.trim()?.toLongOrNull() ?: -1L
+        if (length > 0 && stream != null) {
+            val fixed = NanoHTTPD.newFixedLengthResponse(status, mime, stream, length)
+            for ((key, value) in headers.orEmpty()) {
+                if (!key.equals("Content-Length", ignoreCase = true)) fixed.addHeader(key, value)
+            }
+            return fixed
+        }
+        val chunked = NanoHTTPD.newChunkedResponse(status, mime, stream)
+        for ((key, value) in headers.orEmpty()) chunked.addHeader(key, value)
+        return chunked
     }
 
     private fun nanoStatus(code: Int): NanoHTTPD.Response.Status =
@@ -195,6 +207,8 @@ class RemoteServer(port: Int, context: Context) : NanoHTTPD(port) {
                     } catch (th: Throwable) {
                         return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.INTERNAL_ERROR, NanoHTTPD.MIME_PLAINTEXT, th.message)
                     }
+                } else if (fileName.startsWith("/cast/")) {
+                    return serveCastFile(session, fileName)
                 } else if (fileName == "/dns-query") {
                     val name = session.parms["name"]
                     var rs = ByteArray(0)
@@ -324,8 +338,100 @@ class RemoteServer(port: Int, context: Context) : NanoHTTPD(port) {
         return isStarted
     }
 
-    fun serverAddress(): String {
-        val ipAddress = getLocalIPAddress(hostContext)
+    /**
+     * 投屏文件：按 Range 返回 206 分片。
+     *
+     * 投屏设备（DLNA / 电视）几乎都靠 Range 做 seek 与起播探测，且要求 `Accept-Ranges`
+     * 与 `Content-Range` 正确；早先 `/file/` 用的是 chunked 响应（无长度、无 Range），
+     * 设备侧会直接失败。这里用固定长度 + 手动切片，一次只读请求区间，避免整文件进内存。
+     */
+    private fun serveCastFile(session: NanoHTTPD.IHTTPSession, uri: String): NanoHTTPD.Response {
+        val token = uri.substringAfter("/cast/").substringBefore('?').trim()
+        val file = CastFileServer.find(token)
+            ?: return NanoHTTPD.newFixedLengthResponse(
+                NanoHTTPD.Response.Status.NOT_FOUND,
+                NanoHTTPD.MIME_PLAINTEXT,
+                "cast file not found",
+            )
+        if (!file.exists() || !file.isFile) {
+            return NanoHTTPD.newFixedLengthResponse(
+                NanoHTTPD.Response.Status.NOT_FOUND,
+                NanoHTTPD.MIME_PLAINTEXT,
+                "cast file missing",
+            )
+        }
+        val total = file.length()
+        if (total <= 0) {
+            return NanoHTTPD.newFixedLengthResponse(
+                NanoHTTPD.Response.Status.NO_CONTENT,
+                NanoHTTPD.MIME_PLAINTEXT,
+                "",
+            )
+        }
+        val mime = mimeOf(file.name)
+        val rangeHeader = session.headers["range"]
+        val start: Long
+        val end: Long
+        if (!rangeHeader.isNullOrBlank()) {
+            val parsed = CastFileServer.parseRange(rangeHeader, total)
+                ?: return NanoHTTPD.newFixedLengthResponse(
+                    NanoHTTPD.Response.Status.RANGE_NOT_SATISFIABLE,
+                    NanoHTTPD.MIME_PLAINTEXT,
+                    "range not satisfiable",
+                )
+            start = parsed.first
+            end = parsed.second
+        } else {
+            start = 0
+            end = total - 1
+        }
+        val length = end - start + 1
+        return try {
+            val input = FileInputStream(file)
+            // 跳到请求区间起点：只读这一段，不把整文件读进内存
+            var skipped = 0L
+            while (skipped < start) {
+                val step = input.skip(start - skipped)
+                if (step <= 0) break
+                skipped += step
+            }
+            val response = if (rangeHeader.isNullOrBlank()) {
+                NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, mime, input, length)
+            } else {
+                NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.PARTIAL_CONTENT, mime, input, length)
+            }
+            response.addHeader("Accept-Ranges", "bytes")
+            response.addHeader("Content-Range", "bytes $start-$end/$total")
+            response.addHeader("Content-Length", length.toString())
+            response
+        } catch (th: Throwable) {
+            AppLog.i("echo-cast: serve failed " + th.message)
+            NanoHTTPD.newFixedLengthResponse(
+                NanoHTTPD.Response.Status.INTERNAL_ERROR,
+                NanoHTTPD.MIME_PLAINTEXT,
+                "cast read failed",
+            )
+        }
+    }
+
+    private fun mimeOf(name: String): String {
+        val lower = name.lowercase()
+        return when {
+            lower.endsWith(".mp4") || lower.endsWith(".m4v") -> "video/mp4"
+            lower.endsWith(".mkv") -> "video/x-matroska"
+            lower.endsWith(".ts") -> "video/mp2t"
+            lower.endsWith(".webm") -> "video/webm"
+            lower.endsWith(".flv") -> "video/x-flv"
+            lower.endsWith(".avi") -> "video/x-msvideo"
+            lower.endsWith(".m3u8") -> "application/vnd.apple.mpegurl"
+            lower.endsWith(".mp3") -> "audio/mpeg"
+            lower.endsWith(".aac") -> "audio/aac"
+            lower.endsWith(".srt") -> "text/plain; charset=utf-8"
+            else -> "application/octet-stream"
+        }
+    }
+
+    fun serverAddress(): String {        val ipAddress = getLocalIPAddress(hostContext)
         return "http://" + ipAddress + ":" + RemoteServer.serverPort + "/"
     }
 

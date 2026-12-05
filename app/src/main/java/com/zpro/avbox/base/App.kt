@@ -13,6 +13,8 @@ import com.zpro.avbox.boot.BootGuard
 import com.zpro.avbox.data.AppDataManager
 import com.zpro.avbox.io.FileUtils
 import com.zpro.avbox.net.HttpClients
+import com.zpro.avbox.offline.OfflinePlayback
+import com.zpro.avbox.offline.OfflineTaskManager
 import com.zpro.avbox.server.ControlManager
 import com.zpro.avbox.util.AppContextHolder
 import com.zpro.avbox.util.ActivityStack
@@ -78,6 +80,16 @@ class App : Application() {
             FileUtils.ensureNoMediaMarker()
             Probe.trace("boot:cleanPlayerCache") { FileUtils.cleanPlayerCache() }
         }, "exo-cache-boot").start()
+        Thread({
+            // 离线缓存：恢复被中断的下载队列 + 建立「已缓存集」只读索引
+            try {
+                OfflineTaskManager.recoverOnStart()
+                OfflinePlayback.startObserving()
+                OfflinePlayback.refresh()
+            } catch (th: Throwable) {
+                AppLog.e("App", th)
+            }
+        }, "offline-boot").start()
         bootMark("onCreateDone")
     }
 

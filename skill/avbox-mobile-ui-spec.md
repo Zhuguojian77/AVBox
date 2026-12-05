@@ -95,6 +95,114 @@
 - **历史卡片「时间 · 源名」底行 + 右侧播放徽标(2026-10-14;用户给图要求对齐)**:①进度条**下方新增一行**「x 小时前 · 源名」(`bodySmall` + `onSurfaceVariant`;源不可用整行走 `error` 色并附 `source_unavailable`);②原**标题行右上角源名胶囊移除**(站名不再两处重复);③卡片右侧新增圆形播放徽标(**34dp** 直径 —— 2026-10-14 同日二轮由初版 44dp 缩 10dp;`primary` 底 + `onPrimary` 的 `player_ic_play` 图标 22dp,**纯展示、不可点** —— 用户口径"仅做展示没有功能");④**第二行文案(2026-10-14 同日五轮)**:原「上次看到xx」⇒ **「第xx集 · 看到 xx%」**(文案 = `history_episode_num`「第%1$d集」+ `history_see_percent`「看到 %1$d%%」,中间走 `HistoryMetaSeparator`;集号取 `playIndex + 1`,**非数字集名回退 `playNote` 原文、无集号回退 `note`**;百分比取 `PlaybackProgress` 快照的真实播放进度,**无快照则只显示集数**、不拿进度条的集进度顶替;旧文案 `history_last_watched` 四语已删);**进度条右侧的「第x集/共y集」保留未动**(与第二行的集号会有重复,用户知悉);⑤**圆角与尺寸(2026-10-14 同日二轮 + 三轮微调)**:卡片 16dp → **22dp**(三轮未再动)、海报 8dp → 22dp → 16dp → **12dp**(三/四轮按用户口述逐次回落)、圆钮 44dp → **34dp**;圆角两个值各抽为 `HistoryRow.kt` 私有常量 `HistoryCardCorner` / `HistoryPosterCorner`,卡片那处 `Surface.shape` 与外层 `clip` **同源同值**,别再只改一处。时间数据链 = DB 列 `VodRecord.updateTime`(列表本就按它倒序)⇒ `VodInfo.updateTime`,由 `HistoryRepository.getAllVodRecord` 回填,并在 Gson 序列化里**排除**(同 `seriesFlags` 先例,不污染历史 JSON);相对时间分档 = `util/TimeAgo.kt` 的 `timeAgoValueOf`(刚刚 / x 分钟 / x 小时 / x 天 / x 个月,月按 30 天;纯函数 + `TimeAgoTest`),文案 `time_ago_*` 落四语(香港差异层覆盖 `time_ago_days` = 「日前」)。⚠️ **追剧页 `FollowRow` 不同步改**(用户明确只改历史页)—— 该页卡片的站名仍是裸文字/无时间行,两页外观自此不再一致。**刷新时机(2026-10-14 晚)**:起播/换集之外,暂停/停止/放完也会刷新(≈最后观看时刻),见 §6.14。
 - **历史/追剧卡片进度条恒显示(2026-10-14 同日晚,方案 A 用户拍板)**:`HistoryRow` / `FollowRow` 的进度条行不再依赖「有百分比或能解析集数」,**凡在列表里的条目一律显示**(追剧页同时去掉 `history != null` 门槛);填充降级链 = `PlaybackProgress` 百分比 → 集进度 `(playIndex+1)/N` → **空轨道(0 填充,`surfaceContainerHighest` 轨道本身可见)**。右侧文案降级:集数「第x集/共y集」→ 百分比 → 追剧未看过(`history == null`)复用 `following_not_watched`(**零新增文案**);历史条无百分比且无集数时右侧**不放文字**(不放假的「看到 0%」)。⚠️ 数据端不会写 0%(`WatchProgressRules` 要求 ≥min(30s, 片长×30%) 才落库),空轨道 ≠ 真实 0 进度,只是中性占位;**不得用放宽写入门槛的方式消灭空轨道**(与「算看过=平滑推进 ≥1s」口径冲突,已否)。⚠️ 上条「追剧页不同步改」仅限该条的底行/播放徽标;本条恒显进度条两页同步改。
 
+- **缓存子 tab(2026-12-04 落地)**:记录 tab 由「历史 / 收藏」两段扩为**三段**,第三段 = 「缓存」(`RecordsMode.Offline`,图标 `ic_tab_offline`)。卡片**逐项对齐历史页**(22dp 卡片圆角 / 64dp 2:3 海报 / 12dp 海报圆角 / 四段文字 / 右端 34dp `primary` 圆形播放徽标 / 编辑态左上 `SelectCircle`),差异只在文案:第二行 = 「已缓存 x/y 集 · 占用大小」+ 状态词,第四行 = 「x 小时前 · 源名 · 线路」。三段共用同一套编辑态/删除对话框/清空入口(`RecordsDialog` 增加 `ClearOffline` / `DeleteSelectedOffline` / `DeleteOfflineGroup`),**切分段退出编辑态并清对话框**(沿用既有 `LaunchedEffect(mode)`)。⚠️ `OfflineRow` 是**复制 `HistoryRow` 的排版参数**而非重构后者 —— 两处常量各自定义,改口径要同时改两个文件(与 `HistoryPage`/`CollectPage` 的 contentPadding 同类重复点)。
+- **点缓存卡片的去向 = 该剧缓存集数页**(`OfflineSeriesActivity`,新 Activity,只带 `groupKey`):`AppTopBarScaffold`(标题=剧名,右上删除整剧)+ 汇总头(海报/片名/源名·线路/「已完成 x/y 集 · 占用」/「播放全部」)+ 集数行(片名、状态文案、进度条、尾部动作钮:下载中→暂停 / 暂停失败→继续重试 / 完成→播放 / 长按→删单集)。整组被删空时自动退出页面(`OfflineSeriesViewModel.onEmpty`)。
+- **详情页下载入口**:Hero 圆形按钮栏 = 音乐 / 投屏 / **下载** / 追更(四钮,`HeroCircleButtonSize 50dp`),`onDownload` 逐层透传 `DetailScreen → DetailContent → DetailHero → DetailHeroInfoBlock → DetailActionRow`。点开 = `DetailDownloadSheet`(0.62 屏高):顶部「全选 / 反选 / 仅当前集」三颗 chip + 分组 chip + 四列集数网格(已缓存集禁用置灰)+ 底部「下载 N 集」。**首次点下载先弹免责声明**(KV `OFFLINE_NOTICE_ACCEPTED`,同意后不再提示),并在开弹层时顺带 `PermissionHelper.requestNotificationIfNeeded`(前台服务需要通知权限)。
+- **离线播放页**(`OfflinePlayerActivity`):**复用 `ui/player/PlayContainer`**,不新写播放器 —— 把该组已完成集按集号正序构造成 `VodInfo`(`sourceKey`/`id`/`name`/`pic`/`flag` 全用原值)喂 `PlaybackSession`,所以 `progressKey` 与在线**完全一致**、进度天然互通;换集/上下集/手势由既有播放栈提供。
+  ⚠️ **选集面板必须自己实现**(2026-12-05,真机「点选集没反应」):既有播放栈只把点击转成
+  `PageHost.showEpisodeSheet()`,而详情页真正的面板 `EpisodeSheet` 强依赖 `DetailViewModel`
+  (`vodUi`/`qualityOptions`/`episodeSheet`),离线页没有它 ⇒ 只调 `setEpisodeSheetOpen(true)`
+  什么也不会发生(`PlayerUiState.episodeSheetOpen` 在离线页**没有消费方**)。
+  现行做法 = `OfflineEpisodeSheet`(本地已完成集为数据源)+ 在 `PlayContainer`(FrameLayout)
+  之上 addView 一个 `ComposeView` 覆盖层;**面板关闭时把该 View 置 `GONE`**,否则全屏覆盖层
+  会吞掉播放器手势;返回键先收面板再退出。
+  ⚠️ 面板形态跟随屏幕方向(2026-12-05):**横屏从右侧滑入**(`slideFromEnd = true`)、
+  **竖屏从底部弹出**(`slideFromEnd = false` + 60% 高度),与在线播放页一致;一行一集、
+  当前集高亮。屏幕方向由 `onConfigurationChanged` 同步到 `landscapeState`。
+- **本地视频投屏需要 Range HTTP 服务**(2026-12-05):`getCastUrl` 原本只做「本地代理地址
+  → 局域网地址」替换,`file://` 原样返回 ⇒ 投屏设备拿到本地路径必然失败。
+  现行做法 = `CastFileServer` 把文件登记成随机 token,`RemoteServer` 新增 `/cast/<token>` 路由
+  按 `Range` 返回 206 + `Content-Range`/`Accept-Ranges`;URL 用局域网 IP。
+  投屏设备普遍靠 `bytes=0-` 做起播探测、`bytes=N-N` 做 seek,解析错就表现为
+  「点投屏没反应」或「能播但拖不动」(`CastFileServerRangeTest` 锁住这几种形态)。
+- **离线播放页的全屏/横屏/字幕/投屏**(2026-12-05,四项真机缺陷):
+  ① **不要空覆盖 `hideSysBar()`** —— `BaseActivity` 已有实现,空覆盖会导致状态栏不隐藏;
+     `keepStatusBarHidden()` 返回 `true`(系统手势唤出后自动再隐藏),与在线播放页一致;
+  ② 横屏:在 `PlayContainer.videoSizeReadyListener` 里判 `!portraitVideo` 后
+     `requestedOrientation = SCREEN_ORIENTATION_SENSOR_LANDSCAPE`;
+  ③ 本地字幕:`registerForActivityResult(ActivityResultContracts.OpenDocument())` +
+     `playContainer?.onLocalSubtitlePicked(uri)`,与 `DetailActivity` 同一链路;
+  ④ 投屏:`showCastDialog` 依赖 `scheduler.webPlayUrl()`,离线页没有解析流程 ⇒ 必须在
+     本地播放分支补 `host.setWebPlayUrl(本地 URI)`,否则点投屏只弹「没有投屏地址」。
+  ⚠️⚠️ **`CastSheet` 必须在离线页也渲染**(2026-12-05,真机「点投屏没反应且卡死」)。
+  `openCastSheet` 只写 `PlayerUiState.castSheet`,消费方只有 `DetailScreen` / `MusicPlayerScreen`;
+  离线页走 `PlayContainer`(View 体系)**没有消费方** ⇒ 面板永不出现,用户以为没反应就反复点,
+  每次都 create 新 `CastSheetState`(新 token),日志表现为 `echo-cast: register` 每 200~400ms
+  刷一条、页面随后卡死。修法 = 在 `OfflinePlayerActivity` 的覆盖层 `ComposeView` 里同时渲染
+  `CastSheet`(`offline-episode` 面板与该覆盖层共用),可见性判据改为
+  `episodeSheetOpen || castSheet != null`。
+  这和选集面板是同一类坑:**离线页任何 `PlayerUiState` 面板都要自己找渲染点**。
+- **投屏要有准备态 loading**(2026-12-05,真机「点投屏要等几秒才出弹窗,体验差」):
+  `DetailActivity.openCast()` → `beginCastPrepare()` → `beginCastWait()` 要等
+  `scheduler.webPlayUrlFlow` 出值(最长 `CAST_URL_WAIT_MS = 5s`),这段空窗期原先没有任何反馈。
+  现行做法 = `PlayerUiState.castPreparing` 驱动 `DetailScreen.PlayerCastOverlay` 里的
+  `CastPreparingOverlay`(居中圆角小卡片 + 转圈 + `cast_preparing`,`pointerInput` 吞掉触摸
+  防止重复点把请求叠起来);`beginCastWait` 起手置位、拿到地址/超时/`cancelCastWait` 都复位。
+  超时不再静默:明确弹 `toast_no_cast_url`。
+- **详情页顶部吸顶栏 + 换源入口**(2026-12-05,按用户要求重构):
+  ⚠️⚠️ **`layerBackdrop` 的包裹范围绝不能包含「使用该 backdrop 的玻璃按钮」**
+  (2026-12-05,真机「进详情页直接闪退」)。把播放按钮所在的 `DetailContent` 也框进
+  `layerBackdrop(pageBackdrop)` 后,按钮绘制时要采样自己正在被录制的内容 ⇒ 自采样递归,
+  渲染栈溢出当场崩溃。正确边界 = **只包海报底图**,所有玻璃按钮都在外面当「观察者」。
+  ⚠️⚠️ **`layerBackdrop` 必须挂到「被模糊的内容层」上,否则玻璃只剩纯色**
+  (真机「玻璃模糊没了」)。`pageBackdrop` 原先只在平板 `flatHero` 分支挂过,
+  手机竖屏这条路完全没挂 ⇒ 顶部按钮 blur 采不到任何东西。
+  现行结构 = 两个分支各自把 `pageBackdrop` 挂在**海报/底图层**上:
+  平板是 `DetailHeroPoster` + `FlatPageScrimStops` 那一层,竖屏是 `PosterBackdrop`;
+  吸顶栏与 `DetailContent`(含播放按钮)都在这层**外面**。
+  ⚠️ `DetailHero` 内部**不要再挂自己的 `glassBackdrop`** —— 重复录制同一份内容。
+  ⚠️⚠️ **backdrop 的 `onDraw` 必须先垫一层实色底再 `drawContent()`**
+  (2026-12-05,真机「只有一点模糊,不像首页的液体玻璃」)。首页的 `liquidBackdrop` 是
+  `{ drawRect(surfaceContainer); drawContent() }`;详情页原来只 `drawContent()`,
+  采到透明区域 ⇒ `lens` 折射与 `Highlight` 都没东西可表现,看着就只是普通 blur。
+  详情页现已统一成同样的写法(`backdropBaseColor = surfaceContainer`)。
+  ⚠️ 另外 `lens` 折射要 `Build.VERSION.SDK_INT >= TIRAMISU`,低于 Android 13
+  只有 blur 无折射 —— 那是系统限制,不是配置问题。
+- **加载态不渲染吸顶栏**(2026-12-05,真机「遮罩还是能看见按钮」):
+  用半透明遮罩「压住」按钮,按钮仍会透出来。现行做法 = `pageState is PageState.Loading`
+  时**直接不渲染** `DetailStickyTopBar`,等 `Ready` 再出现 —— 那时候本来也没有内容可看,
+  按钮晚一步出现视觉上更干净。
+  遮罩**不加任何底色**(与改造前一致):底下模糊过的海报直接透上来;
+  铺 `surface.copy(alpha=…)`(哪怕 0.6)都会整体偏白,真机明确反馈过两次
+  (一次「变纯色了」、一次「偏白」)。
+  遮罩只做两件事:居中转圈 + `pointerInput` 吞触摸(避免加载未完成时点进空页面)。
+  ⚠️ **`Brush.verticalGradient` 的收尾色标不要用 `Color.Transparent`**
+  (2026-12-05,真机「loading 时那个位置有一条横向贯穿整屏的白色阴影」)。
+  `Color.Transparent` 是**透明黑** `0x00000000`,与浅色 `surface` 做 sRGB 插值会经过灰色,
+  画出来就是一条灰白发丝带。必须用 `MaterialTheme.colorScheme.surface.copy(alpha = 0f)`
+  这种「同色 0 alpha」收尾。`DetailStickyTopBar` 与 `DetailTopScrim` 两处都已按此修正。
+  (背景偏白的根源:`LaunchedEffect(pageState)` 在 Loading 时清空 `backdropPic`,
+  `PosterBackdrop` 退化成「只有 surface 渐变」= 接近白。这是切片时避免旧图残留的有意设计。)
+  ⚠️ 加载态的转圈只能画**一处**(在遮罩里),内容区的 `PageState.Loading` 分支留空占位。
+- **详情页玻璃采样的两条铁律**(2026-12-05,三轮真机返工后定稿):
+  ① **顶部栏采「内容层 + 顶部 scrim」,不能采 `PosterBackdrop`** ——
+     后者已经 `blur(40dp)`,对模糊图再做 lens 折射什么都看不出来,表现为「只有一点模糊,
+     不像液体玻璃」。参照物是 `AppTopBarScaffold`:条带 `glassBounds` + 不垫底色;
+  ② **播放按钮单独一份 `posterBackdrop`**(只采海报层),与顶部栏的 `pageBackdrop` 分开。
+     两者共用会让「采样层包含播放按钮自己」→ 自采样递归 → 进页面直接闪退。
+  ① **顶部按钮常驻吸顶**:`DetailHero` 内部不再画顶部按钮,统一由
+     `DetailScreen.DetailStickyTopBar` 渲染(`scrimAlpha` 跟随 `heroProgress` 0→1 让底衬渐实,
+     未滚动时全透明交给 `DetailTopScrim`);
+  ② **右上角只放「换源」**:原来一整块 `SourceSection` 横向片源列表已从页内移除。
+     换源做成玻璃药丸(图标 + 当前源名),点开复用 `AVBoxOptionMenu`(设置页「默认启动页」同一实现)。
+     **不要加「只有一个源就不弹面板」的判断** —— 真机上点了没反应会被当成 bug;
+     ⚠️ **菜单锚点必须用 `Box` 包住按钮再放 `DropdownMenu`**
+     (2026-12-05,真机「点开的面板盖住了按钮」)。早先把 `Row(按钮)` 与 `Box(菜单)`
+     写成同级兄弟,外层 `Row` 会把两者当子项横向排开 ⇒ 锚点落到按钮右侧,弹出即遮挡。
+     正确写法 = `Box { Row(按钮) ; AVBoxOptionMenu(...) }`;
+     ④ 线路区块标题右侧**不再显示来源名**(`R.string.detail_source`) —— 来源信息统一由顶部换源药丸承担,
+     页内重复一遍是噪音;
+  ③ **收藏下移**:改为 `DetailActionRow` 里的一枚圆钮(音乐 / 投屏 / 下载 / **收藏** / 追剧)。
+- **播放按钮与操作栏的玻璃语言**(2026-12-05):
+  播放胶囊改用 `glassTopBarSurface(ContinuousCapsule, primaryContainer)`(原实心 `Button`),
+  文字/图标用 `onPrimaryContainer`;**它靠的是 `LocalTopBarGlassBackdrop`**,所以必须确保
+  `DetailContent` 外层提供了 `pageBackdrop`(见上条)。
+  下方操作栏**只去掉白色底板,按压反馈必须保留**:
+  `clip(CircleShape)` → `clickable(interactionSource, LocalIndication.current)` → `pressScale`,
+  这样按下去是**圆形 ink 涟漪 + 缩放**;`clip` 必须在 `clickable` 之前,否则涟漪是方的。
+  尺寸 `50dp→40dp`、间距 `24dp→16dp`、图标 `24dp→22dp`、行距 `16dp→12dp`。
+- **「仅 Wi-Fi 下载」开关**在 播放设置 → 「预载与缓存」组末行(KV `OFFLINE_WIFI_ONLY`,默认**开**),关闭才允许蜂窝网络下载;入队时若被门禁拦截直接 Toast,不入队。
+
 ### 4.3 我的 tab(原「设置」tab,2026-10-07 随图标一起改名；页面内容不变)
 
 - **页面大标题**(2026-09-09;2026-10-07 文案由「设置」改「我的」):左上角「我的」,`headlineSmall` 24sp/700,与记录页标题同角色;标题下方接分组卡片列表(间距 12dp)。⚠️ 标签与标题共用 `tab_mine`(原 `settings_title` 已删),改文案只改这一条。⚠️ 本文其余处写的「设置 tab」指的仍是本页(页内分组、入口行、`SettingsIconBadge` 等一概未变),只是导航栏与页首的显示名改成了「我的」。
@@ -137,6 +245,11 @@
   - **多选星期,但至少留一天**:点已选中的 chip 若它是最后一个则**不取消**(否则摘要文案会落成空话);默认 = **周一**(`setOf(0)`) + **21:30**,与参考图一致。星期名用**已有的** `weekday_*`(不新增单字文案;7 个 `weight(1f)` chip 在 360dp 屏上每格约 40dp,`labelMedium` 13sp 的「周一」约 26dp、放得下,`maxLines = 1` 兜底)。
   - ⚠️ **`joinToString` 不是 inline 函数,它的 transform lambda 里不能调 `stringResource`**(编译报 `@Composable invocations can only happen from the context of a @Composable function`)⇒ 必须**先把星期文案 `map` 成 `List<String>`**(`map` 是 inline,可以在里面调),再 `filterIndexed` + `joinToString(separator)`。本轮就先踩了这个坑。
   - 关闭与保存都走 **`LocalSheetDismiss.current()`**(动画收弹,与 `ThemeColorPickerSheet` / `RepoSwitchSheet` 同款),不用裸 `onDismissRequest`。
+  - ⚠️ **纯取消按钮必须用 `LocalSheetDismiss`,不能用 `LocalSheetDismissThen {}`**(2026-12-05,真机卡死):
+    `dismissThen(action)` 的 action 非 null 时**只执行 action、不调用 `onDismissRequest()`**;
+    传空 lambda 等于「什么也不做」⇒ 外层 `show` 状态仍是 true ⇒ 弹窗收起后立刻重建,
+    表现为**点取消后页面卡死、只能杀进程**。本例发生在下载弹层 `DetailDownloadSheet`。
+    只有在 action 里显式调 `onDismissRequest()`(如 `dismissThen { onAccept() }`)才安全。
   - **保存即落库(2026-10-07 同日晚间接入,取代"刻意不落库"那条口径)**:「保存设置」= `AppGraph.followRepository.upsert(sourceKey, vodInfo, days, hour)` 写 Room `vodFollow`(按 `cid + sourceKey + vodId` 定位,已存在则只改 `updateDays`/`updateHour`、`addedTime` 不动)后收弹,并 Toast `toast_follow_saved`;点遮罩 / 下滑 / 系统返回收弹则**什么都不写**。写库后回填 `DetailViewModel.follow` ⇒ 追剧图标 tint 变 `primary`(对齐收藏图标的选中反馈)。**面板签名 = `FollowReminderSheet(initialDays, initialHour, onDismissRequest, onSave)`**:打开前 `loadDetail` 读一次 `find(sourceKey, vodId)` 预填,未追剧回落 `setOf(0)` / `21:00`(不新增 KV 键,`KVKeySpec` 未动)。**取消追剧的唯一入口在追剧页的删除** —— 图标不复用为 toggle,避免"打开面板=已追剧"的歧义。表结构 / 迁移 / 页面细节见 §4.12。
 - **弹窗面板容器色一律走渲染点 App 主题、不用页面级动态取色(2026-10-15,用户报「追剧弹窗颜色和选集弹窗不一样」)**:`AVBoxBottomSheet` 的 `containerColor` **在调用点求值**,而 sheet 实际由 `SheetHostScaffold` 的 `SheetHost` 渲染在页面 `MaterialTheme` **之外**(`DetailActivity` = `AVBoxTheme { SheetHostScaffold { DetailScreen } }`)⇒ 详情页这类「`MaterialTheme(colorScheme = 海报取色)` 包内容」的页面里传 `MaterialTheme.colorScheme.surfaceContainer`,会把**海报取色的值**钉进面板底色,而面板内按钮/文字/chips 都在渲染点解析 = App 主题色 ⇒ **同一个面板底色与内容来自两套配色**。**口径 = 不传 `containerColor`**(走 `BottomSheetDefaults.ContainerColor`,渲染点解析 = App 主题,与选集弹窗 `EpisodeSheet` 一致);已改 `FollowReminderSheet`(追剧)与 `TmdbCastSheet`(演员,详情页内同源)。⚠️ 其他页面(首页/设置/音乐/播放器等)的 sheet 显式传 `surfaceContainer` **保持不动** —— 那些调用点与渲染点同主题,无错配。
 - 竖屏布局:顶部 16:9 播放器(内嵌播放,点全屏按视频方向进全屏,见下条)→ **标题卡片**(`surfaceBright` + 16dp 圆角,卡内自上而下 = **标题行(标题 + 右侧四颗 `IconButton`,顺序 = 音乐 / 投屏 / 收藏 / 追剧)** → **年份·地区·类型 → 来源胶囊**(2026-10-07 三次调整:先由"与胶囊同排、靠 `weight(1f)` 吃右侧剩余宽度"改为**独占一行放在胶囊下方**〔同一条元数据能显示得更全〕,再**与胶囊对调** ⇒ 阅读序 = "片名 → 作品属性 → 这份片源从哪来";胶囊的 `padding(top = 4dp)` 排在 `background` **之前**,否则 4dp 间隙会被胶囊底色填上)→ 简介〔可展开,`surfaceContainer` + 12dp 的**嵌套块**〕)。⚠️ **海报已于 2026-10-07 按用户要求从本卡移除**(原先卡内左侧是 72dp `VodPoster`,右侧 `Column(weight(1f))` 承载标题/元数据;海报一去,外层 `Row` 与那个 `Column` 一并撤掉、文字块成为卡片的直接子元素并**占满整卡宽**,`VodPoster`/`aspectRatio`/`width` 三个 import 随之删除)。**→ 选集横向行(表头右侧「倒序/正序」+「全部」两个 `PillAction`,「全部」→ 分季+网格 bottom sheet,当前集高亮)→ 换源行 → 相关推荐。
@@ -788,6 +901,177 @@
 - **诊断**:`echo-progress-tick` 现打 `accepted=true/false phase= armed= kernelGen=`(2026-10-24 gen 化新增两值;取代原 `stale=`);判据 = 换集全程 `echo-bar-draw` 恒 0 + tick 不再出现 `accepted=true` 却携带旧集 `rawDuration/rawPosition`。方案稿 §7 的三条失败出口(`handleResolvePlayUrlFailed`/`handleSwitchLinePlayTimeout`/`autoRetry`)不经过 `adoptCurrentContent`、相位停在 LOADING,靠下一次起播幂等复位(失败态无视频在播,`startProgress()` 不跑 ⇒ 无可见回归)。
 - **跨内容 / 同内容的分野(2026-10-11 片 4)**:`onNewPlayStarted(sameContent: Boolean)`(`PlaybackViewBridge` / `PlayerControlApi` 已带参;实现四处 = 页面桥 / 无头桥 / 音乐页桥 / 控制器)由 `PlaybackStarter.play()` 传 `host.isSameContentRestart()` —— 判据 = `ProgressSampling.sameContentRestart(startedPlaybackKey, currentSession?.playbackKey())`(`PlaybackController` 实现;`setData` 内容变更时已 `clearStartedPlaybackKey()`,内核单独释放 / 换源 / 进直播同样清空)。**跨内容**(换集 / 换源 / 换线路 —— `playbackKey` 含线路)⇒ 清零 + 进 LOADING;**同内容**(同集同线路重起播,如自动重试 `host.play(false)`)⇒ 不清零、不进 LOADING、不重置清晰度标签,进度条连续;**`reset=true` 的起播一律按跨内容清零**(它清库内进度、从 0 播,如回前台时内核已停的 `play(true)`;`!reset` 与判据在 `PlaybackStarter.play()` 里合成)。判据单测 `PlaybackProgressSamplerTest.sameContentRestart_onlyWhenBothKeysKnownAndEqual`。
 - **写策略仍保留 `> 0` 判据(片 3 未做,2026-10-11 核查)**:复用内核重播时 `BasePlayerView.replay()` 会 `reset()` 内核,窗口内 `duration/currentPosition` 全 0 而相位是 ACTIVE(同内容重播:`adoptCurrentContent` 在 `replay` 之后立即重武装、gen 匹配;2026-10-24 前旧口径为「URL 未变、字符串比对放行」)⇒ 去掉判据会把 0 写回 UI = §6.17 那个"进度条回缩到 0"回归;且该窗口与"新集加载窗口"在 `(phase, armedGen, kernelGen)` 维度同形,门区分不了。片 1+2 已消除"清不掉"的前提,判据保留。
+
+### 6.23 离线缓存(应用内下载)(2026-12-04 落地)
+
+> 参考上游 TVBox-mobile 的「应用内离线缓存」重建;实现范式是本项目的分层 + Compose,不是移植 Java/XML。
+> 过程与缺陷剖析见 `history/offline-cache.md`,此处只放**现状、不变量与判据**。
+
+**分层落位(受 `AGENTS.md` 硬约束,别把引擎塞进 `data`)**
+
+| 层 | 包(`app/src/main/java/com/zpro/avbox/`) | 职责 | 依赖方向 |
+|---|---|---|---|
+| 实体/DAO/仓库 | `data/OfflineEpisode.kt`、`OfflineEpisodeDao.kt`、`OfflineGroup.kt`、`OfflineRepository.kt` | Room 表 `offlineEpisode`、按组聚合、Flow 读 | 只依赖 bean/io/util/event |
+| 下载引擎 | **`offline/`(14 文件,~3.1k 行)** | 目录规划、内容嗅探、HTTP、渐进式/HLS 下载、合并、自检、调度、前台服务、播放索引 | data/io/util/bean + okhttp |
+| 地址解析 | `sourcedata/OfflinePlayUrlResolver.kt` | 脱离播放会话解析真实直链 | api/bean/util |
+| UI | `ui/DetailDownloadSheet.kt`、`ui/OfflineSeriesActivity.kt`、`ui/OfflinePlayerActivity.kt`、`ui/page/Offline*.kt` | 选集弹层、缓存子 tab、集数页、离线播放页 | 仅 VM/Activity |
+
+无环:`offline → sourcedata → api`,`player → offline`,`data` 不动(只加只读访问)。**`data` 不得 import `offline`**,引擎侧的 `OfflineGroup` 因此放在 `data`(纯聚合函数,可单测)。
+
+**关键不变量(违反会复发已修过的 bug)**
+
+- ⚠️ **不再合成 MP4**(2026-12-05)。HLS 产物就是 `index.m3u8` + `parts/`,由 `HlsMediaSource` 直接播;直链产物是原始下载文件。曾经的 `MediaMuxer` 转封装(`OfflineMediaMerger`,**已删除**)是「有体积、不报错、打不开」的主要来源,且失败时会删掉已经下好的原文件 —— 收益不抵风险。旧版留下的 `index.mp4` 由 `deleteLegacyMergeFiles` 清掉,**不要重新引入合成**。
+- ⚠️ **「是不是媒体」必须按字节头正判**(`OfflineContentSniff.detectContainer`),**不能**用平台 `MediaExtractor`(`OfflineMediaProbe`):它支持的容器比播放内核(media3)窄,mkv/flv/MPEG-PS/部分 mp4 变体读不出轨道 ⇒ 会把能播的文件判死、报「内容非视频」。
+- ⚠️ **扩展名不可信**:源站常把 TS/fMP4 伪装成 `.mp4`。下载完成后按真实容器改名(`renameToContainer`),否则用户在文件管理器里看到 mp4 却放不了。
+- ⚠️ **取样自检只用于旧版合成产物**:`productProblem` 仅在文件名为 `index.mp4` 时才走 `OfflineMediaProbe.verifyThrough`(muxer 写坏的文件能骗过轨道元数据)。其余产物交给播放器判,别用 `MediaExtractor` 当通用判据 —— 会把正常缓存每次启动都删掉重下。
+- ⚠️ **已完成条目要能自愈**:`recoverOnStart()` 的 `sanitizeDoneEpisodes` 对 `STATUS_DONE` 回读产物,确认不是媒体(缺文件/空/网页/占位图)就删文件、打回 `WAITING` 并清空 `resolvedUrl`(**必须清,旧解析地址多半已失效**)。本地 `index.m3u8`(分片模式)跳过此检查,交给播放器判。
+- ⚠️ **总长只认 `Content-Range`,不认状态码**(2026-12-05,真机缺陷)。实测有源对 `Range: bytes=0-`
+  回 **200** 却仍带完整 `Content-Range: bytes 0-164072514/164072515`;按 200 走「整份响应」
+  分支就会丢掉总长(`total=-1`)⇒ **进度条全程无百分比,暂停续传改走 206 才恢复**(现场原症状)。
+  现在 200 与 206 都先取 `totalFromContentRange`,拿不到才回落 `contentLength`。
+  另:200 带 `Content-Range` 时起点必须为 0,否则视为错位、`restart`。
+- ⚠️ **下载中只显示已下载大小,不显示「已下载 / 总量」**(2026-12-05,用户要求)。
+  网盘源普遍给不出总长,强行显示会让同一行文案时有时无;进度统一由进度条表达。
+- **进度呈现的三处约定**(2026-12-05,用户要求):
+  ① 集数页行内 = 进度条 + 右侧百分比(`row.progress`),与卡片行 `OfflineRow` 同一视觉;
+     **百分比常驻**(解析中显示 `0%`,只有 `indeterminate` 时留空),文字节点 `minWidth` 固定,
+     否则「解析中 → 下载中」多出一行文字,卡片高度会跳一下;
+  ② 网速由 `OfflineTaskManager.withSpeed` 用相邻两次 `OfflineLive.downloadedBytes` 差值算
+     (采样间隔 < `SPEED_MIN_INTERVAL_MS=400ms` 时沿用上一拍),并由 `ensureSpeedTicker` 的
+     **1s 定时器**保底刷新 —— HLS 只在分片完成时回调,大分片可能几秒不跳,只靠回调读数会僵住;
+     ⚠️ **算不出非零值时沿用上一次的非零值**(不是报 0):HLS 分片间隙、直链回调落在两次 read
+     之间都会产生 0 增量,报 0 会让「x MB/s」一下消失一下出现;真停下时才由 `clearSpeed` 清空;
+  ③ **进度条按状态整体隐藏是错的**:`OfflineEpisodeRow.showsProgressBar` 只排除 `DONE`。
+     等待队列时若把进度条藏掉(旧实现排除了 `WAITING`),已下了一部分的卡片会突然变矮。
+- **状态文案不带「0 B」**(2026-12-05):`bytes == 0` 时 `PAUSED` 说「已暂停」、`DOWNLOADING`
+  说「下载中」,不显示尺寸 —— 等待中直接点暂停会命中这条。
+- **右侧动作钮**(2026-12-05):
+  - **下载/解析中 = `ic_episode_reverse`(向下箭头)+ 循环下移动画**:位移单向循环、alpha 走
+    三角波(0→1→0),保证 t=0 与 t=1 状态一致,**接缝处不能硬跳**(早先位移和 alpha 各用一套
+    周期,重启瞬间肉眼可见跳动)。组件 = `ui/components/DownloadFlowIcon`,缓存卡片与集数页共用;
+  - **等待队列 = 同一图标但不动**(没在跑);
+  - **已暂停/失败 = `player_ic_play`(播放三角)**,语义是「继续」。旧实现的
+    `ic_arrow_down` 与下载态图标撞车,分不清是「暂停」还是「继续」;
+  - 进度百分比:`indeterminate`(已下载但拿不到总长)显示 `offline_progress_unknown`(`--`),
+    其余一律显示真实百分比 —— **解析阶段必须是 `0%`**,不能留空。
+- ⚠️ **列表行的进度条不要放「0 → 当前值」的入场动画**(2026-12-05,真机反馈):`LazyColumn`
+  回收重建(切 tab 回来)时会重播一次填充动画,看起来像进度条又在走、误读成在下载。
+  `Animatable` 必须用**当前值**初始化,`rememberSaveable` 的 `progressEntered` 标记不解决问题
+  (item 被回收后 `remember` 一样重置)。历史页 / 收藏页 / 缓存页三处同改。
+- **缓存集数页头部**(2026-12-05)三态按钮:全部下完 → **全部播放**;有任务在跑 → **全部暂停**;
+  否则 → **全部开始**。
+  ⚠️ 文案**不能直接看 `pausedAllFlow`** —— 那只是全局开关,默认 `false`,没有任务时会永远显示
+  「全部暂停」。判据 = 本组是否存在 `WAITING`/`DOWNLOADING`/`RESOLVING` 的条目。
+  ⚠️ **`pauseAll()` 必须自己落库**(真机「点全部暂停,等待中的任务状态不变,一级卡片也没变」):
+  只设全局标志 + `OfflineHttp.cancelAll()` 是不够的 —— 等待中的条目还没进调度循环,
+  不会被 `processTask` 观察到,状态会一直停在 `WAITING`。必须把
+  `WAITING`/`RESOLVING`/`DOWNLOADING` 全部写成 `PAUSED` 并 `postChanged()`,
+  同时清空 `_live`(否则一级卡片留着「下载中」的网速残值)。`resumeAll()` 要 `pauseIds.clear()`。
+- **队列顺序**(2026-12-05,真机「先下最后一集」):`nextWaiting()` 只比 `createTime` 不够 ——
+  批量入队常落在同一毫秒,顺序不稳定。补一个集号比较(`comesFirst`),保证同批内**第 1 集先下**。
+- **缓存卡片图标跟随下载状态**(2026-12-05):`card.active` 时右侧徽章用 `DownloadFlowIcon`
+  (底色改 `surfaceContainerHighest`),与集数页同一视觉;否则仍是播放钮。
+- **播放页不显示网速**(2026-12-05):本地文件(缓存视频/本地视频)没有网络流量,网速恒为 0 B/s
+  是纯噪音。`PlayerActionsDelegate.refreshSystemInfo` 按 `view.currentUrl` 经
+  `OfflinePlayback.isLocalPath` 判定后清空 `netSpeedTopRight`/`netSpeedCenter`;
+  **在线页复用已缓存视频时同样适用**(那条路径最终也是 `file://`)。
+- **记录页顶部导航 = 配置管理页同款**(2026-12-05):`CapsuleSegmentedButton` 传
+  `containerColor = surfaceBright`、**不传** `style`(`SegmentStyle.Track`)与 `pressMorph`,
+  与 `ConfigManagePage` 完全一致。
+- ⚠️ **`pause()` 必须自己落库**(2026-12-05,真机「等待中点暂停没反应」)。等待中的条目还没进
+  调度循环,`processTask` 根本不会跑到它 ⇒ 只往 `pauseIds` 里记一笔不会改 DB,UI 读到的仍是
+  `WAITING`。`pause()` 现在对 `WAITING` 直接写 `PAUSED`;`pauseIds` 标记要**保留**,
+  条目若刚好被调度循环取走,`processTask` 会看到它并转 PAUSED(由 `resume()` 负责清理)。
+- **通知栏也是进度条**(2026-12-05):`OfflineService.buildProgressNotification` 用
+  `setProgress(100, percent, false)`;没有总长时 `setProgress(0, 0, true)` 走不确定态,
+  暂停时改为 `false`(保留空条,别让滚动动画在暂停后继续跑)。
+- ⚠️ **探测与写入必须共用同一个流**(2026-12-05,真机缺陷,连续踩了两次)。`isPlaylistResponse`
+  会读走响应开头几个字节,必须 `unread` 还回去。两个致命变体:
+  ① 用 `stream.mark/read/reset` —— `ResponseBody.byteStream()` 不保证支持 mark/reset,复位失败即丢字节;
+  ② 探测内部临时 new 一个 `PushbackInputStream`、`write()` 仍读原始流 —— `unread` 到临时流
+  的字节没人读,照样丢。**正确写法 = 调用前包一层 `PushbackInputStream`,探测与写入共用它**
+  (真机症状:每轮稳定少几个字节、MP4 丢 `ftyp` box 只剩 `isom` 开头、播放器试遍全部解封装器都失败)。
+- ⚠️ **`Content-Range` 起点校验对首次请求同样适用**(2026-12-05)。`Range: bytes=N-` 的响应起点
+  必须等于 N;N=0 时若服务端返回 8 之类的位置,同样是坏数据,必须 `restart`。
+- ⚠️ **整文件下载要显式发 `Range: bytes=0-`**(2026-12-05)。chunked 响应没有 `Content-Length`,
+  `Content-Range` 是拿总字节的**唯一**通道;`OfflineHttp.buildRequest(..., alwaysRange = true)`
+  专供下载器用,播放列表/分片请求保持默认(否则可能被源站拒绝)。
+  **不要**再用「先发 `bytes=0-0` 探测一次」的老办法:那对有状态的本地代理服务会打乱游标。
+- ⚠️ **续传必须校验「残片是否可续」与「服务器返回的起点」**(2026-12-05,真机缺陷)。
+  两个独立保护,缺一个就会产出**体积完全正常、但缺头的 MP4**(真机证据:`head=69 73 6F 6D ...`
+  = `isom`,即丢掉了开头 8 字节的 `00 00 00 1C 66 74 79 70` ftyp box;播放器列出全部
+  解封装器都说读不了,且 `size` 与集名标注的 MB 数精确吻合):
+  ① `isResumablePrefix` —— 只有**文件头能识别出容器**的残片才允许当续传基底,否则删掉从 0 重下;
+  ② `totalFromRangeStart` —— `Range: bytes=N-` 的响应 `Content-Range` 起点必须是 N,
+     不一致就 `restart` 从头下(服务端忽略 Range 时按 N 追加必然错位)。
+- ⚠️ **启动自检要有熔断**(2026-12-05)。`sanitizeDoneEpisodes` 判坏就打回 `WAITING` 重下,
+  若「重下仍产出坏文件」(例如上面那个丢字节 bug),会变成**删文件 → 重下 → 还坏**的死循环,
+  用户看到的是「下完了又被删掉自动重来」。现在同一集连判 `MAX_SANITIZE_STRIKES`(2) 次坏
+  就转 `STATUS_FAILED` 停下(日志 `sanitize give up id= strikes=`),等用户处理。
+- ⚠️ **认不出容器一律判 `CONTENT_INVALID` 并删文件**(2026-12-05)。缺头残片是确定性损坏,
+  不是「media3 能解的自定义封装」;保留它只会让用户在播放器里再失败一次还占空间。
+  诊断行 `content unusable id=N size= head=<HEX>` 用来定位真格式。
+- ⚠️ **源站可能无视 `Accept-Encoding: identity` 仍回 gzip**(2026-12-05)。OkHttp 只解压**它自己**
+  请求的 gzip,不会解压响应里自带的 ⇒ 视频按压缩字节落盘。症状极具辨识度:
+  **体积与集名标注完全对得上,但播放器列出全部解封装器(含 Jpeg/Png/Bmp)都说读不了**。
+  `OfflineContentSniff.expandGzipIfNeeded` 在下载完成后就地解压;这种情况下**必须放弃续传**
+  (`OfflineProgressiveDownloader` 检测到 gzip 头就 `target.delete()` 从 0 重下,因为 Range 偏移
+  与压缩流对不上)。认不出容器时打 `unknown container id=N size= head=<HEX>`,用它定位真格式。
+- ⚠️ **本地播放 URI 必须逐字节百分号编码**(2026-12-05,真机缺陷)。`OfflinePlayback.normalizeFileUri`
+  曾用 `Char.isLetterOrDigit()` 判安全字符,而 `0xE7.toChar()` 是 `ç`、该判定返回 true ⇒
+  中文 UTF-8 的前导字节被原样写进 URI、后续字节才编码,拼出 `ç%8C%AB` 混合体。
+  播放器按 UTF-8 解码后路径错位,`FileDataSource` 报 `ENOENT`(症状:**下载成功、日志有 `done`,
+  但点击播放立刻 `ERROR_CODE_IO_FILE_NOT_FOUND`;MP4 与 m3u8 都中招**)。
+  判据必须按**字节值**落在 ASCII unreserved 集合内,`OfflinePlaybackUriTest` 锁了口径。
+- ⚠️ **续传文件名必须与 URL 无关**(2026-12-05)。`runProgressive` 原按 `guessExt(resolvedUrl)` 命名
+  (`source.mp4`/`source.ts`…),而 resolve 每次返回的后缀可能变(代理改写/重定向/换 query)⇒
+  上次下的一半变成孤儿文件、进度归零。现在下载中一律 `source.bin`,完成后再按字节头改成
+  `source.<真实容器>`,`adoptExistingProduct` 负责把已改名的旧产物认回来续传。
+- ⚠️ **HLS 分片总字节要自己累加**(2026-12-05)。HLS 没有整集 `Content-Length`,原实现只上报
+  `segmentsDone/Total`,于是「总体积」永远空白。现在每个分片记下响应 `Content-Length`,
+  与已下完分片的实测长度相加作为已知下限上报(`OfflineLive.totalBytes`),UI 才有体积可显示。
+- ⚠️ **代理必须透传 Content-Length**(2026-12-05)。`RemoteServer.getProxy` 原一律
+  `newChunkedResponse`,chunked **天然没有** `Content-Length` ⇒ 走本地代理的源(网盘类)
+  下载时永远拿不到总大小。现在有长度时用 `newFixedLengthResponse`。
+- ⚠️ **直链下载前先探测总长**(2026-12-05)。`OfflineProgressiveDownloader` 先发
+  `Range: bytes=0-0` 读 `Content-Range` 求总字节,失败才回落 `Content-Length`/`probedTotal`。
+- ⚠️ **总长未知必须报 0,不能拿「已下载」冒充总量**(2026-12-05)。`OfflineProgressiveDownloader` 早先在 `contentLength == -1` 时回落成 `written`,于是首帧就 100%;暂停后再续传拿到 `Content-Range` 才恢复正常。同时 `OfflineHttp.buildRequest` 强制 `Accept-Encoding: identity`:否则 OkHttp 透明解压会剥掉 `Content-Length`(既拿不到总长,Range 字节偏移也会错位)。UI 侧总长为 0 时走 `indeterminate` 不确定进度,不显示百分比。
+- ⚠️ **`downloadedBytes` 必须节流落库**(`LIVE_PERSIST_INTERVAL_MS = 3s`,只在 `DOWNLOADING` 写)。原本只在暂停/完成写 ⇒ 下载途中恒为 0 ⇒ 卡片与集数页的「占用 / 已下载大小」全程不动,只有进度条(走 `live` 实时流)在动。**进度条会动但数字不动 = 这个坑**。
+- ⚠️ **实时进度有两条通道,别混用**:`OfflineLive`(StateFlow,500ms 级,只给进度条/速度)+ DB `downloadedBytes`(3s 级,给大小/占用)。UI 取大小一律走 `OfflineEpisodeRow.liveBytes`(done → totalBytes;有 live 且 > 0 → live 值;否则回落 DB)。
+- ⚠️ **卡片占用不能重复计数**:`OfflineGroup.totalBytes` **已包含**未完成集的 `downloadedBytes`,卡片再叠加 live 总量会翻倍。正确口径 = `group.totalBytes + Σ(live.downloadedBytes - db.downloadedBytes).coerceAtLeast(0)`。
+- ⚠️ **Wi-Fi 等待不得放弃队列**:`runLoop` 在「仅 Wi-Fi + 非 Wi-Fi」时 sleep 轮询、`continue`(不 break),切回 Wi-Fi 自动继续。
+- ⚠️ **失败退避后必须自己 kick**:`failTask` 把条目退回 `WAITING` 并设 `retryAt`,但此时调度循环已退出 ⇒ 必须延时 `kick()`,否则任务永久停在「等待中」。
+- ⚠️ **播放侧短路判据要严格**:`PlaybackStarter` 只在「本集已有缓存文件」或「URL 本来就是本地路径」时走本地,且本地路径**必须跳过 M3U8 净化与代理**(本地 `index.m3u8` 不能被当网络播放列表处理),并 `cancelPlayTimeout()` 取消解析看门狗。
+
+**存储与格式**
+
+- 根目录 `getExternalFilesDir(null)/offline/`,层级 `<vodId_剧名>/<线路>/<NNN_集名>/parts`,每层写 `.nomedia`(相册/媒体库不可见),卸载即清。
+- 产物:HLS = `index.m3u8` + `parts/seg_N.ts`(直接可播);直链 = `source.<真实容器>`(mp4/ts/mkv/flv…)。
+- 本地 `index.m3u8` 里的密钥/init 段 URI 必须带 `parts/` 前缀(它们都落在 `parts/` 下),否则本地播放取不到。
+- 目录/文件名清洗 `OfflineStorage.sanitize`(非法字符 → `_`、截断 50 字符、空名 → `unknown`)。
+
+**支持的清单形态(明确拒绝的会回结构化失败码)**
+
+| 形态 | 结果 |
+|---|---|
+| master 播放列表 | 自动选最高码率(同码率比分辨率) |
+| `#EXT-X-KEY` AES-128 | 下载密钥、解密拼接、保留 IV |
+| `#EXT-X-MAP`(fMP4) | 落盘 init 段后拼接 |
+| 直播(无 `#EXT-X-ENDLIST`) | `PLAYLIST_LIVE_UNSUPPORTED` |
+| `#EXT-X-BYTERANGE` | `PLAYLIST_BYTERANGE_UNSUPPORTED` |
+| `SAMPLE-AES` / DRM | `PLAYLIST_SAMPLE_AES_UNSUPPORTED` |
+| 需网页嗅探的集数(parse=1 且解析结果仍 parse=1) | `SNIFF_UNSUPPORTED`(**不做后台 WebView**) |
+
+**调度参数**:单线程队列、一次 1 集、集内 HLS 分片 4 线程;分片级断点续传(已存在且合法即跳过);分片 401/404 时重新解析续传(上限 3 次);失败自动重试 3 次、间隔 5s;分片单次重试 2 次。
+
+**失败原因一律枚举**(`OfflineFailure`),引擎层**零中文字面量**(`i18n_gate` 非 ui 层同样要求);UI 侧由 `offlineFailureText()` 映射到 `offline_fail_*` 文案。
+
+**库与迁移**
+
+- `AppDataBase` version **3**(`offlineEpisode` 表)、库文件名 `tvbox.v4.db` 不变,`MIGRATION_2_3` 原地升级。
+- ⚠️ 装了新包(v3)再回装旧包(编译期 v2)会被 Room 判降级,需清数据(与追剧表那次同)。
+
+**日志**:统一前缀 `echo-offline-*`(已进 `AppLog.FILE_LOG_PREFIXES` 白名单,会落 `files/preload_debug.log`)。取日志与排障姿势见下条「日志与自查」。
 
 ## 7. 未决 / 待细化清单
 

@@ -52,8 +52,6 @@ import com.zpro.avbox.util.TimeAgoUnit
 import com.zpro.avbox.util.timeAgoValueOf
 import kotlin.math.roundToInt
 
-internal const val PROGRESS_ENTER_DURATION_MS = 600
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun HistoryRow(
@@ -68,7 +66,6 @@ internal fun HistoryRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    var progressEntered by rememberSaveable { mutableStateOf(false) }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(HistoryCardCorner),
@@ -147,17 +144,11 @@ internal fun HistoryRow(
                 }
                 val barProgress = playedPercent?.let { it / 100f } ?: episodeFraction ?: 0f
                 val barColor = MaterialTheme.colorScheme.primary
-                val progressAnim = remember {
-                    Animatable(if (progressEntered) barProgress else 0f)
-                }
+                val progressAnim = remember { Animatable(barProgress) }
                 LaunchedEffect(barProgress) {
-                    val spec = if (progressEntered) {
-                        ProgressIndicatorDefaults.ProgressAnimationSpec
-                    } else {
-                        tween(PROGRESS_ENTER_DURATION_MS)
-                    }
-                    progressEntered = true
-                    progressAnim.animateTo(barProgress, spec)
+                    // 首帧直接到位：条目被 LazyColumn 回收后重建（切 tab 回来）时会重播
+                    // 「0 → 当前值」的填充动画，看起来像进度条又走了一遍，容易被误读成在下载
+                    progressAnim.animateTo(barProgress, ProgressIndicatorDefaults.ProgressAnimationSpec)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     LinearProgressIndicator(

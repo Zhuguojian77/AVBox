@@ -11,6 +11,8 @@ import com.zpro.avbox.bean.VodInfo
 import com.zpro.avbox.data.WatchProgressStore
 import com.zpro.avbox.player.core.SlowOpenSignal
 import com.zpro.avbox.player.core.VideoCodecInfo
+import com.zpro.avbox.offline.OfflinePlayback
+import com.zpro.avbox.server.CastFileServer
 import com.zpro.avbox.server.ControlManager
 import com.zpro.avbox.sourcedata.SourceHelper
 import com.zpro.avbox.sourcedata.SourceViewModel
@@ -266,12 +268,43 @@ class PlaybackController {
     fun getCastUrl(url: String?): String? {
         if (url == null || url.isEmpty()) return url
         if (isM3u8ProxyUrl(url) && !TextUtils.isEmpty(m3u8SourceUrl)) return m3u8SourceUrl
+        // 本地文件（缓存视频/本地视频）：投屏设备只能吃 HTTP，且普遍要 Range 才能 seek/起播。
+        // 登记成 token 后由 RemoteServer 的 /cast/<token> 按 Range 返回，地址换成局域网 IP。
+        val localFile = localFileOf(url)
+        if (localFile != null) {
+            val token = CastFileServer.register(localFile)
+            if (token != null) {
+                val remote = CastFileServer.urlFor(token)
+                if (remote.isNotEmpty()) {
+                    AppLog.i("echo-cast: local -> " + remote)
+                    return remote
+                }
+            }
+            return null
+        }
         val local = ControlManager.get().getAddress(true)
         val server = ControlManager.get().getAddress(false)
         if (!TextUtils.isEmpty(local) && !TextUtils.isEmpty(server) && url.startsWith(local)) {
             return server + url.substring(local.length)
         }
         return url
+    }
+
+    /** 把 `file://` / 本地路径还原成 [File]；不是本地路径返回 null。 */
+    private fun localFileOf(url: String): java.io.File? {
+        if (!OfflinePlayback.isLocalPath(url)) return null
+        return try {
+            val raw = if (url.startsWith("file://")) {
+                val decoded = java.net.URI(url)
+                decoded.path ?: url.removePrefix("file://")
+            } else {
+                url
+            }
+            val file = java.io.File(raw)
+            if (file.exists() && file.isFile) file else null
+        } catch (th: Throwable) {
+            null
+        }
     }
 
     fun isM3u8ProxyUrl(url: String?): Boolean {
@@ -1039,6 +1072,10 @@ class PlaybackController {
         override fun migrateProgressOnLineSwitch() {
             this@PlaybackController.migrateProgressOnLineSwitch()
         }
+
+        // 网速显示由 `PlayerActionsDelegate.refreshSystemInfo` 按当前播放地址判定，
+        // 这里无需转发
+        override fun markLocalPlayback(local: Boolean) = Unit
 
         override fun clearInheritProgress() {
             progress.clearInheritProgress()

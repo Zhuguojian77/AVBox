@@ -16,4 +16,13 @@
     <external-path
         name="beta_external_files_path"
         path="Android/data/" />
+
+    <!-- 调试日志导出目录：Android/data/<包名>/files/logs/ -->
+    <external-files-path
+        name="debug_log_path"
+        path="logs/" />
+    <!-- 离线缓存导出（如需分享单个缓存文件） -->
+    <external-files-path
+        name="offline_files_path"
+        path="offline/" />
 </paths>

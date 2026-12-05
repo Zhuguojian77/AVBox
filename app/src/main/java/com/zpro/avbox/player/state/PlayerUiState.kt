@@ -71,6 +71,15 @@ class PlayerUiState {
     var netSpeedCenter: String by mutableStateOf("")
         private set
 
+    /**
+     * 当前播放的是本地文件（缓存视频 / 本地视频）。
+     *
+     * 本地播放没有网络流量，网速必然显示 0 B/s —— 那是噪音，直接不显示。
+     * 在线页复用已缓存视频时同样置位。
+     */
+    var localPlayback: Boolean by mutableStateOf(false)
+        private set
+
     var topLeftVisible: Boolean by mutableStateOf(false)
         private set
     var topRightVisible: Boolean by mutableStateOf(false)
@@ -151,6 +160,17 @@ class PlayerUiState {
         private set
     var tipErr: Boolean by mutableStateOf(false)
         private set
+
+    /**
+     * 投屏准备中：点了投屏按钮到拿到可投地址之间要解析（最长 5s），
+     * 这段时间没有任何反馈，用户会以为按钮没响应。用它驱动一个小 loading。
+     */
+    var castPreparing: Boolean by mutableStateOf(false)
+        private set
+
+    fun updateCastPreparing(value: Boolean) {
+        castPreparing = value
+    }
 
     val tipVisible: Boolean get() = tipLoading || tipErr
 
@@ -333,6 +353,10 @@ class PlayerUiState {
 
     fun updateNetSpeedTopRightVisible(value: Boolean) {
         netSpeedTopRightVisible = value
+    }
+
+    fun updateLocalPlayback(value: Boolean) {
+        localPlayback = value
     }
 
     fun updateDuration(value: Int) {

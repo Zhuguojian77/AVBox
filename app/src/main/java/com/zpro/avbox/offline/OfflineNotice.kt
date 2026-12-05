@@ -1,0 +1,67 @@
+package com.zpro.avbox.offline
+
+import com.zpro.avbox.data.OfflineEpisode
+import com.zpro.avbox.util.KV
+import com.zpro.avbox.util.KVKeys
+
+/** 首次下载的免责声明门禁（同意后不再提示）。 */
+object OfflineNotice {
+
+    fun accepted(): Boolean = KV.get(KVKeys.OFFLINE_NOTICE_ACCEPTED, false)
+
+    fun accept() {
+        KV.put(KVKeys.OFFLINE_NOTICE_ACCEPTED, true)
+    }
+
+    fun wifiOnly(): Boolean = KV.get(KVKeys.OFFLINE_WIFI_ONLY, KVKeys.OFFLINE_WIFI_ONLY_DEFAULT)
+
+    fun setWifiOnly(value: Boolean) {
+        KV.put(KVKeys.OFFLINE_WIFI_ONLY, value)
+    }
+
+    /**
+     * 构造待入队的下载条目。同一集重复入队时复用已有行（重置为等待态）。
+     */
+    fun buildEpisode(
+        sourceKey: String?,
+        vodId: String?,
+        vodName: String?,
+        vodPic: String?,
+        flag: String?,
+        episodeIndex: Int,
+        episodeName: String?,
+        rawUrl: String?,
+        existing: OfflineEpisode?,
+        now: Long = System.currentTimeMillis(),
+    ): OfflineEpisode {
+        val episode = existing ?: OfflineEpisode()
+        episode.sourceKey = sourceKey
+        episode.vodId = vodId
+        episode.vodName = vodName
+        episode.vodPic = vodPic
+        episode.flag = flag
+        episode.episodeIndex = episodeIndex
+        episode.episodeName = episodeName
+        episode.rawUrl = rawUrl
+        episode.resolvedUrl = null
+        episode.headersJson = null
+        episode.status = OfflineEpisode.STATUS_WAITING
+        episode.errMsg = null
+        episode.totalBytes = 0
+        episode.downloadedBytes = 0
+        episode.localFilePath = null
+        if (episode.createTime <= 0) episode.createTime = now
+        episode.updateTime = now
+        return episode
+    }
+
+    /** 删除条目时连带删除磁盘文件（放后台线程调用）。 */
+    fun deleteFiles(episode: OfflineEpisode) {
+        val dir = episode.localDir
+        if (!dir.isNullOrEmpty()) {
+            val file = java.io.File(dir)
+            OfflineStorage.deleteRecursive(file)
+            OfflineStorage.cleanEmptyParents(file.parentFile)
+        }
+    }
+}

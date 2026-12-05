@@ -111,6 +111,13 @@ internal class PlayContainerOverlays(private val host: PlayContainer) {
         onTipStateChanged(PlayerTipState())
     }
 
+    /** 投屏准备中的 loading：只写状态，由 Compose 层画一个小转圈（不占满屏、不挡手势判断）。 */
+    fun setCastPreparing(value: Boolean) {
+        host.handler?.post {
+            host.playerController?.getUiState()?.updateCastPreparing(value)
+        }
+    }
+
     fun showPreloadReady() {
         val activity = host.attachedActivity
         val handler = host.handler

@@ -4,12 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -32,9 +30,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zpro.avbox.R
-import com.zpro.avbox.api.ApiConfig
 import com.zpro.avbox.data.FollowDays
 import com.zpro.avbox.ui.components.FollowReminderSheet
+import com.zpro.avbox.util.PermissionHelper
 
 internal val HeroScrollFadeDistance = 300.dp
 
@@ -65,8 +63,6 @@ internal fun DetailContent(
     val description = remember(info.des) { removeHtmlTag(info.des) }
     var followScheduleOpen by rememberSaveable { mutableStateOf(false) }
 
-    val currentSource = ApiConfig.get().getSource(vm.firstsourceKey)
-    val displaySourceName = currentSource?.name ?: vm.firstsourceKey
     val heroRollPaused by vm.fullScreen.collectAsState()
 
     LazyColumn(
@@ -88,10 +84,13 @@ internal fun DetailContent(
                 followed = followRecord != null,
                 onPosterPic = onPosterPic,
                 onSeed = onSeed,
-                onBack = { activity.onBackPressedDispatcher.onBackPressed() },
                 onPlay = { vm.onPlayRequested(DetailPlaybackEntry.PlayCapsule) },
                 onMusic = { activity.openMusicPlayer() },
                 onCast = { activity.openCast() },
+                onDownload = {
+                    PermissionHelper.requestNotificationIfNeeded(activity)
+                    vm.openOfflineSheet()
+                },
                 onCollect = { vm.toggleCollect() },
                 onFollow = { followScheduleOpen = true },
                 vm = vm,
@@ -125,17 +124,6 @@ internal fun DetailContent(
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(start = 8.dp),
                         )
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            text = stringResource(R.string.detail_source, displaySourceName),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .padding(start = 12.dp)
-                                .widthIn(max = 180.dp),
-                        )
                     }
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
@@ -154,9 +142,7 @@ internal fun DetailContent(
             }
         }
 
-        item(key = "sources") {
-            SourceSection(vm, currentSourceName = displaySourceName)
-        }
+        // 片源列表已上移到吸顶栏的「换源」面板（DetailScreen.DetailStickyTopBar）
 
         item(key = "tmdb_info") {
             TmdbCastSection(vm, info.name, info.en, info.year)
@@ -176,6 +162,8 @@ internal fun DetailContent(
             onSave = { days, hour -> vm.saveFollow(days, hour) },
         )
     }
+
+    DetailDownloadSheet(vm)
 }
 
 @Composable

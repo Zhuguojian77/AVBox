@@ -11,13 +11,23 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -33,6 +43,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -47,6 +59,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.zpro.avbox.R
+import com.zpro.avbox.api.ApiConfig
 import com.zpro.avbox.player.state.PlayerUiState
 import com.zpro.avbox.ui.player.CastSheet
 import com.zpro.avbox.ui.components.HomeBackdrop
@@ -73,6 +86,15 @@ private const val EntrySlideDurationMs = 300
 private const val ContentSlideRatio = 0.2f
 
 private const val FlatScrollScrimAlpha = 0.45f
+
+/** 吸顶栏底衬：顶部较实、到底部完全透明，让按钮区始终可读又不形成硬边。 */
+private const val StickyScrimTopAlpha = 0.92f
+private const val StickyScrimFadeAlpha = 0.55f
+
+private const val StickyActionAlpha = 0.75f
+
+/** 玻璃采样带高度：顶栏（含状态栏）之外多留一点，覆盖按钮下沿。 */
+private val DetailGlassBandPx = 72.dp
 
 private val FlatPageScrimStops = arrayOf(
     0f to Color.Black.copy(alpha = 0.05f),
@@ -110,6 +132,22 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
     }
     val heroGone by remember(listState) {
         derivedStateOf { listState.firstVisibleItemIndex > 0 }
+    }
+    // 吸顶栏的换源数据：当前源 + 其它候选源，点开是设置页同款单选面板
+    val sourceChips by vm.sourceChips.collectAsState()
+    val currentSourceName = ApiConfig.get().getSource(vm.firstsourceKey)?.name
+        ?.takeIf { it.isNotEmpty() }
+        ?: vm.firstsourceKey.takeIf { it.isNotEmpty() }
+    val stickySourceNames = remember(sourceChips, currentSourceName) {
+        listOfNotNull(currentSourceName) + sourceChips.map { it.name }
+    }.distinct()
+    val onSelectStickySource: (Int) -> Unit = { index ->
+        val name = stickySourceNames.getOrNull(index)
+        if (name != null && name != currentSourceName) {
+            sourceChips.firstOrNull { it.name == name }?.let { chip ->
+                vm.candidateForKey(chip.key)?.let { vm.switchSource(it) }
+            }
+        }
     }
     val configuration = LocalConfiguration.current
     val flatHero = flatHeroLayout(
@@ -241,7 +279,20 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
         }
     }
 
+    // 完全照搬 `AppTopBarScaffold` 的做法（设置页/首页顶栏那套，玻璃效果已验证）：
+    // ① backdrop 只 `drawContent()`，**不垫实色底**；
+    // ② 录制范围用 `glassBounds` 限定为「顶部那一条」，不是全屏；
+    // ③ 采样源包含顶部 scrim，有明暗边界，lens 折射才看得出来。
     val pageBackdrop = rememberLayerBackdrop(onDraw = { drawContent() })
+    val glassBandHeight = with(density) {
+        WindowInsets.statusBarsIgnoringVisibility.getTop(this).toDp() + DetailGlassBandPx
+    }
+    val glassBounds: (Size) -> Rect? = remember(glassBandHeight, density) {
+        { size -> Rect(0f, 0f, size.width, with(density) { glassBandHeight.toPx() }) }
+    }
+    // 播放按钮单独用一份 backdrop，只采海报层：它和顶部栏不能共用同一个采样层，
+    // 否则「采样层包含播放按钮自己」会自采样递归闪退。
+    val posterBackdrop = rememberLayerBackdrop(onDraw = { drawContent() })
     MaterialTheme(colorScheme = colorScheme) {
         Box(
             modifier = Modifier
@@ -249,9 +300,14 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                 .onSizeChanged { slideWidthPx = it.width.toFloat() }
                 .background(MaterialTheme.colorScheme.surface),
         ) {
+            // 采样层：**只包海报底图**。
+            // ⚠️ 绝不能把「使用该 backdrop 的玻璃按钮」也包进来 —— 播放按钮就在下面的
+            // DetailContent 里、用 glassTopBarSurface 采样同一个 pageBackdrop，
+            // 一旦它落在被录制范围内就会自采样递归，绘制时直接栈溢出闪退（真机复现过）。
+            // 玻璃按钮全部在外层，属于「观察者」，只读这张底图。
             if (flatHero) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    Box(modifier = Modifier.fillMaxSize().layerBackdrop(pageBackdrop)) {
+                    Box(modifier = Modifier.fillMaxSize().layerBackdrop(posterBackdrop)) {
                         val info = vm.vodInfo
                         if (info != null) {
                             DetailHeroPoster(
@@ -280,15 +336,17 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                     FlatScrollScrim(progress = { heroProgress })
                 }
             } else {
-                PosterBackdrop(
-                    pic = backdropSource,
-                    onImage = { image ->
-                        scope.launch {
-                            val seed = withContext(Dispatchers.Default) { ImagePalette.seedOf(image) }
-                            if (seed != null && backdropSeed == null) backdropSeed = seed
-                        }
-                    },
-                )
+                Box(modifier = Modifier.fillMaxSize().layerBackdrop(posterBackdrop)) {
+                    PosterBackdrop(
+                        pic = backdropSource,
+                        onImage = { image ->
+                            scope.launch {
+                                val seed = withContext(Dispatchers.Default) { ImagePalette.seedOf(image) }
+                                if (seed != null && backdropSeed == null) backdropSeed = seed
+                            }
+                        },
+                    )
+                }
             }
 
             Box(
@@ -296,14 +354,15 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                     .fillMaxSize()
                     .offset {
                         IntOffset((-slideProgress() * slideWidthPx * ContentSlideRatio).toInt(), 0)
-                    },
+                    }
+                    // 顶部栏的采样源：这一层「内容 + 顶部 scrim」，有明暗边界。
+                    // 播放按钮不在这里采样（见下），所以不会自采样。
+                    .layerBackdrop(pageBackdrop, glassBounds),
             ) {
                 if (!fullBox || exitingFullscreen) {
                     when (val state = pageState) {
                         is DetailViewModel.PageState.Loading -> {
-                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                ContainedLoadingIndicator(Modifier.size(64.dp))
-                            }
+                            // 占位：真正的加载遮罩画在顶部栏之后（能盖住顶部按钮）
                         }
 
                         is DetailViewModel.PageState.Empty -> {
@@ -320,7 +379,8 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                         }
 
                         is DetailViewModel.PageState.Ready -> {
-                            CompositionLocalProvider(LocalTopBarGlassBackdrop provides pageBackdrop) {
+                            // 播放按钮等「内容里的玻璃」采样海报层（在内容层外面，无递归）
+                            CompositionLocalProvider(LocalTopBarGlassBackdrop provides posterBackdrop) {
                                 DetailContent(
                                     activity = activity,
                                     vm = vm,
@@ -332,11 +392,50 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                         }
                     }
                 }
-                if (!fullBox || exitingFullscreen) {
+                // 加载态不画顶部黑色渐变：那时上面没有按钮需要 `DetailTopScrim` 托底，
+                // 而它会在状态栏那一条压出一道黑边，和下方偏白的背景形成分界，
+                // 看起来像「残留的一条阴影」。等 Ready 再画。
+                if ((!fullBox || exitingFullscreen) && pageState !is DetailViewModel.PageState.Loading) {
                     DetailTopScrim(
                         modifier = Modifier.align(Alignment.TopCenter),
                         alpha = if (flatHero) 1f else 1f - heroProgress,
                     )
+                }
+            }
+
+            // 吸顶栏放在采样层外面：它是玻璃的「观察者」，不能落在被采集的内容里。
+            // 加载态**不渲染**（而非被遮罩压住）：那时页面还没有内容可看，
+            // 按钮悬在遮罩上会「透出来」，等 Ready 再出现，视觉上更干净。
+            if ((!fullBox || exitingFullscreen) && pageState !is DetailViewModel.PageState.Loading) {
+                CompositionLocalProvider(LocalTopBarGlassBackdrop provides pageBackdrop) {
+                    DetailStickyTopBar(
+                        currentSourceName = currentSourceName,
+                        sourceNames = stickySourceNames,
+                        onSelectSource = onSelectStickySource,
+                        onBack = { activity.onBackPressedDispatcher.onBackPressed() },
+                        scrimAlpha = if (flatHero) 1f else heroProgress.coerceIn(0f, 1f),
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
+                }
+            }
+
+            // 加载遮罩：**不加任何底色**（与改造前一致）—— 底下的模糊海报直接透上来，
+            // 铺 surface 会偏白。顶部栏在加载态已不渲染，所以不需要靠遮罩去盖它。
+            if ((!fullBox || exitingFullscreen) && pageState is DetailViewModel.PageState.Loading) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            // 遮罩期间吞掉触摸，避免在还没加载完时点进空页面
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent().changes.forEach { it.consume() }
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ContainedLoadingIndicator(Modifier.size(64.dp))
                 }
             }
 
@@ -380,8 +479,87 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
 
 @Composable
 private fun PlayerCastOverlay(state: PlayerUiState) {
+    if (state.castPreparing) {
+        // 点投屏到拿到地址之间要解析（最长 5s）：给一个轻量 loading，
+        // 否则这段时间界面毫无变化，用户会以为按钮坏了并反复点
+        CastPreparingOverlay()
+    }
     state.castSheet?.let { sheet ->
         CastSheet(sheet) { state.dismissCastSheet() }
+    }
+}
+
+@Composable
+private fun CastPreparingOverlay() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                // 吞掉触摸：准备期间避免重复点投屏把请求叠起来
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent().changes.forEach { it.consume() }
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ContainedLoadingIndicator(
+                    modifier = Modifier.size(22.dp),
+                    containerColor = Color.Transparent,
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = stringResource(R.string.cast_preparing),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailStickyTopBar(
+    currentSourceName: String?,
+    sourceNames: List<String>,
+    onSelectSource: (Int) -> Unit,
+    onBack: () -> Unit,
+    scrimAlpha: Float,
+    modifier: Modifier = Modifier,
+) {
+    val alpha = scrimAlpha.coerceIn(0f, 1f)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            // 滚走后按钮下垫一层渐变底，避免按钮直接压在内容上糊成一片；
+            // 未滚动时透明，让 hero 的顶部渐暗层继续负责可读性。
+            // ⚠️ 收尾色标必须用 `surface.copy(alpha = 0f)`，不能用 `Color.Transparent`：
+            // 后者是「透明黑」，与浅色 surface 做 sRGB 插值会经过灰色，
+            // 画出来就是一条横向贯穿整屏的灰白发丝带（真机踩过）。
+            .background(
+                Brush.verticalGradient(
+                    0f to MaterialTheme.colorScheme.surface.copy(alpha = StickyScrimTopAlpha * alpha),
+                    0.7f to MaterialTheme.colorScheme.surface.copy(alpha = StickyScrimFadeAlpha * alpha),
+                    1f to MaterialTheme.colorScheme.surface.copy(alpha = 0f),
+                ),
+            ),
+    ) {
+        DetailHeroTopActions(
+            currentSourceName = currentSourceName,
+            sourceNames = sourceNames,
+            onSelectSource = onSelectSource,
+            onBack = onBack,
+            fallbackColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = StickyActionAlpha),
+        )
     }
 }
 

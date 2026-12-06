@@ -33,6 +33,8 @@ data class VodInfo(
     val updateTime: Long = 0,
     val playerCfg: String = "",
     val reverseSort: Boolean = false,
+    /** 这条记录来自离线缓存播放（历史列表据此区分在线/离线，并决定点击去向） */
+    val offlineRecord: Boolean = false,
 ) : Serializable {
 
     fun reverse() {

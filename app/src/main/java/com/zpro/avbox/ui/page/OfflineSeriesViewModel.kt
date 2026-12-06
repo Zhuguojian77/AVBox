@@ -9,6 +9,7 @@ import com.zpro.avbox.data.AppGraph
 import com.zpro.avbox.data.OfflineEpisode
 import com.zpro.avbox.offline.OfflineLive
 import com.zpro.avbox.offline.OfflineTaskManager
+import com.zpro.avbox.offline.OfflineEpisodeOrder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +21,13 @@ import kotlinx.coroutines.withContext
 data class OfflineEpisodeRow(
     val episode: OfflineEpisode,
     val live: OfflineLive?,
+    /**
+     * 该集是否已领到下载槽位（内存态，比 DB 状态更早一步）。
+     *
+     * `resume()` 先落库 WAITING、调度线程随后才改成 RESOLVING；中间那一帧只看 DB 会画出
+     * 「等待中」的时钟图标再跳成箭头（暂停→继续时闪一下）。为 true 时按下载中渲染。
+     */
+    val hasSlot: Boolean = false,
 ) {
     /**
      * 已下载字节：**优先取实时进度**。
@@ -49,6 +57,11 @@ data class OfflineEpisodeRow(
             0L
         }
 
+    /** 已领槽位的集：DB 可能还是 WAITING，但它在跑（见 [hasSlot]）。 */
+    val running: Boolean
+        get() = displayStatus == OfflineEpisode.STATUS_DOWNLOADING ||
+            displayStatus == OfflineEpisode.STATUS_RESOLVING
+
     val progress: Float
         get() = when {
             episode.status == OfflineEpisode.STATUS_DONE -> 1f
@@ -67,6 +80,14 @@ data class OfflineEpisodeRow(
     val indeterminate: Boolean
         get() = episode.status == OfflineEpisode.STATUS_DOWNLOADING &&
             liveTotal <= 0 && (live == null || live.segmentsTotal <= 0)
+
+    /** 实际用于渲染的状态：已占槽位的 WAITING 视同 RESOLVING。 */
+    val displayStatus: Int
+        get() = if (hasSlot && episode.status == OfflineEpisode.STATUS_WAITING) {
+            OfflineEpisode.STATUS_RESOLVING
+        } else {
+            episode.status
+        }
 
     /**
      * 是否显示进度条。
@@ -100,12 +121,19 @@ class OfflineSeriesViewModel : ViewModel(), TmdbPosterCache {
     private val _totalBytes = MutableStateFlow(0L)
     val totalBytes: StateFlow<Long> = _totalBytes.asStateFlow()
 
-    /** 全局暂停态：头部按钮据此在「全部开始 / 全部暂停」之间切换 */
-    val pausedAll: StateFlow<Boolean> = OfflineTaskManager.pausedAllFlow
+    /**
+     * 「全部暂停 / 全部开始」只作用于**本剧**（需求 10）：A 剧暂停不影响 B 剧，
+     * 让出的下载槽位由调度器补给别人。
+     */
+    fun pauseAll() {
+        if (groupKey.isEmpty()) return
+        OfflineTaskManager.pauseGroup(groupKey)
+    }
 
-    fun pauseAll() = OfflineTaskManager.pauseAll()
-
-    fun resumeAll() = OfflineTaskManager.resumeAll()
+    fun resumeAll() {
+        if (groupKey.isEmpty()) return
+        OfflineTaskManager.resumeGroup(groupKey)
+    }
 
     private var latest: List<OfflineEpisode> = emptyList()
 
@@ -114,10 +142,51 @@ class OfflineSeriesViewModel : ViewModel(), TmdbPosterCache {
     /** 整组被删除（或无任何缓存条目）时回调，宿主用来关闭页面。 */
     var onEmpty: (() -> Unit)? = null
 
+    /** 是否处于拖拽排序模式（右上角按钮开启） */
+    private val _reorderMode = MutableStateFlow(false)
+    val reorderMode: StateFlow<Boolean> = _reorderMode.asStateFlow()
+
+    /**
+     * 用户自定义的集顺序（episodeIndex 列表，null = 未自定义）。
+     *
+     * 拖拽只是**展示/播放顺序**，不动 `episodeIndex`（它同时是源站集号、缓存目录名与
+     * 离线播放 key 的一部分，改了会找不到已下好的文件）。持久化在 KV，按 groupKey 分键。
+     */
+    private var customOrder: List<Int>? = null
+
+    fun enterReorder() {
+        _reorderMode.value = true
+    }
+
+    fun exitReorder() {
+        _reorderMode.value = false
+    }
+
+    /** 提交一次拖拽结果并落盘。 */
+    fun applyReorder(orderedIndexes: List<Int>) {
+        if (orderedIndexes.isEmpty()) return
+        customOrder = orderedIndexes
+        persistOrder(orderedIndexes)
+        publish()
+    }
+
+    private fun loadOrder() {
+        customOrder = OfflineEpisodeOrder.load(groupKey)
+    }
+
+    private fun persistOrder(ordered: List<Int>) {
+        OfflineEpisodeOrder.save(groupKey, ordered)
+    }
+
+    /** 按自定义顺序（缺失的集按集号补在后面）排出展示用列表。 */
+    private fun ordered(episodes: List<OfflineEpisode>): List<OfflineEpisode> =
+        OfflineEpisodeOrder.apply(episodes, customOrder)
+
     fun bind(groupKey: String, fallbackTitle: String) {
         if (this.groupKey == groupKey) return
         this.groupKey = groupKey
         _title.value = fallbackTitle
+        loadOrder()
         viewModelScope.launch(Dispatchers.IO) {
             AppGraph.offlineRepository.observeEpisodes(groupKey).collect { episodes ->
                 latest = episodes
@@ -129,6 +198,11 @@ class OfflineSeriesViewModel : ViewModel(), TmdbPosterCache {
         }
         viewModelScope.launch {
             OfflineTaskManager.live.collect {
+                publish()
+            }
+        }
+        viewModelScope.launch {
+            OfflineTaskManager.runningIds.collect {
                 publish()
             }
         }
@@ -152,8 +226,9 @@ class OfflineSeriesViewModel : ViewModel(), TmdbPosterCache {
             val bean = ApiConfig.get().getSource(first.sourceKey)
             _sourceName.value = bean?.name?.takeIf { it.isNotEmpty() } ?: first.sourceKey.orEmpty()
         }
-        val rows = episodes.sortedBy { it.episodeIndex }.map { episode ->
-            OfflineEpisodeRow(episode, live[episode.id])
+        val running = OfflineTaskManager.runningIds.value
+        val rows = ordered(episodes).map { episode ->
+            OfflineEpisodeRow(episode, live[episode.id], hasSlot = episode.id in running)
         }
         _doneCount.value = episodes.count { it.status == OfflineEpisode.STATUS_DONE }
         _totalBytes.value = rows.sumOf { it.liveBytes }

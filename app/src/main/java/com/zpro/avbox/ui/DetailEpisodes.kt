@@ -369,6 +369,8 @@ internal fun EpisodeSheet(vm: DetailViewModel, slideFromEnd: Boolean, showQualit
             },
         isScrollable = false,
         slideFromEnd = slideFromEnd,
+        // 播放页：面板叠在视频上，Compose 采样层拿不到视频像素，用不透明底色
+        opaque = true,
         modifier = if (slideFromEnd) {
             Modifier
         } else {

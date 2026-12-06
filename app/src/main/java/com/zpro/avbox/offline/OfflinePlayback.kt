@@ -123,10 +123,17 @@ object OfflinePlayback {
 
     private val HEX = charArrayOf('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D', 'E', 'F')
 
-    /** 由一组的已完成集构造离线播放列表（按集号正序）。 */
-    fun doneEpisodes(episodes: List<OfflineEpisode>): List<OfflineEpisode> =
-        episodes.filter { it.status == OfflineEpisode.STATUS_DONE }
+    /**
+     * 由一组的已完成集构造离线播放列表。
+     *
+     * 顺序跟随用户在缓存集数页拖拽出的自定义顺序（没拖过就按集号正序）——
+     * 列表看到什么顺序，连播就是什么顺序。
+     */
+    fun doneEpisodes(episodes: List<OfflineEpisode>): List<OfflineEpisode> {
+        val playable = episodes.filter { it.status == OfflineEpisode.STATUS_DONE }
             .filter { !it.localFilePath.isNullOrEmpty() }
             .filter { File(it.localFilePath.orEmpty()).exists() }
-            .sortedBy { it.episodeIndex }
+        val groupKey = episodes.firstOrNull()?.groupKey()
+        return OfflineEpisodeOrder.apply(playable, groupKey?.let(OfflineEpisodeOrder::load))
+    }
 }

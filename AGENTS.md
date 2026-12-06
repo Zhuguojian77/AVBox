@@ -68,6 +68,11 @@ python .tools/i18n_gate.py          # ui 层硬闸门须 0 处
 - **禁止未经允许操控用户的设备**
 - **禁止未经允许跑 release 构建**
 - **禁止硬编码本机绝对路径**（盘符、用户主目录、SDK 路径）—— 文档、代码、脚本一律用相对仓库根或环境变量。
+- **debug 与正式版必须同一签名**（见 `skill/SKILL.md`「项目规则」）：`debug` 变体复用
+  `signingConfigs.release`（`.key/app-release.jks`），**不得改回默认 debug key**。证书不同会让
+  debug 包在已装正式版的设备上无法覆盖安装（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`），
+  只能卸载重装 —— 而卸载会删光 `/data/data/<包名>/`（Room 库、KV、离线缓存、日志）。
+  验证：`apksigner verify --print-certs` 比两个包的 SHA-256，一致才可覆盖。
 - **改 `com.github.catvod.**` 前必须过 `javap -p -s` 符号守恒**：该包被动态 jar 按字节码访问，
   改签名会表现为“启动正常、点开某个源才崩”。细则见 `skill/avbox-kotlin-migration-spec.md` §3.2。
 - **裁剪依赖前先读 `skill/avbox-mobile-ui-spec.md` §6.3**：动态加载的爬虫 jar 需要宿主提供。

@@ -47,7 +47,13 @@ data class OfflineLive(
 sealed interface OfflineEvent {
     data object Changed : OfflineEvent
 
-    data class Done(val episodeId: Int) : OfflineEvent
+    data class Done(
+        val episodeId: Int,
+        /** 剧名（完成通知用） */
+        val title: String = "",
+        /** 集名（完成通知用） */
+        val episodeName: String = "",
+    ) : OfflineEvent
 
     data class Failed(val episodeId: Int, val failure: OfflineFailure) : OfflineEvent
 }
@@ -55,15 +61,20 @@ sealed interface OfflineEvent {
 /**
  * 应用内缓存（离线下载）总调度。
  *
- * - 队列：同时处理 1 集，集内 HLS 分片并发下载；
- * - 状态机：等待 → 解析中 → 下载中 →(合并)→ 完成 / 暂停 / 失败；
+ * - 队列：**全局最多 3 集并发**（[MAX_CONCURRENT_SLOTS]），集内 HLS 分片再并发；
+ * - 状态机：等待 → 解析中 → 下载中 → 完成 / 暂停 / 失败；
  * - 支持暂停 / 继续 / 取消 / 重试，断点续传精确到分片；
+ * - **暂停/恢复按剧集（[pauseGroup]/[resumeGroup]）**：A 剧暂停不影响 B 剧，且被暂停的
+ *   剧会让出槽位给别的剧；恢复的任务重新排队（排到现有等待之后）；
  * - 进度以 [StateFlow] 广播、结构变化以 [SharedFlow] 广播（**不用 EventBus**）。
  *
- * 线程模型：调度循环跑在独立单线程 [scheduler] 上（阻塞模型），
- * 数据库访问在调度线程内用 `runBlocking` 同步完成（DB 单线程队列，顺序确定）。
+ * 线程模型：调度走固定 3 线程池 [scheduler]；[pump] 负责「补满槽位」，可被任意线程重入
+ * （[pumping] 兜底）。数据库访问在调度线程内用 `runBlocking` 同步完成（DB 单线程队列，顺序确定）。
  */
 object OfflineTaskManager {
+
+    /** 全局同时下载的集数上限（需求 9） */
+    private const val MAX_CONCURRENT_SLOTS = 3
 
     private const val MAX_AUTO_RETRY = 3
 
@@ -75,60 +86,92 @@ object OfflineTaskManager {
 
     private const val RETRY_DELAY_MS = 5_000L
 
-    private const val WIFI_WAIT_POLL_MS = 1_000L
-
     /** 下载途中把实时字节写库的最小间隔（进度条走 live，列表数字靠这个跟上） */
     private const val LIVE_PERSIST_INTERVAL_MS = 3_000L
 
     /** 算速度的最小采样间隔：太短会把抖动放大 */
     private const val SPEED_MIN_INTERVAL_MS = 400L
 
+    /** 通知分组快照重算的最小间隔（进度回调很密，别每次都打库） */
+    private const val GROUPS_REFRESH_INTERVAL_MS = 900L
+
+    /** 泵退出后补槽的延时（覆盖「判断瞬间有任务收尾」的竞态窗口） */
+    private const val RETRY_PUMP_DELAY_MS = 120L
+
     /** 速度刷新周期：保证界面至少每秒更新一次（下载器回调可能很久才来） */
     private const val SPEED_TICK_MS = 1_000L
 
-    private val scheduler: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+    private val scheduler: ExecutorService = Executors.newFixedThreadPool(MAX_CONCURRENT_SLOTS) { runnable ->
         Thread(runnable, "offline-download").apply { isDaemon = true }
     }
 
     /** 只用于「不阻塞调度循环」的 DB 写与删除（与调度线程的 runBlocking 读互不冲突） */
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val looping = AtomicBoolean(false)
+    /** 泵重入保护：任意线程（UI / 网络回调 / 下载线程收尾）都可能触发补槽 */
+    private val pumping = AtomicBoolean(false)
+
+    /** 已占用下载槽位的集（内存态：避免刚 claim 还没落库时被重复取走） */
+    private val activeIds: MutableSet<Int> = ConcurrentHashMap.newKeySet()
 
     private val pauseIds: MutableSet<Int> = ConcurrentHashMap.newKeySet()
 
     private val cancelIds: MutableSet<Int> = ConcurrentHashMap.newKeySet()
 
+    /**
+     * 因网络门禁（仅 Wi-Fi 模式切到流量）被暂停的集。
+     *
+     * 与用户手动暂停分开记：切回 Wi-Fi 时**只**自动续跑这里面的集，
+     * 用户自己点暂停的不会被"粘"起来。
+     */
+    private val networkPausedIds: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+
     private val retryCounts = ConcurrentHashMap<Int, Int>()
 
     private val retryAt = ConcurrentHashMap<Int, Long>()
 
-    /** 实时字节落库节流：episodeId -> 上次写入时间 */
-    private val lastPersistAt = HashMap<Int, Long>()
+    /** 内存排队序号：入队 / 恢复时打上当前时间，保证「后进来的排到后面」 */
+    private val queueAt = ConcurrentHashMap<Int, Long>()
+
+    /** 实时字节落库节流：episodeId -> 上次写入时间（3 个下载线程并发访问） */
+    private val lastPersistAt = ConcurrentHashMap<Int, Long>()
 
     /** 网速采样：episodeId -> 上一次快照 */
-    private val speedSamples = HashMap<Int, SpeedSample>()
+    private val speedSamples = ConcurrentHashMap<Int, SpeedSample>()
 
     /** 最近一次算出的速度（间隔过短时沿用） */
-    private val lastSpeeds = HashMap<Int, Long>()
+    private val lastSpeeds = ConcurrentHashMap<Int, Long>()
 
     /** 正在跑的 1s 速度刷新任务（episodeId -> true） */
     private val speedTickers = ConcurrentHashMap<Int, Boolean>()
 
-    @Volatile
-    private var pausedAll = false
-
     private val _live = MutableStateFlow<Map<Int, OfflineLive>>(emptyMap())
+
+    /**
+     * 已领到下载槽位的集（实时暴露给 UI）。
+     *
+     * 与 [activeIds] 同步维护，但这里只调**一次** `_live` 更新：`resume()` 落库 WAITING 之后
+     * 到调度线程改成 RESOLVING 之间存在一帧，UI 若只看 DB 状态就会先画出「等待中」的时钟图标
+     * 再跳到「下载中」的箭头（暂停→继续时闪一下）。UI 用 [isRunning] 把这一帧纠正成下载中。
+     */
+    private val _runningIds = MutableStateFlow<Set<Int>>(emptySet())
+
+    /** 已占用槽位的集；UI 判「这一帧是不是在跑」用。 */
+    val runningIds: StateFlow<Set<Int>> = _runningIds.asStateFlow()
+
+    private fun markRunning(id: Int, running: Boolean) {
+        if (running) {
+            if (activeIds.add(id)) _runningIds.value = activeIds.toSet()
+        } else {
+            if (activeIds.remove(id)) _runningIds.value = activeIds.toSet()
+        }
+    }
 
     val live: StateFlow<Map<Int, OfflineLive>> = _live.asStateFlow()
 
     private val _events = MutableSharedFlow<OfflineEvent>(extraBufferCapacity = 64)
 
     val events: SharedFlow<OfflineEvent> = _events.asSharedFlow()
-
-    private val _pausedAllFlow = MutableStateFlow(false)
-
-    val pausedAllFlow: StateFlow<Boolean> = _pausedAllFlow.asStateFlow()
 
     @Volatile
     private var recovered = false
@@ -156,9 +199,10 @@ object OfflineTaskManager {
                 postChanged()
                 if (repaired > 0) AppLog.i("echo-offline-task: sanitize reset=" + repaired)
                 val hasWaiting = all.any { it.status == OfflineEpisode.STATUS_WAITING }
-                if (hasWaiting && !pausedAll) {
+                // 仅 Wi-Fi 模式且当前是流量：不自动续跑（等网络回调触发）
+                if (hasWaiting && canStartNow()) {
                     OfflineService.start(AppContextHolder.context())
-                    kick()
+                    pump()
                 }
             } catch (th: Throwable) {
                 AppLog.e("echo-offline-task", th)
@@ -254,13 +298,11 @@ object OfflineTaskManager {
         }
     }
 
-    /** 入队（可多集）。已有同集条目会被重置为等待态。 */
+    /** 入队（可多集）。已有同集条目会被重置为等待态并排到队尾。 */
     fun enqueue(episodes: List<OfflineEpisode>) {
         if (episodes.isEmpty()) return
         AppLog.i("echo-offline-task: enqueue count=" + episodes.size +
             " first=" + episodes.firstOrNull()?.episodeName)
-        pausedAll = false
-        _pausedAllFlow.value = false
         ioScope.launch {
             val now = System.currentTimeMillis()
             try {
@@ -268,6 +310,7 @@ object OfflineTaskManager {
                     val id = episode.id
                     if (id > 0) {
                         pauseIds.remove(id)
+                        networkPausedIds.remove(id)
                         cancelIds.remove(id)
                         retryCounts.remove(id)
                         retryAt.remove(id)
@@ -280,32 +323,35 @@ object OfflineTaskManager {
                     } else {
                         episode.id = AppGraph.offlineRepository.insert(episode).toInt()
                     }
+                    queueAt[episode.id] = now
                 }
             } catch (th: Throwable) {
                 AppLog.e("echo-offline-task", th)
             }
             postChanged()
             OfflineService.start(AppContextHolder.context())
-            kick()
+            pump()
         }
     }
 
     fun pause(episodeId: Int) {
         AppLog.i("echo-offline-task: pause id=" + episodeId)
         pauseIds.add(episodeId)
-        // 立刻打断在途请求：阻塞中的连接可能长时间无响应
-        OfflineHttp.cancelAll()
-        // 等待中的条目还没进调度循环（`processTask` 不会跑到），只加 `pauseIds` 不会改库，
+        networkPausedIds.remove(episodeId)
+        // 立刻打断**本集**的在途请求：多集并发时不能连累别的剧/别的集
+        OfflineHttp.cancelEpisode(episodeId)
+        // 等待中的条目还没进调度槽位（`processTask` 不会跑到），只加 `pauseIds` 不会改库，
         // UI 读的仍是 WAITING ⇒ 点了暂停却毫无反馈。这里直接落 PAUSED。
         ioScope.launch {
             try {
                 val episode = AppGraph.offlineRepository.episode(episodeId) ?: return@launch
                 if (episode.status != OfflineEpisode.STATUS_WAITING) return@launch
-                // `pauseIds` 里保留标记：条目若刚好被调度循环取走，`processTask` 会看到它并转 PAUSED
+                // `pauseIds` 里保留标记：条目若刚好被调度线程取走，`processTask` 会看到它并转 PAUSED
                 episode.status = OfflineEpisode.STATUS_PAUSED
                 episode.updateTime = System.currentTimeMillis()
                 AppGraph.offlineRepository.update(episode)
                 postChanged()
+                maybeStopService()
             } catch (th: Throwable) {
                 AppLog.e("echo-offline-task", th)
             }
@@ -314,11 +360,11 @@ object OfflineTaskManager {
 
     fun resume(episodeId: Int) {
         pauseIds.remove(episodeId)
+        // 手动继续视为用户接管：清掉网络暂停标记，之后网络恢复不再重复拉它
+        networkPausedIds.remove(episodeId)
         cancelIds.remove(episodeId)
         retryCounts.remove(episodeId)
         retryAt.remove(episodeId)
-        pausedAll = false
-        _pausedAllFlow.value = false
         ioScope.launch {
             try {
                 val episode = AppGraph.offlineRepository.episode(episodeId) ?: return@launch
@@ -332,9 +378,12 @@ object OfflineTaskManager {
                     episode.errMsg = null
                     episode.updateTime = System.currentTimeMillis()
                     AppGraph.offlineRepository.update(episode)
-                    postChanged()
+                    // 单集继续也排到队尾：插到正在排队/下载的任务前面会打乱全局顺序
+                    queueAt[episode.id] = System.currentTimeMillis()
                     OfflineService.start(AppContextHolder.context())
-                    kick()
+                    // 同 resumeGroup：先占槽再刷新，避免闪一帧等待图标
+                    pump()
+                    postChanged()
                 }
             } catch (th: Throwable) {
                 AppLog.e("echo-offline-task", th)
@@ -342,39 +391,104 @@ object OfflineTaskManager {
         }
     }
 
-    fun cancel(episodeId: Int) {
-        AppLog.i("echo-offline-task: cancel id=" + episodeId)
-        cancelIds.add(episodeId)
-        pauseIds.remove(episodeId)
-        OfflineHttp.cancelAll()
+    /**
+     * 暂停**一整部剧**（缓存集数页的「全部暂停」）。
+     *
+     * 只影响本组在途请求与条目；别的剧继续跑（腾出的槽位由 [pump] 补上）。
+     */
+    fun pauseGroup(groupKey: String) {
+        AppLog.i("echo-offline-task: pauseGroup key=" + groupKey)
+        // 立刻打断本组在途连接（阻塞中的连接可能长时间无响应）
+        OfflineHttp.cancelGroup(groupKey)
         ioScope.launch {
             try {
-                val episode = AppGraph.offlineRepository.episode(episodeId) ?: return@launch
-                if (episode.status != OfflineEpisode.STATUS_DOWNLOADING &&
-                    episode.status != OfflineEpisode.STATUS_RESOLVING
-                ) {
-                    removeEpisodeRow(episode)
+                val now = System.currentTimeMillis()
+                val group = AppGraph.offlineRepository.allEpisodes().filter { it.groupKey() == groupKey }
+                var changed = false
+                for (episode in group) {
+                    networkPausedIds.remove(episode.id)
+                    pauseIds.add(episode.id)
+                    when (episode.status) {
+                        OfflineEpisode.STATUS_WAITING,
+                        OfflineEpisode.STATUS_RESOLVING,
+                        OfflineEpisode.STATUS_DOWNLOADING,
+                        -> {
+                            episode.status = OfflineEpisode.STATUS_PAUSED
+                            episode.updateTime = now
+                            AppGraph.offlineRepository.update(episode)
+                            changed = true
+                        }
+                    }
+                }
+                if (changed) {
+                    clearGroupLive(groupKey)
                     postChanged()
                 }
+                maybeStopService()
             } catch (th: Throwable) {
                 AppLog.e("echo-offline-task", th)
             }
         }
     }
 
+    /**
+     * 恢复**一整部剧**（缓存集数页的「全部开始」）。
+     *
+     * 恢复的集会被重新排队（[queueAt] = 当前时间）⇒ 排到所有现有等待项之后；
+     * 前面没有任务时自然轮到它下载。
+     */
+    fun resumeGroup(groupKey: String) {
+        AppLog.i("echo-offline-task: resumeGroup key=" + groupKey)
+        ioScope.launch {
+            try {
+                val now = System.currentTimeMillis()
+                val group = AppGraph.offlineRepository.allEpisodes().filter { it.groupKey() == groupKey }
+                var hasWaiting = false
+                for (episode in group) {
+                    retryCounts.remove(episode.id)
+                    retryAt.remove(episode.id)
+                    networkPausedIds.remove(episode.id)
+                    pauseIds.remove(episode.id)
+                    if (episode.status == OfflineEpisode.STATUS_PAUSED ||
+                        episode.status == OfflineEpisode.STATUS_FAILED
+                    ) {
+                        if (episode.status == OfflineEpisode.STATUS_FAILED) {
+                            episode.resolvedUrl = null
+                            episode.headersJson = null
+                        }
+                        episode.status = OfflineEpisode.STATUS_WAITING
+                        episode.errMsg = null
+                        episode.updateTime = now
+                        AppGraph.offlineRepository.update(episode)
+                        queueAt[episode.id] = now
+                        hasWaiting = true
+                    }
+                }
+                if (hasWaiting) {
+                    OfflineService.start(AppContextHolder.context())
+                    // ⚠️ 必须先 pump（同步占槽）再 postChanged：
+                    // 若先通知 UI 再补槽，前 N 集此刻在库里还是 WAITING 且无槽位
+                    // ⇒ UI 先画一帧「等待中」时钟图标，随后才跳成下载中（真机看到的闪一下）。
+                    pump()
+                }
+                postChanged()
+            } catch (th: Throwable) {
+                AppLog.e("echo-offline-task", th)
+            }
+        }
+    }
+
+    /** 暂停全部（通知栏汇总条的「暂停全部」，语义跨所有剧集）。 */
     fun pauseAll() {
-        pausedAll = true
-        _pausedAllFlow.value = true
+        AppLog.i("echo-offline-task: pauseAll")
         OfflineHttp.cancelAll()
-        // 光设全局标志不够：等待中的条目还没进调度循环，不会被 `processTask` 观察到，
-        // 状态会一直停在 WAITING —— UI（集数页 + 一级缓存卡片）读库自然毫无变化。
-        // 这里按 `resumeAll` 的对称逻辑，把 WAITING / RESOLVING / DOWNLOADING 全部落库成 PAUSED。
         ioScope.launch {
             try {
                 val all = AppGraph.offlineRepository.allEpisodes()
                 val now = System.currentTimeMillis()
                 var changed = false
                 for (episode in all) {
+                    networkPausedIds.remove(episode.id)
                     when (episode.status) {
                         OfflineEpisode.STATUS_WAITING,
                         OfflineEpisode.STATUS_RESOLVING,
@@ -392,8 +506,30 @@ object OfflineTaskManager {
                     clearAllLive()
                     postChanged()
                 }
+                maybeStopService()
             } catch (th: Throwable) {
                 AppLog.e("echo-offline-task", th)
+            }
+        }
+    }
+
+    /** 暂停/完成后清掉该组的实时进度：否则卡片会留着「下载中」的网速/进度残值。 */
+    private fun clearGroupLive(groupKey: String) {
+        ioScope.launch {
+            try {
+                val ids = AppGraph.offlineRepository.allEpisodes()
+                    .filter { it.groupKey() == groupKey }
+                    .map { it.id }
+                    .toSet()
+                if (ids.isEmpty()) return@launch
+                _live.update { current -> current - ids }
+                for (id in ids) {
+                    speedSamples.remove(id)
+                    lastSpeeds.remove(id)
+                    speedTickers.remove(id)
+                }
+            } catch (th: Throwable) {
+                AppLog.d("echo-offline-task", "clear group live failed")
             }
         }
     }
@@ -401,25 +537,26 @@ object OfflineTaskManager {
     /** 暂停全部时清掉实时进度：否则一级卡片会留着「下载中」的网速/进度残值。 */
     private fun clearAllLive() {
         _live.update { emptyMap() }
-        synchronized(speedSamples) { speedSamples.clear() }
-        synchronized(lastSpeeds) { lastSpeeds.clear() }
+        speedSamples.clear()
+        lastSpeeds.clear()
         speedTickers.clear()
     }
 
+    /** 全部开始（通知栏汇总条的「继续」）：跨所有剧集，且全部重新排队到队尾。 */
     fun resumeAll() {
-        pausedAll = false
-        _pausedAllFlow.value = false
-        // 全量恢复时清掉逐个暂停的标记：否则 `processTask` 仍会看到它并立刻再转 PAUSED
         pauseIds.clear()
+        networkPausedIds.clear()
         ioScope.launch {
             try {
                 val all = AppGraph.offlineRepository.allEpisodes()
                 val now = System.currentTimeMillis()
                 var hasWaiting = false
                 for (episode in all) {
-                    if (episode.status == OfflineEpisode.STATUS_PAUSED || episode.status == OfflineEpisode.STATUS_FAILED) {
-                        retryCounts.remove(episode.id)
-                        retryAt.remove(episode.id)
+                    retryCounts.remove(episode.id)
+                    retryAt.remove(episode.id)
+                    if (episode.status == OfflineEpisode.STATUS_PAUSED ||
+                        episode.status == OfflineEpisode.STATUS_FAILED
+                    ) {
                         if (episode.status == OfflineEpisode.STATUS_FAILED) {
                             episode.resolvedUrl = null
                             episode.headersJson = null
@@ -427,21 +564,114 @@ object OfflineTaskManager {
                         episode.status = OfflineEpisode.STATUS_WAITING
                         episode.updateTime = now
                         AppGraph.offlineRepository.update(episode)
+                        queueAt[episode.id] = now
                     }
                     if (episode.status == OfflineEpisode.STATUS_WAITING) hasWaiting = true
                 }
-                postChanged()
                 if (hasWaiting) {
                     OfflineService.start(AppContextHolder.context())
-                    kick()
+                    pump()
                 }
+                postChanged()
             } catch (th: Throwable) {
                 AppLog.e("echo-offline-task", th)
             }
         }
     }
 
-    fun isPausedAll(): Boolean = pausedAll
+    /**
+     * 网络变化（由 [OfflineService] 的 `NetworkCallback` 驱动）。
+     *
+     * 需求 6：仅 Wi-Fi 模式下**下载途中切成流量必须立刻停**，而不是等下一个分片/轮询才发现。
+     * - 切到流量：把在跑/排队的集落 PAUSED，并记进 [networkPausedIds]（与用户手动暂停分开）；
+     * - 切回 Wi-Fi：只自动续跑 [networkPausedIds] 里的集，且重新排队到队尾。
+     */
+    fun onNetworkChanged(wifi: Boolean) {
+        if (wifi) {
+            resumeNetworkPaused()
+        } else {
+            pauseForNetwork()
+        }
+    }
+
+    private fun pauseForNetwork() {
+        if (!OfflineNotice.wifiOnly()) return
+        if (OfflineNetwork.isWifiConnected(AppContextHolder.context())) return
+        AppLog.i("echo-offline-task: network -> cellular, pause all")
+        OfflineHttp.cancelAll()
+        ioScope.launch {
+            try {
+                val all = AppGraph.offlineRepository.allEpisodes()
+                val now = System.currentTimeMillis()
+                var changed = false
+                for (episode in all) {
+                    when (episode.status) {
+                        OfflineEpisode.STATUS_WAITING,
+                        OfflineEpisode.STATUS_RESOLVING,
+                        OfflineEpisode.STATUS_DOWNLOADING,
+                        -> {
+                            networkPausedIds.add(episode.id)
+                            pauseIds.add(episode.id)
+                            episode.status = OfflineEpisode.STATUS_PAUSED
+                            // 提示原因：否则用户看到「自己停了」不知为何
+                            episode.errMsg = OfflineFailure.WIFI_REQUIRED.name
+                            episode.updateTime = now
+                            AppGraph.offlineRepository.update(episode)
+                            changed = true
+                        }
+                    }
+                }
+                if (changed) {
+                    clearAllLive()
+                    postChanged()
+                }
+                // 全部暂停后没有任何可跑的任务 ⇒ 让前台服务自停，
+                // 否则通知栏会一直挂着一条「正在缓存视频」（需求 2）。
+                maybeStopService()
+            } catch (th: Throwable) {
+                AppLog.e("echo-offline-task", th)
+            }
+        }
+    }
+
+    /**
+     * 切回 Wi-Fi：自动续跑**被网络暂停**的集。
+     *
+     * 判据以数据库为准（`PAUSED` + `errMsg == WIFI_REQUIRED`），不完全依赖内存标记：
+     * `networkPausedIds` 会因用户手动暂停/继续、删除、进程重启而变陈旧 —— 用它做白名单，
+     * 会出现「手动继续某一集后，下一次网络事件把整部剧都拉起来」的串味。
+     */
+    private fun resumeNetworkPaused() {
+        if (OfflineNotice.wifiOnly() && !OfflineNetwork.isWifiConnected(AppContextHolder.context())) return
+        AppLog.i("echo-offline-task: network -> wifi, resume " + networkPausedIds.size)
+        ioScope.launch {
+            try {
+                val all = AppGraph.offlineRepository.allEpisodes()
+                val now = System.currentTimeMillis()
+                var hasWaiting = false
+                for (episode in all) {
+                    if (episode.status != OfflineEpisode.STATUS_PAUSED) continue
+                    val byNetwork = episode.errMsg == OfflineFailure.WIFI_REQUIRED.name
+                    if (!byNetwork && !networkPausedIds.contains(episode.id)) continue
+                    networkPausedIds.remove(episode.id)
+                    pauseIds.remove(episode.id)
+                    episode.status = OfflineEpisode.STATUS_WAITING
+                    episode.errMsg = null
+                    episode.updateTime = now
+                    AppGraph.offlineRepository.update(episode)
+                    queueAt[episode.id] = now
+                    hasWaiting = true
+                }
+                if (hasWaiting) {
+                    OfflineService.start(AppContextHolder.context())
+                    pump()
+                }
+                postChanged()
+            } catch (th: Throwable) {
+                AppLog.e("echo-offline-task", th)
+            }
+        }
+    }
 
     /** 删除整组（含磁盘文件）。 */
     fun deleteGroup(groupKey: String) {
@@ -451,8 +681,11 @@ object OfflineTaskManager {
                 for (episode in all) {
                     cancelIds.add(episode.id)
                     pauseIds.remove(episode.id)
+                    networkPausedIds.remove(episode.id)
+                    activeIds.remove(episode.id)
                 }
-                OfflineHttp.cancelAll()
+                queueAt.keys.removeAll { id -> all.any { it.id == id } }
+                OfflineHttp.cancelGroup(groupKey)
                 for (episode in all) removeEpisodeRow(episode)
                 postChanged()
             } catch (th: Throwable) {
@@ -466,7 +699,13 @@ object OfflineTaskManager {
         ioScope.launch {
             try {
                 val all = AppGraph.offlineRepository.allEpisodes()
-                for (episode in all) cancelIds.add(episode.id)
+                for (episode in all) {
+                    cancelIds.add(episode.id)
+                    networkPausedIds.remove(episode.id)
+                }
+                activeIds.clear()
+                _runningIds.value = emptySet()
+                queueAt.clear()
                 OfflineHttp.cancelAll()
                 for (episode in all) removeEpisodeRow(episode)
                 postChanged()
@@ -483,7 +722,10 @@ object OfflineTaskManager {
                 val episode = AppGraph.offlineRepository.episode(episodeId) ?: return@launch
                 cancelIds.add(episodeId)
                 pauseIds.remove(episodeId)
-                OfflineHttp.cancelAll()
+                networkPausedIds.remove(episodeId)
+                markRunning(episodeId, false)
+                queueAt.remove(episodeId)
+                OfflineHttp.cancelEpisode(episodeId)
                 removeEpisodeRow(episode)
                 postChanged()
             } catch (th: Throwable) {
@@ -508,61 +750,86 @@ object OfflineTaskManager {
         }
     }
 
-    private fun kick() {
-        if (looping.compareAndSet(false, true)) {
-            scheduler.execute {
-                try {
-                    runLoop()
-                } finally {
-                    looping.set(false)
-                }
-                // 防竞态：循环退出瞬间又入了新任务
-                if (!pausedAll) {
-                    val hasWaiting = try {
-                        pendingWaiting()
+    /**
+     * 补满下载槽位（幂等、可重入）。
+     *
+     * 任意线程都可能调用：入队、恢复、网络恢复、某个任务收尾。用 [pumping] 保证同一时刻
+     * 只有一个线程在挑任务，避免同一集被两个槽位重复取走。
+     */
+    private fun pump() {
+        if (!pumping.compareAndSet(false, true)) return
+        try {
+            while (activeIds.size < MAX_CONCURRENT_SLOTS) {
+                if (!canStartNow()) break
+                val next = nextWaiting() ?: break
+                markRunning(next.id, true)
+                scheduler.execute {
+                    try {
+                        processTask(next)
                     } catch (th: Throwable) {
-                        false
+                        AppLog.e("echo-offline-task", th)
+                        failTask(next, OfflineFailure.UNKNOWN)
+                    } finally {
+                        markRunning(next.id, false)
+                        queueAt.remove(next.id)
+                        pump()
+                        maybeStopService()
                     }
-                    if (hasWaiting) kick()
+                }
+            }
+        } catch (th: Throwable) {
+            AppLog.e("echo-offline-task", th)
+        } finally {
+            pumping.set(false)
+            // 释放后再复核一次：若刚才「槽位已满 / 无任务」判断的瞬间有任务收尾，
+            // 它的 pump() 会被 CAS 挡回去 ⇒ 这里延时补一次，避免槽位长期空着。
+            if (activeIds.size < MAX_CONCURRENT_SLOTS) {
+                ioScope.launch {
+                    delay(RETRY_PUMP_DELAY_MS)
+                    pump()
                 }
             }
         }
     }
 
-    private fun pendingWaiting(): Boolean =
-        runBlocking { AppGraph.offlineRepository.allEpisodes().any { it.status == OfflineEpisode.STATUS_WAITING } }
+    /** 仅 Wi-Fi 模式下当前是流量 ⇒ 暂不启动新任务（已在跑的由网络回调去暂停）。 */
+    private fun canStartNow(): Boolean =
+        !OfflineNotice.wifiOnly() || OfflineNetwork.isWifiConnected(AppContextHolder.context())
 
-    private fun runLoop() {
-        while (!pausedAll) {
-            val episode = nextWaiting()
-            if (episode == null) break
-            if (cancelIds.contains(episode.id)) {
-                runBlocking { removeEpisodeRow(episode) }
-                postChanged()
-                continue
-            }
-            if (OfflineNotice.wifiOnly() && !OfflineNetwork.isWifiConnected(AppContextHolder.context())) {
-                // 仅 Wi-Fi 下载模式下等待网络：切回 Wi-Fi 自动继续（不放弃队列）
-                sleep(WIFI_WAIT_POLL_MS)
-                continue
-            }
+    /** 没有可跑的任务、也没有退避中的重试时让前台服务自停。 */
+    private fun maybeStopService() {
+        ioScope.launch {
             try {
-                processTask(episode)
+                if (hasWork()) {
+                    // 还有活（尤其「因网络暂停等 Wi-Fi」）却不在前台时，把服务重新拉起：
+                    // NetworkCallback 挂在服务里，服务没活就等于没人监听网络（切回 Wi-Fi 不会自动续跑）。
+                    if (!OfflineService.running) OfflineService.start(AppContextHolder.context())
+                    return@launch
+                }
+                OfflineService.stop(AppContextHolder.context())
             } catch (th: Throwable) {
-                AppLog.e("echo-offline-task", th)
-                failTask(episode, OfflineFailure.UNKNOWN)
+                AppLog.d("echo-offline-task", "stop service check failed")
             }
-        }
-        // 队列暂时空了（如失败退避等待）：确认真的没有可跑的等待项后再让服务自停
-        if (!pausedAll && !hasRetryPending() && nextWaiting() == null) {
-            OfflineService.stop(App.getInstance())
         }
     }
 
-    private fun hasRetryPending(): Boolean {
+    private fun hasWork(): Boolean {
         val now = System.currentTimeMillis()
-        return synchronized(retryAt) { retryAt.values.any { it > now } }
+        if (activeIds.isNotEmpty()) return true
+        if (retryAt.values.any { it > now }) return true
+        // ⚠️ 不要为「因网络暂停的集」保活服务：前台服务在前台就必然在通知栏占一条常驻通知，
+        // 表现为「切到流量暂停后，通知栏留着一条 AVBox 缓存通知」。网络监听在
+        // [OfflineNetworkMonitor]（进程级），服务停掉也照样能收到切回 Wi-Fi 的事件。
+        return try {
+            runBlocking { AppGraph.offlineRepository.allEpisodes() }
+                .any { it.status == OfflineEpisode.STATUS_WAITING }
+        } catch (th: Throwable) {
+            true
+        }
     }
+
+    /** 是否还有「因网络暂停、等 Wi-Fi 回来续跑」的集。 */
+    fun hasNetworkPaused(): Boolean = networkPausedIds.isNotEmpty()
 
     private fun nextWaiting(): OfflineEpisode? {
         val all = try {
@@ -571,29 +838,13 @@ object OfflineTaskManager {
             AppLog.e("echo-offline-task", th)
             return null
         }
-        val now = System.currentTimeMillis()
-        var first: OfflineEpisode? = null
-        for (episode in all) {
-            if (episode.status != OfflineEpisode.STATUS_WAITING) continue
-            val until = retryAt[episode.id]
-            if (until != null && until > now) continue
-            val current = first
-            if (current == null || comesFirst(episode, current)) first = episode
-        }
-        return first
-    }
-
-    /**
-     * 队列顺序：先按入库时间（先进先出），**同一批入队时按集号升序**。
-     *
-     * 批量入队的 `createTime` 常在同一毫秒内，只比时间会导致顺序不稳定（真机上出现过
-     * 先下最后一集）；补一个集号比较，保证「第 1 集先下」符合直觉。
-     */
-    private fun comesFirst(candidate: OfflineEpisode, current: OfflineEpisode): Boolean {
-        if (candidate.createTime != current.createTime) {
-            return candidate.createTime < current.createTime
-        }
-        return candidate.episodeIndex < current.episodeIndex
+        return OfflineQueue.pickNext(
+            candidates = all.filter { !cancelIds.contains(it.id) },
+            activeIds = activeIds,
+            queueAt = queueAt,
+            retryAt = retryAt,
+            now = System.currentTimeMillis(),
+        )
     }
 
     private fun persist(episode: OfflineEpisode) {
@@ -606,11 +857,94 @@ object OfflineTaskManager {
 
     private fun postChanged() {
         _events.tryEmit(OfflineEvent.Changed)
+        refreshGroupsSnapshot()
     }
+
+    // ---------------------------------------------------------------- 通知分组快照
+
+    private val _groupsSnapshot = MutableStateFlow<List<OfflineNotifyGroup>>(emptyList())
+
+    /** 通知栏按剧集分组的快照（[OfflineService] 消费）。 */
+    val groupsSnapshot: StateFlow<List<OfflineNotifyGroup>> = _groupsSnapshot.asStateFlow()
+
+    /** 快照重算节流：进度回调很密，没必要每次都打库 */
+    private val groupsRefreshAt = java.util.concurrent.atomic.AtomicLong(0L)
+
+    private val groupsRefreshing = AtomicBoolean(false)
+
+    private fun refreshGroupsSnapshot(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - groupsRefreshAt.get() < GROUPS_REFRESH_INTERVAL_MS) return
+        if (!groupsRefreshing.compareAndSet(false, true)) return
+        groupsRefreshAt.set(now)
+        val liveNow = _live.value
+        ioScope.launch {
+            try {
+                val all = AppGraph.offlineRepository.allEpisodes()
+                val snapshot = buildGroups(all, liveNow)
+                _groupsSnapshot.value = snapshot
+            } catch (th: Throwable) {
+                AppLog.d("echo-offline-task", "refresh groups failed")
+            } finally {
+                groupsRefreshing.set(false)
+            }
+        }
+    }
+
+    private fun buildGroups(
+        all: List<OfflineEpisode>,
+        live: Map<Int, OfflineLive>,
+    ): List<OfflineNotifyGroup> = all.groupBy { it.groupKey() }
+        .mapNotNull { (groupKey, episodes) ->
+            if (episodes.isEmpty()) return@mapNotNull null
+            val running = episodes.any {
+                it.status == OfflineEpisode.STATUS_DOWNLOADING ||
+                    it.status == OfflineEpisode.STATUS_RESOLVING
+            }
+            val waiting = episodes.any { it.status == OfflineEpisode.STATUS_WAITING }
+            // 只保留"还在排队/下载"的剧：全部完成/暂停的剧不需要占通知栏
+            if (!running && !waiting) return@mapNotNull null
+            val runningEpisode = episodes.firstOrNull {
+                it.status == OfflineEpisode.STATUS_DOWNLOADING ||
+                    it.status == OfflineEpisode.STATUS_RESOLVING
+            } ?: episodes.firstOrNull { it.status == OfflineEpisode.STATUS_WAITING }
+            val first = episodes.first()
+            var downloaded = 0L
+            var total = 0L
+            var speed = 0L
+            for (episode in episodes) {
+                val item = live[episode.id]
+                downloaded += when {
+                    episode.status == OfflineEpisode.STATUS_DONE -> episode.totalBytes
+                    item != null && item.downloadedBytes > 0 -> item.downloadedBytes
+                    else -> episode.downloadedBytes
+                }
+                val episodeTotal = when {
+                    episode.status == OfflineEpisode.STATUS_DONE -> episode.totalBytes
+                    item != null && item.totalBytes > 0 -> item.totalBytes
+                    else -> episode.totalBytes
+                }
+                total += episodeTotal
+                speed += item?.bytesPerSecond ?: 0L
+            }
+            OfflineNotifyGroup(
+                groupKey = groupKey,
+                title = first.vodName.orEmpty().ifEmpty { first.sourceKey.orEmpty() },
+                doneCount = episodes.count { it.status == OfflineEpisode.STATUS_DONE },
+                totalCount = episodes.size,
+                downloadedBytes = downloaded,
+                totalBytes = total,
+                bytesPerSecond = speed,
+                running = running,
+                waiting = waiting,
+                activeEpisodeName = runningEpisode?.episodeName.orEmpty(),
+            )
+        }
+        .sortedBy { it.title }
 
     private fun processTask(task: OfflineEpisode) {
         val id = task.id
-        if (pauseIds.contains(id) || pausedAll) {
+        if (pauseIds.contains(id)) {
             pauseIds.remove(id)
             task.status = OfflineEpisode.STATUS_PAUSED
             task.updateTime = System.currentTimeMillis()
@@ -639,7 +973,7 @@ object OfflineTaskManager {
                 postChanged()
                 return
             }
-            if (pauseIds.contains(id) || pausedAll) {
+            if (pauseIds.contains(id)) {
                 pauseIds.remove(id)
                 task.status = OfflineEpisode.STATUS_PAUSED
                 task.updateTime = System.currentTimeMillis()
@@ -711,22 +1045,24 @@ object OfflineTaskManager {
         val target = File(dir, SOURCE_FILE_PREFIX + DOWNLOADING_EXT)
         adoptExistingProduct(dir, target)
         val abort = OfflineProgressiveDownloader.AbortChecker {
-            pausedAll || pauseIds.contains(id) || cancelIds.contains(id)
+            pauseIds.contains(id) || cancelIds.contains(id)
         }
         val result = OfflineProgressiveDownloader.download(
             task.resolvedUrl.orEmpty(),
             headers,
             target,
             abort,
-        ) { bytes, total ->
-            publishLive(id, OfflineLive(downloadedBytes = bytes, totalBytes = total))
-        }
+            { bytes, total ->
+                publishLive(id, OfflineLive(downloadedBytes = bytes, totalBytes = total))
+            },
+            OfflineHttp.Owner(task.groupKey(), id),
+        )
         if (cancelIds.contains(id)) {
             runBlocking { removeEpisodeRow(task) }
             postChanged()
             return
         }
-        if (result.paused || pauseIds.contains(id) || pausedAll) {
+        if (result.paused || pauseIds.contains(id)) {
             pauseIds.remove(id)
             task.status = OfflineEpisode.STATUS_PAUSED
             task.downloadedBytes = if (target.exists()) target.length() else 0
@@ -860,7 +1196,7 @@ object OfflineTaskManager {
     private fun runHls(task: OfflineEpisode, dir: File, headers: Map<String, String>?) {
         val id = task.id
         val abort = OfflineHlsDownloader.AbortChecker {
-            pausedAll || pauseIds.contains(id) || cancelIds.contains(id)
+            pauseIds.contains(id) || cancelIds.contains(id)
         }
         val refresher = OfflineHlsDownloader.PlaylistRefresher {
             val fresh = OfflinePlayUrlResolver.resolve(task.sourceKey, task.flag, task.rawUrl)
@@ -893,13 +1229,14 @@ object OfflineTaskManager {
                 )
             },
             refresher,
+            OfflineHttp.Owner(task.groupKey(), id),
         )
         if (cancelIds.contains(id)) {
             runBlocking { removeEpisodeRow(task) }
             postChanged()
             return
         }
-        if (result.paused || pauseIds.contains(id) || pausedAll) {
+        if (result.paused || pauseIds.contains(id)) {
             pauseIds.remove(id)
             task.status = OfflineEpisode.STATUS_PAUSED
             task.downloadedBytes = OfflineStorage.dirSize(dir)
@@ -959,9 +1296,15 @@ object OfflineTaskManager {
         task.updateTime = System.currentTimeMillis()
         persist(task)
         _live.update { it - task.id }
-        synchronized(lastPersistAt) { lastPersistAt.remove(task.id) }
+        lastPersistAt.remove(task.id)
         clearSpeed(task.id)
-        _events.tryEmit(OfflineEvent.Done(task.id))
+        _events.tryEmit(
+            OfflineEvent.Done(
+                episodeId = task.id,
+                title = task.vodName.orEmpty(),
+                episodeName = task.episodeName.orEmpty(),
+            ),
+        )
         postChanged()
     }
 
@@ -969,13 +1312,19 @@ object OfflineTaskManager {
         val retry = retryCounts[task.id] ?: 0
         if (retry < MAX_AUTO_RETRY) {
             retryCounts[task.id] = retry + 1
-            retryAt[task.id] = System.currentTimeMillis() + RETRY_DELAY_MS
+            val until = System.currentTimeMillis() + RETRY_DELAY_MS
+            retryAt[task.id] = until
             task.status = OfflineEpisode.STATUS_WAITING
             task.errMsg = failure.name
             task.updateTime = System.currentTimeMillis()
             persist(task)
             postChanged()
             AppLog.i("echo-offline-task: " + "retry " + (retry + 1) + " failure=" + failure.name)
+            // 退避期间槽位会被别的任务占走；到点必须自己补一次，否则任务会永久停在「等待中」
+            ioScope.launch {
+                delay((until - System.currentTimeMillis()).coerceAtLeast(0L) + 200L)
+                pump()
+            }
             return
         }
         retryCounts.remove(task.id)
@@ -986,7 +1335,7 @@ object OfflineTaskManager {
         task.updateTime = System.currentTimeMillis()
         persist(task)
         _live.update { it - task.id }
-        synchronized(lastPersistAt) { lastPersistAt.remove(task.id) }
+        lastPersistAt.remove(task.id)
         clearSpeed(task.id)
         _events.tryEmit(OfflineEvent.Failed(task.id, failure))
         postChanged()
@@ -1002,6 +1351,8 @@ object OfflineTaskManager {
         _live.update { it + (id to measured) }
         persistLiveBytes(id, measured)
         ensureSpeedTicker(id)
+        // 通知里的「已缓存 x/y 集 + 速度」也要跟着走（内部有节流）
+        refreshGroupsSnapshot()
     }
 
     /**
@@ -1080,11 +1431,9 @@ object OfflineTaskManager {
      */
     private fun persistLiveBytes(id: Int, value: OfflineLive) {
         val now = System.currentTimeMillis()
-        synchronized(lastPersistAt) {
-            val previous = lastPersistAt[id] ?: 0L
-            if (now - previous < LIVE_PERSIST_INTERVAL_MS) return
-            lastPersistAt[id] = now
-        }
+        val previous = lastPersistAt[id] ?: 0L
+        if (now - previous < LIVE_PERSIST_INTERVAL_MS) return
+        lastPersistAt[id] = now
         ioScope.launch {
             try {
                 val episode = AppGraph.offlineRepository.episode(id) ?: return@launch
@@ -1127,14 +1476,6 @@ object OfflineTaskManager {
             if (map.isEmpty()) null else map
         } catch (th: Throwable) {
             null
-        }
-    }
-
-    private fun sleep(ms: Long) {
-        try {
-            Thread.sleep(ms)
-        } catch (ignored: InterruptedException) {
-            Thread.currentThread().interrupt()
         }
     }
 

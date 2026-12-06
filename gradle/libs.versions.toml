@@ -1,4 +1,5 @@
 [versions]
+reorderable = "3.1.0"
 agp = "9.5.1"
 chaquopy = "17.2.0"
 compileSdk = "37"
@@ -119,6 +120,7 @@ coil-network-okhttp = { group = "io.coil-kt.coil3", name = "coil-network-okhttp"
 materialkolor = { group = "com.materialkolor", name = "material-kolor", version.ref = "materialKolor" }
 kyant-shapes = { group = "io.github.kyant0", name = "shapes", version.ref = "shapes" }
 capsule = { group = "io.github.kyant0", name = "capsule", version.ref = "capsule" }
+reorderable = { group = "sh.calvin.reorderable", name = "reorderable", version.ref = "reorderable" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

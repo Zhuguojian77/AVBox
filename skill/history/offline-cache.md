@@ -86,3 +86,38 @@
 - **平台容器边界**:`MediaMuxer` 不支持的容器(部分 flv)会降级到分片模式;这类源的实际播放表现待验。
 - **`OfflineTaskManager` 855 行**,超 `avbox-code-review-spec.md` 的 500 行硬阈值。当前按"调度 + 状态机 + 进度广播"单一职责聚合,暂未拆分;若继续增长应按「队列调度 / 单集流水线 / 进度与事件」三段拆。
 - **`OfflineRow` 与 `HistoryRow` 的排版参数重复**:刻意复制而非重构(降低改 `HistoryRow` 的回归风险),代价是改口径要同时改两处。
+
+## 7. 构建签名：debug 与正式版统一（2026-12-06）
+
+**现象**:「debug 包不能覆盖安装,卸载原版再装数据全丢」。
+
+**取证**(`apksigner verify --print-certs` 逐包比对):
+
+| 包 | 证书 DN | SHA-256 |
+|---|---|---|
+| 旧 debug | `CN=Android Debug`(`~/.android/debug.keystore`) | `7393be87…` |
+| release 1.3.2 | `CN=zgj`(`.key/app-release.jks`) | `9812a358…` |
+
+两包 `applicationId`、`versionCode=35` 完全相同,**唯一冲突项是签名** ⇒ 系统拒绝覆盖安装
+(`INSTALL_FAILED_UPDATE_INCOMPATIBLE`)。卸载会连带删除 `/data/data/com.zpro.avbox/` ——
+`tvbox.v4.db`、MMKV/KV、`files/offline/` 离线缓存、`preload_debug.log` 全在里面,不可逆。
+`android:allowBackup="true"` 救不了:它只服务换机迁移与系统备份恢复,且恢复同样要求证书匹配。
+
+**根因**:`app/build.gradle.kts` 原本只给 `release` 指定 `signingConfig`,`debug` 走 AGP 自动生成的
+debug key ⇒ 两个变体天然不同证书。
+
+**修复**:`debug` 变体复用 release 证书(证书文件缺失时自动回落默认 debug key,CI 无 `.key` 也不会失败):
+
+```kotlin
+debug {
+    isMinifyEnabled = false
+    signingConfigs.findByName("release")?.let { signingConfig = it }
+}
+```
+
+修复后重新验签,debug 包 SHA-256 = `9812a358…`,与 release 一致,可互相覆盖安装。
+
+**副作用(已登记)**:debug 包从此也由 `.key/app-release.jks` 签名,即任何拿到仓库的人都能签出
+与官方包同签名的 APK。`.key/` 与 `gradle.properties` 里的 `RELEASE_*` 明文口令本就在仓库内
+(见 `SKILL.md`「项目规则」:禁止排除 `.key`),此风险为既有状态,不因本次改动新增;
+若要收紧,应整体把口令迁到 `local.properties`/环境变量并同步改 CI secret。

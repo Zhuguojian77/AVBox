@@ -68,6 +68,7 @@ import com.zpro.avbox.R
 import com.zpro.avbox.server.ControlManager
 import com.zpro.avbox.ui.LivePlayActivity
 import com.zpro.avbox.ui.components.AVBoxAlertDialog
+import com.zpro.avbox.ui.components.LocalDialogBackdrop
 import com.zpro.avbox.ui.components.LocalTopBarGlassPauseRecording
 import com.zpro.avbox.ui.components.LocalSheetDismissThen
 import com.zpro.avbox.ui.components.LocalSheetHost
@@ -169,6 +170,8 @@ private fun MainContent() {
     }
 
     val sheetHost = remember { SheetHostState() }
+    // 弹窗玻璃底的采样层：只录 Scaffold 内容（不含 SheetHost 自身，避免自采样递归）
+    val dialogBackdrop = rememberLayerBackdrop(onDraw = { drawContent() })
     val navConfig = UiSettingsState.config
     val navAnimationEnabled = !navConfig.navAnimationDisabled
     val navLiveHidden = navConfig.navLiveHidden
@@ -239,10 +242,12 @@ private fun MainContent() {
     }
     CompositionLocalProvider(
         LocalSheetHost provides sheetHost,
+        LocalDialogBackdrop provides dialogBackdrop,
         LocalTopBarGlassPauseRecording provides pauseTopBarRecording,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Scaffold(
+                modifier = Modifier.layerBackdrop(dialogBackdrop),
                 containerColor = MaterialTheme.colorScheme.surfaceContainer,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {

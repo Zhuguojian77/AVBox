@@ -7,6 +7,7 @@ description: 项目规则、通用原则、通用代码规范、交付验证与�
 
 - 禁止未经允许就将代码提交到远程仓库
 - 禁止排除项目根目录下的 .key 文件夹（密钥入库）
+- **debug 与正式版必须使用同一签名（2026-12-06 用户指令）**：`app/build.gradle.kts` 的 `debug` 变体已复用 `signingConfigs.release`（证书 = `.key/app-release.jks`，即 `.key` 入库的直接原因）。**不得改回默认 `~/.android/debug.keystore`** —— 两者证书不同会让 debug 包在已装正式版的设备上报 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`，唯一出路是卸载重装，而卸载会连带删除 `/data/data/<包名>/`（Room 库、MMKV/KV、`files/offline/` 离线缓存、日志）⇒ **用户数据全丢**。判定手法：`apksigner verify --print-certs <apk>` 比对两个包的 SHA-256 摘要，一致才能覆盖安装。新增构建变体（如 benchmark / 内测渠道）时同样必须复用该证书。
 
 # 通用原则
 
@@ -41,6 +42,7 @@ description: 项目规则、通用原则、通用代码规范、交付验证与�
 # 交付验证与审查收敛
 
 - **禁止擅自跑 release 构建（2026-10-05 用户指令）**：`:app:assembleRelease` 未经用户明确许可一律不跑（单次 4–5 分钟，只为 R8/keep/混淆与契约层 release 侧 `javap` 比对服务）；日常验证只跑 debug 变体。
+- **装不上/数据丢先查签名（2026-12-06）**：覆盖安装被拒（`INSTALL_FAILED_UPDATE_INCOMPATIBLE` / `signatures do not match previously installed version`）几乎只有两种成因 —— ①两个包证书不同（见上文「debug 与正式版必须使用同一签名」）；②`versionCode` 回退。**排查顺序：先 `apksigner verify --print-certs` 比 SHA-256，再比 `aapt2 dump badging` 的 `versionCode`**，不要先让用户卸载 —— 卸载会删光 `/data/data/<包名>/` 下的应用数据，是不可逆操作。同理，`android:allowBackup="true"` 无法替代签名一致：它只服务换机迁移与系统备份恢复，且恢复同样要求证书匹配。
 - **验证不得攒到最后**：每完成一组改动（或一轮审查修复）立即跑 `.\gradlew :app:assembleDebug` 与 `.\gradlew :app:testDebugUnitTest`；改配置解析 / 规则 / 字段取值的必须补单测锁口径（范例：`ConfigParserTest`、`HeaderGuardTest`）。纯人眼推理会把"会崩 / 会失效"级问题拖到很后面才暴露。
 - **跑构建的三个坑（2026-09-23 实测，别再重复踩）**：①**不要用 `| Select-String … | Select-Object -First N` 过滤 gradle 输出** —— 管道会在拿到 `BUILD SUCCESSFUL/FAILED` 之前被截断，命令以非零码结束，极易误判成"构建失败"（本次为此白跑一轮）。要过滤就 `> log 2>&1` 落盘后再读。②**该日志是 UTF-16**，Git Bash 的 `grep` / `tail` 对它零命中（表现为"明明有输出却搜不到"），只能走 PowerShell 的 `Get-Content`。③Git Bash 里 `./gradlew` 报 `ClassNotFoundException: GradleWrapperMain`（jar 完好，脚本路径问题），用 PowerShell 的 `.\gradlew.bat`。判读结果以 `BUILD SUCCESSFUL` 与 `app/build/test-results/testDebugUnitTest/*.xml` 的用例计数为准，别只看退出码。
 - **新增非空断言须过门禁（手动执行，项目暂无 CI）**：与 `i18n_gate.py` 同族，交付前跑 `python .tools/null_assert_gate.py`；判定域（`src/main` + Chaquopy）已归零，`libs/backdrop`/`quickjs` 两处 vendored 自 2026-10-25 起**剔出判定域、只打印**，故基线文件已删除（`--update` 会按需重建）；新增断言即 FAIL，行级例外用 `// null-assert: keep` 并逐条登记理由。

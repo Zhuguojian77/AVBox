@@ -5,7 +5,7 @@ import androidx.room3.RoomDatabase
 
 @Database(
     entities = [CacheEntry::class, VodRecord::class, VodCollect::class, VodFollow::class, OfflineEpisode::class],
-    version = 3,
+    version = 4,
 )
 abstract class AppDataBase : RoomDatabase() {
     abstract fun getCacheDao(): CacheDao

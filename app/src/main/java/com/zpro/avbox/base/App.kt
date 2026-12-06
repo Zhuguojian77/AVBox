@@ -13,6 +13,7 @@ import com.zpro.avbox.boot.BootGuard
 import com.zpro.avbox.data.AppDataManager
 import com.zpro.avbox.io.FileUtils
 import com.zpro.avbox.net.HttpClients
+import com.zpro.avbox.offline.OfflineNetworkMonitor
 import com.zpro.avbox.offline.OfflinePlayback
 import com.zpro.avbox.offline.OfflineTaskManager
 import com.zpro.avbox.server.ControlManager
@@ -84,6 +85,7 @@ class App : Application() {
             // 离线缓存：恢复被中断的下载队列 + 建立「已缓存集」只读索引
             try {
                 OfflineTaskManager.recoverOnStart()
+                OfflineNetworkMonitor.start()
                 OfflinePlayback.startObserving()
                 OfflinePlayback.refresh()
             } catch (th: Throwable) {

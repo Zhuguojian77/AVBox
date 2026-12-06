@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Brush
@@ -14,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import coil3.Image
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
+import com.zpro.avbox.util.AppLog
 
 private const val BackdropScale = 1.3f
 
@@ -27,6 +29,13 @@ internal fun PosterBackdrop(
     modifier: Modifier = Modifier,
     onImage: ((Image) -> Unit)? = null,
 ) {
+    // 背景图清晰度排查：确认喂给 40dp 高斯模糊的是站点图还是 TMDB 高分辨率图。
+    LaunchedEffect(pic) {
+        AppLog.i(
+            "echo-detail-hero: kind=backdrop pic=" + pic.orEmpty() +
+                " blur=" + BackdropBlurRadius.value + " scale=" + BackdropScale,
+        )
+    }
     Box(modifier = modifier.fillMaxSize()) {
         if (!pic.isNullOrEmpty()) {
             AsyncImage(

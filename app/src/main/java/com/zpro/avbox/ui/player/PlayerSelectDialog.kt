@@ -19,7 +19,7 @@ fun PlayerSelectDialog(
 ) {
     PlayerDialog(onDismiss = onDismiss) {
         val dismiss = LocalPlayerSheetDismiss.current
-        SheetPanel(width = playerDim(R.dimen.vs_480)) {
+        SheetPanel() {
             Spacer(Modifier.height(playerDim(R.dimen.vs_20)))
             SheetTitle(dialogState.tip)
             Spacer(Modifier.height(playerDim(R.dimen.vs_10)))

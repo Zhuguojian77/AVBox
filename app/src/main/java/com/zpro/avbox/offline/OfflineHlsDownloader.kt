@@ -93,12 +93,13 @@ object OfflineHlsDownloader {
         abort: AbortChecker,
         listener: ProgressListener?,
         refresher: PlaylistRefresher?,
+        owner: OfflineHttp.Owner?,
     ): Result {
         var url = playlistUrl
         var currentHeaders = headers
         var result = Result()
         for (refresh in 0..MAX_PLAYLIST_REFRESH) {
-            result = downloadOnce(url, currentHeaders, episodeDir, abort, listener)
+            result = downloadOnce(url, currentHeaders, episodeDir, abort, listener, owner)
             if (result.success || result.paused || !result.refreshable || refresher == null) return result
             if (refresh >= MAX_PLAYLIST_REFRESH || abort.shouldAbort()) {
                 return if (abort.shouldAbort()) aborted(result) else result
@@ -121,12 +122,13 @@ object OfflineHlsDownloader {
         episodeDir: File,
         abort: AbortChecker,
         listener: ProgressListener?,
+        owner: OfflineHttp.Owner?,
     ): Result {
         val result = Result()
         try {
             if (abort.shouldAbort()) return aborted(result)
             var playlistUrl = playlistUrl
-            var content = OfflineHttp.fetchText(playlistUrl, headers)
+            var content = OfflineHttp.fetchText(playlistUrl, headers, owner)
             if (abort.shouldAbort()) return aborted(result)
             if (content.isNullOrEmpty() || !content.contains(OfflineHlsPlaylist.HEADER_TAG)) {
                 result.failure = OfflineFailure.PLAYLIST_FETCH_FAILED
@@ -140,7 +142,7 @@ object OfflineHlsDownloader {
                     return result
                 }
                 playlistUrl = child
-                content = OfflineHttp.fetchText(playlistUrl, headers)
+                content = OfflineHttp.fetchText(playlistUrl, headers, owner)
                 if (abort.shouldAbort()) return aborted(result)
                 if (content.isNullOrEmpty() || !content.contains(OfflineHlsPlaylist.HEADER_TAG)) {
                     result.failure = OfflineFailure.PLAYLIST_FETCH_FAILED
@@ -161,6 +163,7 @@ object OfflineHlsDownloader {
                     headers,
                     abort,
                     listener,
+                    owner,
                 )
             }
         } catch (th: Throwable) {
@@ -177,6 +180,7 @@ object OfflineHlsDownloader {
         headers: Map<String, String>?,
         abort: AbortChecker,
         listener: ProgressListener?,
+        owner: OfflineHttp.Owner?,
     ): Result {
         val partsDir = OfflineStorage.partsDir(episodeDir)
 
@@ -186,7 +190,7 @@ object OfflineHlsDownloader {
             val file = File(partsDir, key.localName)
             if (file.exists() && file.length() > 0) continue
             file.parentFile?.mkdirs()
-            val fetch = downloadFile(key.remoteUrl, headers, file, abort)
+            val fetch = downloadFile(key.remoteUrl, headers, file, abort, owner)
             if (abort.shouldAbort()) return aborted(result)
             if (fetch.code != 200 && fetch.code != 206) {
                 result.failure = OfflineFailure.KEY_FETCH_FAILED
@@ -200,7 +204,7 @@ object OfflineHlsDownloader {
             val file = File(partsDir, init.localName)
             if (file.exists() && file.length() > 0) continue
             file.parentFile?.mkdirs()
-            val fetch = downloadFile(init.remoteUrl, headers, file, abort)
+            val fetch = downloadFile(init.remoteUrl, headers, file, abort, owner)
             if (abort.shouldAbort()) return aborted(result)
             if (fetch.code != 200 && fetch.code != 206) {
                 result.failure = OfflineFailure.INIT_SEGMENT_FAILED
@@ -249,7 +253,7 @@ object OfflineHlsDownloader {
                         var retry = 0
                         while (!ok && retry <= SEGMENT_RETRY) {
                             if (failed.get() || abort.shouldAbort()) return@submit
-                            val fetch = downloadFile(segment.remoteUrl, headers, target, abort)
+                            val fetch = downloadFile(segment.remoteUrl, headers, target, abort, owner)
                             lastCode = fetch.code
                             if (lastCode == 200 || lastCode == 206) {
                                 if (fetch.contentLength > 0) declaredBytes.addAndGet(fetch.contentLength)
@@ -345,10 +349,11 @@ object OfflineHlsDownloader {
         headers: Map<String, String>?,
         target: File,
         abort: AbortChecker,
+        owner: OfflineHttp.Owner?,
     ): DownloadCode {
         val out = DownloadCode()
         return try {
-            OfflineHttp.execute(OfflineHttp.buildRequest(url, headers)).use { response ->
+            OfflineHttp.execute(OfflineHttp.buildRequest(url, headers), owner).use { response ->
                 out.code = response.code
                 if (!response.isSuccessful) return out
                 val body = response.body ?: return out

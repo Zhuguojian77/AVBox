@@ -3,6 +3,7 @@ package com.zpro.avbox.offline
 import com.zpro.avbox.net.HttpClients
 import com.zpro.avbox.util.AppLog
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import okhttp3.Call
 import okhttp3.OkHttpClient
@@ -12,6 +13,10 @@ import okhttp3.Response
 /**
  * 离线下载的 HTTP 层：复用项目 OkHttp 客户端，统一默认 UA，并登记在途请求，
  * 让「暂停 / 取消」能立刻打断阻塞中的连接（不能等它自然超时）。
+ *
+ * ⚠️ **取消必须按所有者收窄**：多集并发下载时，`cancelAll()` 会把别的剧/别的集的
+ * 任务一起打断（表现为「暂停 A 剧，B 剧也停了」）。所以每个请求都带 [Owner]，
+ * 暂停/取消只清理该组或该集的在途 Call。
  */
 object OfflineHttp {
 
@@ -21,7 +26,13 @@ object OfflineHttp {
     // i18n: keep —— HTTP 头值：取原始字节，禁掉透明 gzip
     private const val ACCEPT_ENCODING_IDENTITY = "identity"
 
+    /** 在途请求的归属：一集（[episodeId]）+ 它所属的剧（[groupKey]）。 */
+    data class Owner(val groupKey: String, val episodeId: Int)
+
     private val inflight: MutableSet<Call> = Collections.synchronizedSet(HashSet())
+
+    /** owner -> 该集当前在途的 Call（HLS 分片并发时会有多条） */
+    private val byOwner = ConcurrentHashMap<Owner, MutableSet<Call>>()
 
     @Volatile
     private var client: OkHttpClient? = null
@@ -91,33 +102,70 @@ object OfflineHttp {
         return builder.build()
     }
 
-    fun execute(request: Request): Response {
+    fun execute(request: Request, owner: Owner?): Response {
         val call = client().newCall(request)
         inflight.add(call)
+        if (owner != null) {
+            byOwner.getOrPut(owner) { Collections.synchronizedSet(HashSet()) }.add(call)
+        }
         try {
             return call.execute()
         } finally {
             inflight.remove(call)
+            if (owner != null) {
+                val calls = byOwner[owner]
+                if (calls != null) {
+                    calls.remove(call)
+                    if (calls.isEmpty()) byOwner.remove(owner, calls)
+                }
+            }
         }
     }
 
-    /** 打断全部在途请求（暂停 / 取消 / 全局暂停时调用）。 */
+    /** 只打断某一集的在途请求（单集暂停/取消）。 */
+    fun cancelEpisode(episodeId: Int) {
+        val snapshot = ArrayList<Call>()
+        for ((owner, calls) in byOwner) {
+            if (owner.episodeId != episodeId) continue
+            synchronized(calls) { snapshot.addAll(calls) }
+        }
+        cancelCalls(snapshot)
+        byOwner.keys.removeAll { it.episodeId == episodeId }
+    }
+
+    /** 只打断某一部剧（该组全部集）的在途请求。 */
+    fun cancelGroup(groupKey: String) {
+        val snapshot = ArrayList<Call>()
+        for ((owner, calls) in byOwner) {
+            if (owner.groupKey != groupKey) continue
+            synchronized(calls) { snapshot.addAll(calls) }
+        }
+        cancelCalls(snapshot)
+        byOwner.keys.removeAll { it.groupKey == groupKey }
+    }
+
+    /** 打断全部在途请求（仅「清空全部缓存」这类全量操作使用）。 */
     fun cancelAll() {
         val snapshot = synchronized(inflight) { ArrayList(inflight) }
-        for (call in snapshot) {
+        cancelCalls(snapshot)
+        inflight.clear()
+        byOwner.clear()
+    }
+
+    private fun cancelCalls(calls: List<Call>) {
+        for (call in calls) {
             try {
                 call.cancel()
             } catch (th: Throwable) {
                 AppLog.d("echo-offline-http", "cancel failed")
             }
         }
-        inflight.clear()
     }
 
     /** 带超时拉取文本（播放列表 / 解析接口）。失败返回 null。 */
-    fun fetchText(url: String, headers: Map<String, String>?): String? {
+    fun fetchText(url: String, headers: Map<String, String>?, owner: Owner?): String? {
         return try {
-            execute(buildRequest(url, headers)).use { response ->
+            execute(buildRequest(url, headers), owner).use { response ->
                 if (!response.isSuccessful) {
                     AppLog.i("echo-offline-http: " + "fetchText code=" + response.code)
                     return null

@@ -39,6 +39,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.zpro.avbox.R
 
@@ -85,6 +86,11 @@ internal fun detailChipBorder(selected: Boolean) = if (selected) {
 
 internal val DetailItemHeight = 70.dp
 internal val DetailItemMinWidth = 160.dp
+
+/** 线路卡片专用（比通用条目更紧凑）：高度、最小宽度都收一档 */
+internal val DetailLineCardHeight = 54.dp
+internal val DetailLineCardMinWidth = 112.dp
+internal val DetailLineCardWidth = 132.dp
 internal val DetailItemWidth = 160.dp
 
 private const val DetailGlassGlossAlpha = 0.06f
@@ -117,13 +123,17 @@ internal fun DetailItemCard(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    height: Dp = DetailItemHeight,
+    minWidth: Dp = DetailItemMinWidth,
+    horizontalPadding: Dp = 14.dp,
+    verticalPadding: Dp = 12.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(16.dp)
     Column(
         modifier = modifier
-            .height(DetailItemHeight)
-            .defaultMinSize(minWidth = DetailItemMinWidth)
+            .height(height)
+            .defaultMinSize(minWidth = minWidth)
             .detailGlass(shape)
             .then(
                 if (selected) {
@@ -133,7 +143,7 @@ internal fun DetailItemCard(
                 },
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = horizontalPadding, vertical = verticalPadding),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
         content = content,

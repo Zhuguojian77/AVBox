@@ -8,6 +8,7 @@ import com.zpro.avbox.bean.TmdbPosterCache
 import com.zpro.avbox.data.AppGraph
 import com.zpro.avbox.data.OfflineEpisode
 import com.zpro.avbox.data.OfflineGroup
+import com.zpro.avbox.data.OfflineGroupState
 import com.zpro.avbox.offline.OfflineEvent
 import com.zpro.avbox.offline.OfflineLive
 import com.zpro.avbox.offline.OfflineTaskManager
@@ -30,6 +31,8 @@ data class OfflineCard(
     val fraction: Float,
     val active: Boolean,
     val failed: Boolean,
+    /** 剧集级聚合状态：只要组内有 downloading 就是下载中，否则有 waiting 是等待中，其余不显示 */
+    val state: OfflineGroupState,
     /** 正在下载但总量未知（服务器没给总长）：进度条走不确定态，别显示 0%/100% */
     val indeterminate: Boolean = false,
 )
@@ -148,6 +151,7 @@ class OfflineViewModel : ViewModel(), TmdbPosterCache {
                 fraction = fraction.coerceIn(0f, 1f),
                 active = group.active,
                 failed = group.failed,
+                state = group.state,
                 indeterminate = indeterminate,
             )
         }

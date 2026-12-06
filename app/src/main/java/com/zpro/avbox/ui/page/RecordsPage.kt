@@ -48,10 +48,11 @@ import com.zpro.avbox.ui.components.ProvideTmdbPosterLookup
 import com.zpro.avbox.ui.components.SegmentOption
 import kotlinx.coroutines.flow.drop
 
+/** 顺序即展示顺序（缓存居中）；`AnimatedContent` 的滑动方向按 ordinal 判断，两者必须一致 */
 private enum class RecordsMode {
     History,
-    Collect,
     Offline,
+    Collect,
 }
 
 private sealed interface RecordsDialog {
@@ -229,6 +230,7 @@ fun RecordsPage(
     ) { topPad, _ ->
         Column(modifier = Modifier.fillMaxSize()) {
             CapsuleSegmentedButton(
+                // 顺序即展示顺序：缓存放在中间一档（收藏与缓存互换）
                 options = listOf(
                     SegmentOption(
                         label = stringResource(R.string.history_title),
@@ -236,14 +238,14 @@ fun RecordsPage(
                         iconPainter = painterResource(R.drawable.ic_tab_history),
                     ),
                     SegmentOption(
-                        label = stringResource(R.string.common_collect),
-                        value = RecordsMode.Collect,
-                        iconPainter = painterResource(R.drawable.ic_tab_collect),
-                    ),
-                    SegmentOption(
                         label = stringResource(R.string.offline_tab),
                         value = RecordsMode.Offline,
                         iconPainter = painterResource(R.drawable.ic_tab_offline),
+                    ),
+                    SegmentOption(
+                        label = stringResource(R.string.common_collect),
+                        value = RecordsMode.Collect,
+                        iconPainter = painterResource(R.drawable.ic_tab_collect),
                     ),
                 ),
                 selectedValue = mode,

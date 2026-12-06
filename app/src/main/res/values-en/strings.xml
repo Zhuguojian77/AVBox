@@ -352,6 +352,7 @@
     <string name="history_see_percent">Watched %1$d%%</string>
     <string name="history_episode_progress">Episode %1$d/%2$d</string>
     <string name="history_watched_percent">Watched %1$d%%</string>
+    <string name="history_cached_badge">Cached</string>
     <string name="time_ago_just_now">Just now</string>
     <string name="time_ago_minutes">%1$d minutes ago</string>
     <string name="time_ago_hours">%1$d hours ago</string>
@@ -665,6 +666,7 @@
     <string name="offline_start_all">Start all</string>
     <string name="offline_pause_all">Pause all</string>
     <string name="offline_header_summary">%1$d/%2$d cached - %3$s</string>
+    <string name="offline_reorder_enter">Reorder</string>
     <string name="offline_card_episodes">%1$d/%2$d cached - %3$s</string>
     <string name="offline_card_progress">%1$d%%</string>
     <string name="offline_state_waiting">Waiting</string>
@@ -694,6 +696,9 @@
     <string name="offline_notify_resume">Resume</string>
     <string name="offline_notify_done_title">Cache finished</string>
     <string name="offline_notify_done_text">Episodes are cached and ready for offline playback</string>
+    <string name="offline_notify_group_text">Cached %1$d/%2$d · %3$s</string>
+    <string name="offline_notify_group_summary">%1$d shows · cached %2$d/%3$d</string>
+    <string name="offline_notify_done_group">%1$s %2$s cached</string>
     <string name="offline_fail_source_missing">Source missing or disabled</string>
     <string name="offline_fail_spider">Failed to load source plugin</string>
     <string name="offline_fail_raw_url_empty">Episode URL is empty</string>

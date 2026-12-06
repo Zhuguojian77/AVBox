@@ -18,11 +18,11 @@ interface VodRecordDao {
     @Query("select * from vodRecord where `cid`=:cid order by updateTime desc, id desc")
     fun observeAll(cid: String?): Flow<List<VodRecord>>
 
-    @Query("select * from vodRecord where `cid`=:cid and `sourceKey`=:sourceKey and `vodId`=:vodId")
-    suspend fun getVodRecord(cid: String?, sourceKey: String?, vodId: String?): VodRecord?
+    @Query("select * from vodRecord where `cid`=:cid and `sourceKey`=:sourceKey and `vodId`=:vodId and `origin`=:origin")
+    suspend fun getVodRecord(cid: String?, sourceKey: String?, vodId: String?, origin: Int): VodRecord?
 
-    @Query("update vodRecord set updateTime=:updateTime where `cid`=:cid and `sourceKey`=:sourceKey and `vodId`=:vodId")
-    suspend fun touch(cid: String?, sourceKey: String?, vodId: String?, updateTime: Long): Int
+    @Query("update vodRecord set updateTime=:updateTime where `cid`=:cid and `sourceKey`=:sourceKey and `vodId`=:vodId and `origin`=:origin")
+    suspend fun touch(cid: String?, sourceKey: String?, vodId: String?, origin: Int, updateTime: Long): Int
 
     @Delete
     suspend fun delete(record: VodRecord): Int

@@ -45,7 +45,9 @@ internal fun OfflineEpisodeSheet(
     onSelect: (OfflineEpisode) -> Unit,
 ) {
     if (!open) return
-    val sorted = episodes.sortedBy { it.episodeIndex }
+    // 顺序由调用方决定（跟随缓存页的拖拽排序）；这里**不能**再按 episodeIndex 重排，
+    // 否则用户手动排好的顺序在选集面板里会退回原顺序。
+    val sorted = episodes
     if (sorted.isEmpty()) return
     val listState = rememberLazyListState()
     val currentPosition = sorted.indexOfFirst { it.episodeIndex == currentEpisodeIndex }
@@ -59,6 +61,8 @@ internal fun OfflineEpisodeSheet(
         title = stringResource(R.string.detail_episodes),
         isScrollable = false,
         slideFromEnd = slideFromEnd,
+        // 播放页：面板叠在视频上，Compose 采样层拿不到视频像素，用不透明底色
+        opaque = true,
         modifier = if (slideFromEnd) {
             Modifier
         } else {

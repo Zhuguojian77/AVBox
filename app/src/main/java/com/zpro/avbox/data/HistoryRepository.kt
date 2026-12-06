@@ -24,9 +24,9 @@ interface HistoryRepository {
 
     suspend fun sweepDuplicates()
 
-    suspend fun insertVodRecord(sourceKey: String, vodInfo: VodInfo)
+    suspend fun insertVodRecord(sourceKey: String, vodInfo: VodInfo, origin: Int)
 
-    suspend fun touchVodRecord(sourceKey: String, vodId: String): Boolean
+    suspend fun touchVodRecord(sourceKey: String, vodId: String, origin: Int): Boolean
 
     suspend fun deleteVodRecord(sourceKey: String?, vodInfo: VodInfo)
 
@@ -60,12 +60,18 @@ internal class RoomHistoryRepository(
     private fun vodInfoType(): Type = object : TypeToken<VodInfo>() {}.type
 
     override suspend fun getVodInfo(sourceKey: String, vodId: String): VodInfo? {
-        val record = records().getVodRecord(CurrentSubscription.cid(), sourceKey, vodId)
+        // 详情页要的是可继续播放的在线信息，只取在线记录
+        val record = records().getVodRecord(
+            CurrentSubscription.cid(),
+            sourceKey,
+            vodId,
+            VodRecord.ORIGIN_ONLINE,
+        )
         try {
             if (record != null && record.dataJson != null && !TextUtils.isEmpty(record.dataJson)) {
                 val vodInfo = vodInfoGson().fromJson<VodInfo>(record.dataJson, vodInfoType())
                 if (vodInfo.name == null) return null
-                return vodInfo
+                return vodInfo.copy(offlineRecord = record.origin == VodRecord.ORIGIN_OFFLINE)
             }
         } catch (e: Exception) {
             AppLog.e("RoomHistoryRepository", e)
@@ -83,7 +89,11 @@ internal class RoomHistoryRepository(
             if (record.dataJson != null && !TextUtils.isEmpty(record.dataJson)) {
                 val parsed = vodInfoGson().fromJson<VodInfo>(record.dataJson, vodInfoType())
                 if (parsed.name != null) {
-                    return parsed.copy(sourceKey = record.sourceKey, updateTime = record.updateTime)
+                    return parsed.copy(
+                        sourceKey = record.sourceKey,
+                        updateTime = record.updateTime,
+                        offlineRecord = record.origin == VodRecord.ORIGIN_OFFLINE,
+                    )
                 }
             }
         } catch (e: Exception) {
@@ -96,25 +106,28 @@ internal class RoomHistoryRepository(
         if (!HistoryMerge.isEnabled()) return
         val dao = records()
         val cid = CurrentSubscription.cid()
+        // 只在同一来源内部去重：在线与离线是同名不同记录，跨来源合并会把离线记录删掉
         val all = dao.getAll(cid, Int.MAX_VALUE).mapNotNull { parseRecord(it) }
         if (all.isEmpty()) return
-        val (_, dropped) = HistoryMerge.dedupe(all) { it.name }
+        val (_, dropped) = HistoryMerge.dedupe(all.filter { !it.offlineRecord }) { it.name }
         if (dropped.isEmpty()) return
         dropped.forEach { info ->
-            dao.getVodRecord(cid, info.sourceKey, info.id)?.let { dao.delete(it) }
+            val origin = if (info.offlineRecord) VodRecord.ORIGIN_OFFLINE else VodRecord.ORIGIN_ONLINE
+            dao.getVodRecord(cid, info.sourceKey, info.id, origin)?.let { dao.delete(it) }
         }
     }
 
-    override suspend fun insertVodRecord(sourceKey: String, vodInfo: VodInfo) {
+    override suspend fun insertVodRecord(sourceKey: String, vodInfo: VodInfo, origin: Int) {
         if (HistoryHelper.isIncognito()) return
         val cid = CurrentSubscription.cid()
         val dao = records()
-        val record = dao.getVodRecord(cid, sourceKey, vodInfo.id) ?: VodRecord()
+        val record = dao.getVodRecord(cid, sourceKey, vodInfo.id, origin) ?: VodRecord()
         record.cid = cid
         record.sourceKey = sourceKey
         record.vodId = vodInfo.id
         record.updateTime = System.currentTimeMillis()
         record.dataJson = vodInfoGson().toJson(vodInfo)
+        record.origin = origin
         dao.insert(record)
         val hisNum = HistoryHelper.getHisNum(KV.get(KVKeys.HISTORY_NUM, 0))
         if (dao.getCount(cid) > hisNum) {
@@ -122,14 +135,21 @@ internal class RoomHistoryRepository(
         }
     }
 
-    override suspend fun touchVodRecord(sourceKey: String, vodId: String): Boolean {
+    override suspend fun touchVodRecord(sourceKey: String, vodId: String, origin: Int): Boolean {
         if (HistoryHelper.isIncognito()) return false
-        return records().touch(CurrentSubscription.cid(), sourceKey, vodId, System.currentTimeMillis()) > 0
+        return records().touch(
+            CurrentSubscription.cid(),
+            sourceKey,
+            vodId,
+            origin,
+            System.currentTimeMillis(),
+        ) > 0
     }
 
     override suspend fun deleteVodRecord(sourceKey: String?, vodInfo: VodInfo) {
         val dao = records()
-        val record = dao.getVodRecord(CurrentSubscription.cid(), sourceKey, vodInfo.id)
+        val origin = if (vodInfo.offlineRecord) VodRecord.ORIGIN_OFFLINE else VodRecord.ORIGIN_ONLINE
+        val record = dao.getVodRecord(CurrentSubscription.cid(), sourceKey, vodInfo.id, origin)
         if (record != null) {
             dao.delete(record)
         }

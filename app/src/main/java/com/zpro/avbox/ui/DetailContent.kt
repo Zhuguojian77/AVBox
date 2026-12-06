@@ -176,11 +176,15 @@ private fun LineCard(
     DetailItemCard(
         selected = selected,
         onClick = onClick,
-        modifier = Modifier.width(DetailItemWidth),
+        modifier = Modifier.width(DetailLineCardWidth),
+        height = DetailLineCardHeight,
+        minWidth = DetailLineCardMinWidth,
+        horizontalPadding = 12.dp,
+        verticalPadding = 8.dp,
     ) {
         Text(
             text = name,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
@@ -188,10 +192,10 @@ private fun LineCard(
         )
         Text(
             text = stringResource(R.string.detail_line_video_count, count),
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
-            modifier = Modifier.padding(top = 6.dp),
+            modifier = Modifier.padding(top = 3.dp),
         )
     }
 }

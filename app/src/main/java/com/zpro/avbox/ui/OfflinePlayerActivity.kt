@@ -16,6 +16,8 @@ import androidx.lifecycle.lifecycleScope
 import com.zpro.avbox.R
 import com.zpro.avbox.bean.VodInfo
 import com.zpro.avbox.data.AppGraph
+import com.zpro.avbox.data.EpisodeTotals
+import com.zpro.avbox.data.HistoryWriter
 import com.zpro.avbox.data.OfflineEpisode
 import com.zpro.avbox.offline.OfflinePlayback
 import com.zpro.avbox.player.PageHost
@@ -59,8 +61,14 @@ class OfflinePlayerActivity : BaseActivity(), PageHost {
 
     private var pendingIndex: Int = 0
 
-    /** 已缓存完成、可离线播放的集（选集面板的数据源） */
-    private var doneEpisodes: List<OfflineEpisode> = emptyList()
+    /** 已缓存完成、可离线播放的集（选集面板的数据源，顺序跟随缓存页的拖拽排序） */
+    private val doneEpisodesState = mutableStateOf<List<OfflineEpisode>>(emptyList())
+
+    private var doneEpisodes: List<OfflineEpisode>
+        get() = doneEpisodesState.value
+        set(value) {
+            doneEpisodesState.value = value
+        }
 
     /** 选集面板是否展开（Compose 覆盖层读它） */
     private val episodeSheetOpen = mutableStateOf(false)
@@ -145,7 +153,15 @@ class OfflinePlayerActivity : BaseActivity(), PageHost {
             seriesFlags = flags,
             seriesMap = seriesMap,
             sourceKey = first.sourceKey,
+            // 历史行靠 playNote 展示「第N集 / 集名」，与在线播放同一口径
+            playNote = done.getOrNull(startIndex)?.episodeName.orEmpty(),
+            offlineRecord = true,
         )
+        // 离线播放单独记一条「离线」历史（与在线记录并存）：历史列表里点这一条要直接回到
+        // 本地播放页，而不是在线详情页。只 upsert 本集所在剧的离线行，
+        // 之后的进度采样（PlaybackProgressSampler.flush → touch）就能更新到它。
+        EpisodeTotals.putFromVod(vod)
+        HistoryWriter.writeOffline(first.sourceKey.orEmpty(), vod)
         val container = ensurePlayContainer()
         mountEpisodeSheet(container)
         container.setData(PlaybackSession(vod, first.sourceKey, false))
@@ -201,7 +217,7 @@ class OfflinePlayerActivity : BaseActivity(), PageHost {
                 }
                 OfflineEpisodeSheet(
                     open = open,
-                    episodes = doneEpisodes,
+                    episodes = doneEpisodesState.value,
                     currentEpisodeIndex = pendingIndex,
                     slideFromEnd = landscapeState.value,
                     onDismiss = { closeEpisodeSheet() },
@@ -223,6 +239,25 @@ class OfflinePlayerActivity : BaseActivity(), PageHost {
         closeEpisodeSheet()
         pendingIndex = episode.episodeIndex
         startPlayback(doneEpisodes)
+    }
+
+    /**
+     * 回到前台时重读集顺序：用户可能退出去在缓存页拖过顺序，
+     * 不重读的话选集面板与连播顺序还是进入本页时的那一份。
+     */
+    override fun onResume() {
+        super.onResume()
+        if (pendingGroupKey.isEmpty() || doneEpisodes.isEmpty()) return
+        lifecycleScope.launch(Dispatchers.IO) {
+            val episodes = AppGraph.offlineRepository.allEpisodes()
+                .filter { it.groupKey() == pendingGroupKey }
+            val done = OfflinePlayback.doneEpisodes(episodes)
+            if (done.map { it.id } == doneEpisodes.map { it.id }) return@launch
+            withContext(Dispatchers.Main) {
+                // 只换面板的数据源，不打断正在播放的内容
+                doneEpisodes = done
+            }
+        }
     }
 
     override fun context(): Context = this

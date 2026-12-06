@@ -5,10 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -17,6 +15,7 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.zpro.avbox.R
+import com.zpro.avbox.ui.OfflineSeriesActivity
 import com.zpro.avbox.util.AppLog
 import com.zpro.avbox.util.LanguageManager
 import kotlinx.coroutines.CoroutineScope
@@ -24,11 +23,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
  * 离线缓存前台服务：常驻进度通知 + 每集完成通知 + 暂停/继续 action。
+ *
+ * 通知形态（需求 1「一个剧集一条通知」）：
+ * - **只有一部剧在下载**：前台常驻那条就是该剧的通知（剧名 + 已缓存 x/y 集 + 该剧的暂停/继续）；
+ * - **多部剧同时下载**：前台条退化为汇总（共 N 部 · 已缓存 a/b 集），另外每部剧各发一条进度通知。
  *
  * 下载期间持 `PARTIAL_WAKE_LOCK` + `WifiLock`（长任务在锁屏后会掐断网络）；
  * 队列排空后自停。前台类型用 `dataSync`（`mediaPlayback` 已被播放服务占用）。
@@ -43,18 +45,10 @@ class OfflineService : Service() {
 
     private var lastNotifyAt = 0L
 
-    private val actionReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            when (intent?.action) {
-                ACTION_PAUSE_ALL -> {
-                    OfflineTaskManager.pauseAll()
-                    updateNotification(buildProgressNotification(paused = true))
-                }
+    /** 已发过的分组通知 id：groupKey -> notificationId（稳定映射，避免刷新时反复换 id 闪动） */
+    private val groupNotificationIds = HashMap<String, Int>()
 
-                ACTION_RESUME_ALL -> OfflineTaskManager.resumeAll()
-            }
-        }
-    }
+    private var nextGroupNotificationId = GROUP_NOTIFICATION_ID_BASE
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(LanguageManager.wrap(newBase))
@@ -62,40 +56,49 @@ class OfflineService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        markRunning(true)
         createChannels()
-        registerActionReceiver()
         acquireLocks()
         scope.launch {
-            combine(OfflineTaskManager.live, OfflineTaskManager.pausedAllFlow) { live, paused -> live to paused }
-                .collect { (live, paused) ->
-                    if (live.isEmpty() && paused) {
-                        // 全局暂停且没有在途进度：保留常驻通知，等服务自停
-                        return@collect
-                    }
-                    updateNotification(buildProgressNotification(paused))
-                }
+            OfflineTaskManager.groupsSnapshot.collect { groups ->
+                renderNotifications(groups)
+            }
         }
         scope.launch {
             OfflineTaskManager.events.collect { event ->
-                if (event is OfflineEvent.Done) notifyDone()
+                if (event is OfflineEvent.Done) {
+                    notifyDone(event.episodeId, event.title, event.episodeName)
+                }
             }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val paused = OfflineTaskManager.isPausedAll()
-        startForegroundSafely(buildProgressNotification(paused))
+        // action 型 start（通知按钮）要按目标剧集处理，前台通知本身由 groupsSnapshot 驱动刷新
+        when (intent?.action) {
+            ACTION_PAUSE_ALL -> OfflineTaskManager.pauseAll()
+
+            ACTION_RESUME_ALL -> OfflineTaskManager.resumeAll()
+
+            ACTION_PAUSE_GROUP -> {
+                val key = intent.getStringExtra(EXTRA_GROUP_KEY)
+                if (!key.isNullOrEmpty()) OfflineTaskManager.pauseGroup(key)
+            }
+
+            ACTION_RESUME_GROUP -> {
+                val key = intent.getStringExtra(EXTRA_GROUP_KEY)
+                if (!key.isNullOrEmpty()) OfflineTaskManager.resumeGroup(key)
+            }
+        }
+        startForegroundSafely(buildForegroundNotification(OfflineTaskManager.groupsSnapshot.value))
         return START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        markRunning(false)
         scope.cancel()
-        try {
-            unregisterReceiver(actionReceiver)
-        } catch (ignored: Throwable) {
-        }
         releaseLocks()
         super.onDestroy()
     }
@@ -112,6 +115,62 @@ class OfflineService : Service() {
         }
     }
 
+    // ---------------------------------------------------------------- 通知渲染
+
+    /**
+     * 按「剧集分组」渲染通知：**一个剧集一条通知，不再额外发聚合条**。
+     *
+     * 单组时直接复用前台条承载该组（否则前台服务和该组通知会重复出现两条）；
+     * 多组时前台条不再承担展示职责，把每条剧集通知都发出来。
+     */
+    private fun renderNotifications(groups: List<OfflineNotifyGroup>) {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        if (groups.isEmpty()) {
+            // 没有任何"在跑/排队"的剧（典型：因切流量全部暂停）：**不留任何通知**。
+            // 早先这里会刷新一条「正在缓存视频」的前台占位，用户看到的就是"暂停了还挂着一条通知"。
+            // 服务此刻没有活，[OfflineTaskManager.maybeStopService] 会把它停掉；
+            // 网络恢复由进程级 [OfflineNetworkMonitor] 负责，不依赖前台服务存活。
+            cancelAllGroupNotifications(manager, keep = emptySet())
+            return
+        }
+        // 前台条永远承载「第一部剧」，其余剧各发一条 ⇒ 通知栏里只有剧集通知，
+        // 没有任何额外的汇总/聚合条。前台条本身也随剧集切换内容。
+        updateNotification(buildGroupNotification(groups.first()))
+        val rest = groups.drop(1)
+        for (group in rest) {
+            val id = groupNotificationIdOf(group.groupKey) ?: allocateGroupNotificationId(group.groupKey)
+            try {
+                manager.notify(id, buildGroupNotification(group))
+            } catch (th: Throwable) {
+                AppLog.d("echo-offline-service", "group notify failed")
+            }
+        }
+        cancelAllGroupNotifications(manager, keep = rest.map { it.groupKey }.toSet())
+    }
+
+    /** 撤掉不在 [keep] 里的剧集通知（剧已下完/被删除）。 */
+    private fun cancelAllGroupNotifications(manager: NotificationManager, keep: Set<String>) {
+        val iterator = groupNotificationIds.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.key in keep) continue
+            try {
+                manager.cancel(entry.value)
+            } catch (ignored: Throwable) {
+            }
+            iterator.remove()
+        }
+    }
+
+    private fun groupNotificationIdOf(groupKey: String): Int? = groupNotificationIds[groupKey]
+
+    private fun allocateGroupNotificationId(groupKey: String): Int {
+        val id = nextGroupNotificationId
+        nextGroupNotificationId += 1
+        groupNotificationIds[groupKey] = id
+        return id
+    }
+
     private fun updateNotification(notification: Notification) {
         val now = System.currentTimeMillis()
         if (now - lastNotifyAt < NOTIFY_THROTTLE_MS) return
@@ -124,26 +183,26 @@ class OfflineService : Service() {
         }
     }
 
-    private fun buildProgressNotification(paused: Boolean): Notification {
-        val liveValues = OfflineTaskManager.live.value.values
-        val downloaded = liveValues.sumOf { it.downloadedBytes }
-        val declared = liveValues.sumOf { it.totalBytes }
-        val title = getString(
-            if (paused) R.string.offline_notify_paused_title else R.string.offline_notify_downloading_title,
-        )
-        val text = if (paused) {
-            getString(R.string.offline_notify_paused_text)
-        } else {
-            val speed = OfflineStorage.formatSpeedText(liveValues.sumOf { it.bytesPerSecond })
-            if (speed.isEmpty()) {
-                getString(R.string.offline_notify_progress_text, OfflineStorage.formatSize(downloaded))
-            } else {
-                getString(
-                    R.string.offline_notify_progress_speed_text,
-                    OfflineStorage.formatSize(downloaded),
-                    speed,
-                )
+    private fun buildForegroundNotification(groups: List<OfflineNotifyGroup>): Notification {
+        val single = groups.size == 1
+        val group = groups.firstOrNull()
+        val paused = groups.isNotEmpty() && groups.all { !it.running && !it.waiting }
+        val title = when {
+            single && group != null -> group.title
+            paused -> getString(R.string.offline_notify_paused_title)
+            else -> getString(R.string.offline_notify_downloading_title)
+        }
+        val text = when {
+            single && group != null -> groupText(group)
+            groups.isNotEmpty() -> {
+                val done = groups.sumOf { it.doneCount }
+                val total = groups.sumOf { it.totalCount }
+                getString(R.string.offline_notify_group_summary, groups.size, done, total)
             }
+
+            paused -> getString(R.string.offline_notify_paused_text)
+            groups.isEmpty() -> ""
+            else -> ""
         }
         val builder = NotificationCompat.Builder(this, CHANNEL_PROGRESS)
             .setSmallIcon(R.drawable.ic_play_cache)
@@ -153,47 +212,168 @@ class OfflineService : Service() {
             .setShowWhen(false)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-        // 通知栏进度条：有总长走确定进度，没有就走不确定（indeterminate）；
-        // 暂停时同样保留进度条，用户能看出停在哪
-        if (declared > 0) {
-            val percent = (downloaded * 100 / declared).coerceIn(0L, 100L).toInt()
-            builder.setProgress(100, percent, false)
+        if (single && group != null) {
+            builder.setContentIntent(groupContentIntent(group))
+            if (group.totalBytes > 0) {
+                val percent = (group.downloadedBytes * 100 / group.totalBytes).coerceIn(0L, 100L).toInt()
+                builder.setProgress(100, percent, false)
+            } else if (group.running) {
+                builder.setProgress(0, 0, true)
+            } else {
+                builder.setProgress(0, 0, false)
+            }
+            builder.addAction(
+                0,
+                getString(
+                    if (group.running || group.waiting) {
+                        R.string.offline_notify_pause
+                    } else {
+                        R.string.offline_notify_resume
+                    },
+                ),
+                groupActionIntent(
+                    group.groupKey,
+                    if (group.running || group.waiting) ACTION_PAUSE_GROUP else ACTION_RESUME_GROUP,
+                ),
+            )
         } else {
-            builder.setProgress(0, 0, !paused)
-        }
-        if (paused) {
-            builder.addAction(0, getString(R.string.offline_notify_resume), serviceActionIntent(ACTION_RESUME_ALL))
-        } else {
-            builder.addAction(0, getString(R.string.offline_notify_pause), serviceActionIntent(ACTION_PAUSE_ALL))
+            // 多组 / 空：保留全局暂停/继续
+            builder.addAction(
+                0,
+                getString(
+                    if (paused) R.string.offline_notify_resume else R.string.offline_notify_pause,
+                ),
+                serviceActionIntent(if (paused) ACTION_RESUME_ALL else ACTION_PAUSE_ALL),
+            )
         }
         return builder.build()
     }
 
-    private fun notifyDone() {
+    private fun buildGroupNotification(group: OfflineNotifyGroup): Notification {
+        val builder = NotificationCompat.Builder(this, CHANNEL_PROGRESS)
+            .setSmallIcon(R.drawable.ic_play_cache)
+            .setContentTitle(group.title)
+            .setContentText(groupText(group))
+            .setContentIntent(groupContentIntent(group))
+            .setOngoing(group.running || group.waiting)
+            .setShowWhen(false)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+        if (group.totalBytes > 0) {
+            val percent = (group.downloadedBytes * 100 / group.totalBytes).coerceIn(0L, 100L).toInt()
+            builder.setProgress(100, percent, false)
+        } else if (group.running) {
+            builder.setProgress(0, 0, true)
+        }
+        builder.addAction(
+            0,
+            getString(
+                if (group.running || group.waiting) {
+                    R.string.offline_notify_pause
+                } else {
+                    R.string.offline_notify_resume
+                },
+            ),
+            groupActionIntent(
+                group.groupKey,
+                if (group.running || group.waiting) ACTION_PAUSE_GROUP else ACTION_RESUME_GROUP,
+            ),
+        )
+        return builder.build()
+    }
+
+    private fun groupText(group: OfflineNotifyGroup): String {
+        val episode = group.activeEpisodeName
+        val progress = getString(
+            R.string.offline_notify_group_text,
+            group.doneCount,
+            group.totalCount,
+            episode,
+        )
+        val speed = OfflineStorage.formatSpeedText(group.bytesPerSecond)
+        if (!group.running || speed.isEmpty()) return progress
+        return progress + " · " + speed
+    }
+
+    private fun groupContentIntent(group: OfflineNotifyGroup): PendingIntent? {
+        return try {
+            val intent = Intent(this, OfflineSeriesActivity::class.java)
+                .putExtra(EXTRA_GROUP_KEY, group.groupKey)
+                .putExtra(EXTRA_GROUP_TITLE, group.title)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            PendingIntent.getActivity(
+                this,
+                group.groupKey.hashCode(),
+                intent,
+                pendingFlags(),
+            )
+        } catch (th: Throwable) {
+            null
+        }
+    }
+
+    /**
+     * 完成通知：标题带剧名与集名。
+     *
+     * ⚠️ 剧名/集名由事件直接带过来，**不能**去 `groupsSnapshot` 里反查 ——
+     * 某部剧的最后一集完成时该组已不再「有活」，会从快照里消失，反查必然落空。
+     */
+    private fun notifyDone(episodeId: Int, title: String, episodeName: String) {
         try {
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val doneTitle = if (title.isEmpty()) {
+                getString(R.string.offline_notify_done_title)
+            } else {
+                getString(R.string.offline_notify_done_group, title, episodeName)
+            }
             val notification = NotificationCompat.Builder(this, CHANNEL_DONE)
                 .setSmallIcon(R.drawable.ic_play_cache)
-                .setContentTitle(getString(R.string.offline_notify_done_title))
+                .setContentTitle(doneTitle)
                 .setContentText(getString(R.string.offline_notify_done_text))
                 .setAutoCancel(true)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .build()
-            manager.notify(DONE_NOTIFICATION_ID, notification)
+            // 按剧集分 id：多部剧同时完成时不再互相覆盖
+            // 按剧集分 id：多部剧先后完成时不再互相覆盖
+            manager.notify(DONE_NOTIFICATION_ID + (title.hashCode() and 0x3FF), notification)
         } catch (th: Throwable) {
             AppLog.d("echo-offline-service", "done notify failed")
         }
     }
 
-    private fun serviceActionIntent(action: String): PendingIntent {
-        val intent = Intent(this, OfflineService::class.java).setAction(action)
-        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+    private fun pendingFlags(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         } else {
             PendingIntent.FLAG_UPDATE_CURRENT
         }
-        return PendingIntent.getService(this, action.hashCode(), intent, flags)
+
+    private fun serviceActionIntent(action: String): PendingIntent {
+        val intent = Intent(this, OfflineService::class.java).setAction(action)
+        return servicePendingIntent(action.hashCode(), intent)
     }
+
+    private fun groupActionIntent(groupKey: String, action: String): PendingIntent {
+        val intent = Intent(this, OfflineService::class.java)
+            .setAction(action)
+            .putExtra(EXTRA_GROUP_KEY, groupKey)
+        return servicePendingIntent((action + groupKey).hashCode(), intent)
+    }
+
+    /**
+     * 通知按钮统一走 `getForegroundService`。
+     *
+     * 服务若恰好在这一刻刚被回收，`getService` 拉起的普通 Service 再调 `startForeground`
+     * 在 Android 8+ 会抛 `ForegroundServiceDidNotStartInTimeException`。
+     */
+    private fun servicePendingIntent(requestCode: Int, intent: Intent): PendingIntent =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PendingIntent.getForegroundService(this, requestCode, intent, pendingFlags())
+        } else {
+            PendingIntent.getService(this, requestCode, intent, pendingFlags())
+        }
+
+    // ---------------------------------------------------------------- 基础设施
 
     private fun createChannels() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -211,21 +391,6 @@ class OfflineService : Service() {
             NotificationManager.IMPORTANCE_DEFAULT,
         )
         manager.createNotificationChannel(done)
-    }
-
-    private fun registerActionReceiver() {
-        val filter = IntentFilter()
-        filter.addAction(ACTION_PAUSE_ALL)
-        filter.addAction(ACTION_RESUME_ALL)
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(actionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                registerReceiver(actionReceiver, filter)
-            }
-        } catch (th: Throwable) {
-            AppLog.e("echo-offline-service", "register receiver failed: " + th, null)
-        }
     }
 
     private fun acquireLocks() {
@@ -269,6 +434,16 @@ class OfflineService : Service() {
 
         const val ACTION_RESUME_ALL = "com.zpro.avbox.offline.ACTION_RESUME_ALL"
 
+        /** 按剧集暂停（通知 action 用，配 [EXTRA_GROUP_KEY]） */
+        const val ACTION_PAUSE_GROUP = "com.zpro.avbox.offline.ACTION_PAUSE_GROUP"
+
+        /** 按剧集继续 */
+        const val ACTION_RESUME_GROUP = "com.zpro.avbox.offline.ACTION_RESUME_GROUP"
+
+        const val EXTRA_GROUP_KEY = "groupKey"
+
+        const val EXTRA_GROUP_TITLE = "groupTitle"
+
         // i18n: keep —— 通知渠道 id
         private const val CHANNEL_PROGRESS = "offline_progress"
 
@@ -285,9 +460,21 @@ class OfflineService : Service() {
 
         private const val DONE_NOTIFICATION_ID = 121
 
+        /** 分组通知 id 从这里往上分配（与前台条 / 完成通知不冲突） */
+        private const val GROUP_NOTIFICATION_ID_BASE = 200
+
         private const val WAKE_LOCK_TIMEOUT_MS = 6L * 60 * 60 * 1000
 
         private const val NOTIFY_THROTTLE_MS = 800L
+
+        /** 服务是否已在运行（避免为了保活反复 startForegroundService）。 */
+        @Volatile
+        var running: Boolean = false
+            private set
+
+        internal fun markRunning(value: Boolean) {
+            running = value
+        }
 
         fun start(context: Context?) {
             if (context == null) return

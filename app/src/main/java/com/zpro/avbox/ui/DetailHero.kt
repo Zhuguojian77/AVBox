@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -98,6 +99,7 @@ import com.zpro.avbox.ui.components.heroPosterSize
 import com.zpro.avbox.ui.components.tmdbUrlOf
 import com.zpro.avbox.ui.page.TmdbPosterStyle
 import com.zpro.avbox.ui.theme.AppThemeState
+import com.zpro.avbox.util.AppLog
 import com.zpro.avbox.util.TmdbImages
 import java.util.Locale
 import kotlin.random.Random
@@ -152,15 +154,24 @@ private val HeroLogoBottomPadding = 16.dp
 
 private val HeroPlayCapsuleHeight = 52.dp
 
-private val HeroPlayCapsuleMinWidth = 180.dp
+private val HeroCircleButtonSize = 46.dp
 
-private val HeroPlayCapsuleHorizontalPadding = 32.dp
-
-private val HeroCircleButtonSize = 40.dp
-
-private val HeroCircleIconSize = 22.dp
+private val HeroCircleIconSize = 24.dp
 
 private val HeroCircleButtonSpacing = 16.dp
+
+/**
+ * 播放胶囊宽度 = 下方 5 个圆钮组的总宽（含间距）。
+ *
+ * 播放钮原先 `widthIn(min = 180dp)`，明显窄于按钮组（约 264dp）显得没对齐；
+ * 这里直接按按钮组推导，改按钮尺寸时两者自动同步。
+ */
+private val HeroPlayCapsuleWidth =
+    HeroCircleButtonSize * HeroActionItemCount + HeroCircleButtonSpacing * (HeroActionItemCount - 1)
+
+private const val HeroActionItemCount = 5
+
+private val HeroPlayCapsuleHorizontalPadding = 32.dp
 
 private val HeroActionSpacing = 16.dp
 
@@ -541,11 +552,12 @@ private fun DetailHeroInfoBlock(
             )
         }
         val playInteraction = remember { MutableInteractionSource() }
-        // 玻璃播放按钮：原来是实心 primary 胶囊，和顶部按钮的毛玻璃语言不一致
+        // 玻璃播放按钮：原来是实心 primary 胶囊，和顶部按钮的毛玻璃语言不一致。
+        // 宽度对齐下方按钮组（[HeroPlayCapsuleWidth]），视觉上左右两端与第一/最后一颗圆钮齐平。
         Box(
             modifier = Modifier
                 .padding(top = HeroActionSpacing)
-                .widthIn(min = HeroPlayCapsuleMinWidth)
+                .width(HeroPlayCapsuleWidth)
                 .height(HeroPlayCapsuleHeight)
                 .pressScale(playInteraction, PLAYER_PRESS_SCALE)
                 .glassTopBarSurface(ContinuousCapsule, MaterialTheme.colorScheme.primaryContainer)
@@ -826,6 +838,21 @@ internal fun DetailHeroPoster(
         HeroImageSource.NONE -> null
     }
     val urls = remember(images, source, sizes) { heroUrls(images, source, sizes) }
+    // 海报清晰度排查用：区分「源站小图」「TMDB 尺寸取小了」「1.2s 超时回落到站点图」三种成因。
+    // 前缀 echo-detail-hero 命中 AppLog 落盘白名单（echo-detail）。
+    LaunchedEffect(heroKey, source, urls.size, wide, tmdbActive) {
+        AppLog.i(
+            "echo-detail-hero: kind=poster source=" + source +
+                " wide=" + wide +
+                " tmdbActive=" + tmdbActive +
+                " style=" + style +
+                " urls=" + urls.size +
+                " first=" + urls.firstOrNull().orEmpty() +
+                " posterSize=" + sizes.poster +
+                " backdropSize=" + sizes.backdrop +
+                " pic=" + picture.orEmpty(),
+        )
+    }
     if (urls.isEmpty()) {
         val fixedPath = if (tmdbActive) posterPathState?.takeIf { it.key == heroKey }?.path else ""
         val resolving = (source != HeroImageSource.NONE && images == null) || fixedPath == null
@@ -845,6 +872,16 @@ internal fun DetailHeroPoster(
         if (resolving && !waitExpired) {
             DetailHeroPosterLoading(modifier)
             return
+        }
+        // 走到这里 = TMDB 没给出多图，回落站点图（fixedUrl 为空时即站点原图）
+        LaunchedEffect(fixedUrl, picture, waitExpired) {
+            AppLog.i(
+                "echo-detail-hero: kind=poster fallback" +
+                    " fixedUrl=" + fixedUrl.orEmpty() +
+                    " picture=" + picture.orEmpty() +
+                    " waitExpired=" + waitExpired +
+                    " posterSize=" + sizes.poster,
+            )
         }
         VodPoster(
             name = title,

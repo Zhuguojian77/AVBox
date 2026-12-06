@@ -47,6 +47,49 @@ fun Modifier.glassSurface(
     pressEffect: Boolean = true,
 ): Modifier = glassSurface(emptyBackdrop(), shape, fallbackColor, pressEffect)
 
+/** 磨砂模糊半径（普通模糊，不复用液态玻璃的折射/高光参数） */
+private val FrostedBlurRadius = 26.dp
+
+/**
+ * 磨砂底的不透明度与模糊半径：**对齐详情页信息卡**（`DetailCardAlpha = 0.5f`、无高光渐变底）。
+ *
+ * 详情页信息卡在 0.5 之下仍清晰，是因为它压在半透明底 + 白色描边之上；
+ * 弹窗/面板没有那两层，因此沿用 0.5 会糊字，这里用 0.70 作为对应观感
+ * （比 0.86 透、比 0.62 实，配合更大的模糊半径能压住背景噪点）。
+ */
+private const val FrostedContainerAlpha = 0.70f
+
+/**
+ * 普通磨砂模糊：**只做高斯模糊 + 半透明底色**，不含液态玻璃的折射、高光、阴影与按压形变。
+ *
+ * 用于从底部弹出的面板（下载选集 / 追更设置 / 订阅源）：要的是「背后内容糊掉」，
+ * 不是「液态玻璃质感」。
+ */
+@Composable
+internal fun Modifier.frostedSurface(
+    backdrop: Backdrop?,
+    shape: Shape,
+    fallbackColor: Color,
+    containerAlpha: Float = FrostedContainerAlpha,
+): Modifier {
+    val config = LiquidGlassState.config
+    val blurEnabled = backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    if (!blurEnabled) {
+        return this.clip(shape).background(fallbackColor)
+    }
+    val density = LocalDensity.current
+    val blurPx = with(density) { FrostedBlurRadius.toPx() }
+    // 底色更实：磨砂只用来"让背后内容退到背景"，不能盖住面板上的文字，
+    // 0.72 时下拉/弹窗里的文字对比明显偏弱。
+    val containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = containerAlpha)
+    return this.drawBackdrop(
+        backdrop = requireNotNull(backdrop),
+        shape = { shape },
+        effects = { blur(blurPx) },
+        onDrawSurface = { drawRect(containerColor) },
+    )
+}
+
 @Composable
 private fun Modifier.glassSurface(
     backdrop: Backdrop?,

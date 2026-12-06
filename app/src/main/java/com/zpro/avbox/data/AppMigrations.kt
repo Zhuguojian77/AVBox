@@ -19,3 +19,12 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
         connection.execSQL(OfflineEpisodeCreateSql)
     }
 }
+
+private const val VodRecordAddOriginSql =
+    "ALTER TABLE `vodRecord` ADD COLUMN `origin` INTEGER NOT NULL DEFAULT 0"
+
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override suspend fun migrate(connection: SQLiteConnection) {
+        connection.execSQL(VodRecordAddOriginSql)
+    }
+}

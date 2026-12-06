@@ -168,7 +168,7 @@ private fun CastSheetContent(sheet: CastSheetState, onDismiss: () -> Unit) {
 
     PlayerDialog(onDismiss = onDismiss) {
         val dismiss = LocalPlayerSheetDismiss.current
-        SheetPanel(width = playerDim(R.dimen.vs_520)) {
+        SheetPanel() {
                 Spacer(Modifier.height(playerDim(R.dimen.vs_24)))
                 SheetTitle(stringResource(R.string.cast_title))
                 Spacer(Modifier.height(playerDim(R.dimen.vs_15)))

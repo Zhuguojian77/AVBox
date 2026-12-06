@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.Surface
@@ -43,8 +44,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zpro.avbox.R
+import com.zpro.avbox.data.OfflineGroupState
 import com.zpro.avbox.offline.OfflineStorage
-import com.zpro.avbox.ui.components.DownloadFlowIcon
 import com.zpro.avbox.ui.components.VodPoster
 import com.zpro.avbox.ui.theme.cardContainer
 import com.zpro.avbox.util.TimeAgoUnit
@@ -119,18 +120,21 @@ internal fun OfflineRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val stateLabel = when {
-                    card.failed -> stringResource(R.string.offline_state_failed)
-                    card.active -> stringResource(R.string.offline_state_downloading)
-                    else -> stringResource(R.string.offline_state_done)
+                val stateLabel = when (card.state) {
+                    OfflineGroupState.DOWNLOADING -> stringResource(R.string.offline_state_downloading)
+                    OfflineGroupState.WAITING -> stringResource(R.string.offline_state_waiting)
+                    OfflineGroupState.NONE -> ""
                 }
                 Text(
-                    text = stringResource(
-                        R.string.offline_card_episodes,
-                        card.doneCount,
-                        card.episodeCount,
-                        OfflineStorage.formatSize(card.totalBytes),
-                    ) + OfflineMetaSeparator + stateLabel,
+                    text = listOfNotNull(
+                        stringResource(
+                            R.string.offline_card_episodes,
+                            card.doneCount,
+                            card.episodeCount,
+                            OfflineStorage.formatSize(card.totalBytes),
+                        ),
+                        stateLabel.takeIf { it.isNotEmpty() },
+                    ).joinToString(OfflineMetaSeparator),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -145,7 +149,9 @@ internal fun OfflineRow(
                     progressAnim.animateTo(barProgress, ProgressIndicatorDefaults.ProgressAnimationSpec)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (card.indeterminate) {
+                    // 进度只对「下载中」有意义：等待中/已完成都没有真实推进，画个会动的
+                    // 不确定进度条会被误读成正在下（已去掉所有循环动画）。
+                    if (card.state == OfflineGroupState.DOWNLOADING && card.indeterminate) {
                         // 总量未知：不确定进度，右侧不显示百分比（说 0% 或 100% 都是错的）
                         LinearProgressIndicator(
                             modifier = Modifier
@@ -164,15 +170,19 @@ internal fun OfflineRow(
                             trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                             drawStopIndicator = {},
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(
-                                R.string.offline_card_progress,
-                                (card.fraction * 100).roundToInt(),
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = barColor,
-                        )
+                        // 百分比在下载中/等待中都显示：否则「等待 → 下载」时右侧突然多出一段文字，
+                        // 视觉上又是一次跳动
+                        if (card.state != OfflineGroupState.NONE) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(
+                                    R.string.offline_card_progress,
+                                    (card.fraction * 100).roundToInt(),
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = barColor,
+                            )
+                        }
                     }
                 }
                 val timeText = offlineTimeAgo(group.updateTime, nowMs)
@@ -196,7 +206,7 @@ internal fun OfflineRow(
                     .size(OfflinePlayBadgeSize)
                     .clip(CircleShape)
                     .background(
-                        if (card.active) {
+                        if (card.state != OfflineGroupState.NONE) {
                             MaterialTheme.colorScheme.surfaceContainerHighest
                         } else {
                             MaterialTheme.colorScheme.primary
@@ -204,15 +214,25 @@ internal fun OfflineRow(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                if (card.active) {
-                    // 下载中：与缓存集数页同一套「箭头往下流」图标，两处状态一眼对得上
-                    DownloadFlowIcon(
-                        iconRes = R.drawable.ic_episode_reverse,
-                        contentDescription = stringResource(R.string.offline_state_downloading),
-                        iconSize = OfflinePlayIconSize,
+                when (card.state) {
+                    // 下载中与等待中**用同一个图标、同一套配色**，只靠文案区分状态。
+                    // 换成两个图标会在「等待 → 开始下载」那一帧出现可见的切换闪动。
+                    OfflineGroupState.DOWNLOADING,
+                    OfflineGroupState.WAITING,
+                    -> Icon(
+                        painter = painterResource(R.drawable.ic_offline_downloading),
+                        contentDescription = stringResource(
+                            if (card.state == OfflineGroupState.DOWNLOADING) {
+                                R.string.offline_state_downloading
+                            } else {
+                                R.string.offline_state_waiting
+                            },
+                        ),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(OfflinePlayIconSize),
                     )
-                } else {
-                    Image(
+
+                    OfflineGroupState.NONE -> Image(
                         painter = painterResource(R.drawable.player_ic_play),
                         contentDescription = null,
                         colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onPrimary),

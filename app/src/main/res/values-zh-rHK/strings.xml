@@ -81,6 +81,11 @@
     <string name="history_delete_message">刪除「%1$s」的觀看記錄？</string>
     <string name="history_delete_selected_message">確定刪除選中的 %1$d 條觀看記錄嗎？</string>
     <string name="history_incognito">無痕模式：不顯示觀看記錄</string>
+    <string name="offline_reorder_enter">拖曳排序</string>
+    <string name="history_cached_badge">已快取</string>
+    <string name="offline_notify_group_text">已快取 %1$d/%2$d 集 · %3$s</string>
+    <string name="offline_notify_group_summary">%1$d 部 · 已快取 %2$d/%3$d 集</string>
+    <string name="offline_notify_done_group">《%1$s》%2$s 快取完成</string>
     <string name="live_group_timeout">超時換源</string>
     <string name="detail_collapse">收起</string>
     <string name="toast_source_auto_disabled">該源無法使用，會導致死機，已自動停用（可在設定管理中重新啟用）</string>

@@ -59,6 +59,11 @@ android {
     buildTypes {
         debug {
             isMinifyEnabled = false
+            // 用 release 证书签 debug 包：否则 debug（~/.android/debug.keystore）与 release
+            //（.key/app-release.jks）证书不同，装过 release 的机器上 debug 包会报
+            // INSTALL_FAILED_UPDATE_INCOMPATIBLE，只能卸载重装 ⇒ 应用数据（Room 库、
+            // MMKV、离线缓存）全丢。证书存在时复用，不存在（如 CI 无 .key）时回落到默认 debug key。
+            signingConfigs.findByName("release")?.let { signingConfig = it }
         }
         release {
             isMinifyEnabled = true
@@ -168,6 +173,14 @@ dependencies {
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.extended)
+    implementation(libs.reorderable) {
+        // 该库是 Compose Multiplatform 产物，Android 侧复用项目自己的 androidx.compose，
+        // 排除它传递的 org.jetbrains.compose.* 避免与 BOM 版本打架
+        exclude(group = "org.jetbrains.compose.runtime")
+        exclude(group = "org.jetbrains.compose.animation")
+        exclude(group = "org.jetbrains.compose.foundation")
+        exclude(group = "org.jetbrains.compose.ui")
+    }
     implementation(libs.androidx.compose.ui.tooling.preview)
     debugImplementation(libs.androidx.compose.ui.tooling)
     implementation(libs.coil.compose)

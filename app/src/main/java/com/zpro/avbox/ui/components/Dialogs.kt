@@ -37,6 +37,9 @@ fun AVBoxDialog(
     content = content,
 )
 
+/**
+ * 全局确认框：标题在上、正文居中留白、按钮在**底部右侧**一行（取消 → 确认）。
+ */
 @Composable
 fun AVBoxAlertDialog(
     onDismissRequest: () -> Unit,
@@ -111,3 +114,4 @@ fun AVBoxAlertDialog(
 }
 
 private val DialogContentPadding = PaddingValues(24.dp)
+

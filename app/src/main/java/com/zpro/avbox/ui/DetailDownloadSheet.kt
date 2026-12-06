@@ -114,6 +114,8 @@ internal fun DetailDownloadSheet(vm: DetailViewModel) {
         else -> 1
     }
 
+    val sheetDismiss = LocalSheetDismiss.current
+    val sheetDismissThen = LocalSheetDismissThen.current
     AVBoxBottomSheet(
         onDismissRequest = { vm.closeOfflineSheet() },
         title = if (info.name.isNullOrEmpty()) {
@@ -123,6 +125,30 @@ internal fun DetailDownloadSheet(vm: DetailViewModel) {
         },
         isScrollable = false,
         modifier = Modifier.fillMaxHeight(DownloadSheetHeightFraction),
+        headerLeading = {
+            TextButton(onClick = { sheetDismiss() }) {
+                Text(stringResource(R.string.common_cancel))
+            }
+        },
+        headerTrailing = {
+            Button(
+                enabled = selected.isNotEmpty(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                onClick = {
+                    val indices = selected.toList()
+                    sheetDismissThen { vm.enqueueOfflineDownload(indices) }
+                },
+            ) {
+                Text(
+                    if (selected.isEmpty()) {
+                        stringResource(R.string.offline_download_confirm)
+                    } else {
+                        stringResource(R.string.offline_download_confirm_count, selected.size)
+                    },
+                    maxLines = 1,
+                )
+            }
+        },
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             LazyRow(
@@ -224,43 +250,10 @@ internal fun DetailDownloadSheet(vm: DetailViewModel) {
                     )
                 }
             }
-            Row(
+            Spacer(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 4.dp,
-                        bottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues()
-                            .calculateBottomPadding() + 12.dp,
-                    ),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                // 取消必须真正关闭 sheet：`dismissThen {}` 传的是非 null action，
-                // 那个分支只执行 action、不会调用 `onDismissRequest()` ⇒ `show` 仍是 true，
-                // 弹窗关掉后立刻重建，表现为点取消后页面卡死。
-                val dismiss = LocalSheetDismiss.current
-                val dismissThen = LocalSheetDismissThen.current
-                TextButton(onClick = { dismiss() }) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-                Spacer(modifier = Modifier.weight(1f))
-                Button(
-                    enabled = selected.isNotEmpty(),
-                    onClick = {
-                        val indices = selected.toList()
-                        dismissThen { vm.enqueueOfflineDownload(indices) }
-                    },
-                ) {
-                    Text(
-                        if (selected.isEmpty()) {
-                            stringResource(R.string.offline_download_confirm)
-                        } else {
-                            stringResource(R.string.offline_download_confirm_count, selected.size)
-                        },
-                    )
-                }
-            }
+                    .height(WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding() + 12.dp),
+            )
         }
     }
 }

@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.compose.ui.platform.ComposeView
 import com.zpro.avbox.R
 import com.zpro.avbox.ui.base.BaseActivity
+import com.zpro.avbox.ui.components.SheetHostScaffold
 import com.zpro.avbox.ui.page.OfflineSeriesScreen
 import com.zpro.avbox.ui.theme.AVBoxTheme
 import com.zpro.avbox.ui.theme.enableTransparentEdgeToEdge
@@ -42,14 +43,19 @@ class OfflineSeriesActivity : BaseActivity() {
         enableTransparentEdgeToEdge()
         findViewById<ComposeView>(R.id.compose_view).setContent {
             AVBoxTheme {
-                OfflineSeriesScreen(
-                    groupKey = groupKey,
-                    fallbackTitle = title,
-                    onNavigateBack = { finish() },
-                    onPlay = { key, episodeIndex ->
-                        OfflinePlayerActivity.start(activity, key, episodeIndex)
-                    },
-                )
+                // 弹窗/面板的磨砂要靠「采样层」取背后的像素：主界面在 MainScreen 里建，
+                // 独立 Activity 必须用 SheetHostScaffold 补上，否则弹窗退化成纯色
+                //（症状：记录页的删除弹窗有模糊，这个缓存二级页的没有）。
+                SheetHostScaffold {
+                    OfflineSeriesScreen(
+                        groupKey = groupKey,
+                        fallbackTitle = title,
+                        onNavigateBack = { finish() },
+                        onPlay = { key, episodeIndex ->
+                            OfflinePlayerActivity.start(activity, key, episodeIndex)
+                        },
+                    )
+                }
             }
         }
     }

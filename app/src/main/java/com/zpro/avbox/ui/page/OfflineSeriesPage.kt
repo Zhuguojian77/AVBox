@@ -5,6 +5,8 @@
 
 package com.zpro.avbox.ui.page
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -24,7 +26,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ContainedLoadingIndicator
@@ -39,14 +45,26 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import sh.calvin.reorderable.DragGestureDetector
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -55,7 +73,6 @@ import com.zpro.avbox.data.OfflineEpisode
 import com.zpro.avbox.offline.OfflineStorage
 import com.zpro.avbox.ui.components.AppTopBarScaffold
 import com.zpro.avbox.ui.components.AVBoxAlertDialog
-import com.zpro.avbox.ui.components.DownloadFlowIcon
 import com.zpro.avbox.ui.components.LoadState
 import com.zpro.avbox.ui.components.LoadStateBox
 import com.zpro.avbox.ui.components.LocalSheetDismissThen
@@ -63,9 +80,84 @@ import com.zpro.avbox.ui.components.TopBarActionBox
 import com.zpro.avbox.ui.components.VodPoster
 import com.zpro.avbox.ui.theme.cardContainer
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 /** 百分比文字的固定宽度：留空时也占位，避免卡片高度在「解析中 ↔ 下载中」之间跳变 */
 private val ProgressPercentMinWidth = 38.dp
+
+/** 列表行间距（与 LazyColumn 的 verticalArrangement 保持一致，拖拽换行判定要用） */
+private val RowGap = 12.dp
+
+/**
+ * 长按拖拽 + **位移限幅**的自定义手势检测器。
+ *
+ * 库自己的 `longPressDraggableHandle` 把每次 `dragAmount` 原样交给内部累加，公开 API
+ * 没有任何限幅入口 ⇒ 行能被一直拖到列表之外（顶部/底部越界）。
+ * `DragGestureDetector` 是 fun interface，这里自己实现：累计位移一旦超出列表可视高度，
+ * 超出的部分直接丢弃（返回 `Offset.Zero`），于是行在边界处"顶住"不动。
+ */
+private fun clampedDragDetector(
+    listState: LazyListState,
+    draggedKey: () -> Any?,
+    /** 集数区上边界项（头部展示卡片）的 key：拖拽不允许越过它 */
+    topBoundaryKey: String,
+    /** 行间距（px）：上下边界都要再各收进一个行间距，拖到位时正好贴住卡片边缘 */
+    rowGapPx: Float,
+    accumulated: () -> Float,
+    onAccumulate: (Float) -> Unit,
+): DragGestureDetector = DragGestureDetector { onDragStart, onDragEnd, onDragCancel, onDrag ->
+    var originTop = 0f
+    var originBottom = 0f
+    detectDragGesturesAfterLongPress(
+        onDragStart = { offset ->
+            val info = listState.layoutInfo
+            val dragged = info.visibleItemsInfo.firstOrNull { it.key == draggedKey() }
+            originTop = (dragged?.offset ?: info.viewportStartOffset).toFloat()
+            originBottom = originTop + (dragged?.size ?: 0).toFloat()
+            onDragStart(offset)
+        },
+        onDragEnd = onDragEnd,
+        onDragCancel = onDragCancel,
+        onDrag = { change, dragAmount ->
+            val info = listState.layoutInfo
+            // 上边界 = 头部展示卡片的底边再收进一个行间距（卡片滚出视口时退化为视口顶）
+            val header = info.visibleItemsInfo.firstOrNull { it.key == topBoundaryKey }
+            val topLimit = if (header != null) {
+                (header.offset + header.size).toFloat() + rowGapPx
+            } else {
+                info.viewportStartOffset.toFloat()
+            }
+            val minOffset = topLimit - originTop
+            // 下边界不再收进行间距：贴到视口底即可
+            val maxOffset = (info.viewportEndOffset - originBottom).toFloat()
+            val next = (accumulated() + dragAmount.y).coerceIn(minOffset, maxOffset)
+            val allowed = next - accumulated()
+            onAccumulate(next)
+            if (allowed != 0f) {
+                onDrag(change, Offset(0f, allowed))
+            }
+        },
+    )
+}
+
+/**
+ * 换位让位动画的曲线参数。
+ *
+ * 阻尼取 1.0（临界阻尼）：**完全没有过冲/回弹**，到位即停 —— 0.75 那种尾部回弹
+ * 在列表里看着像"卡片被弹了一下"，很脏。
+ * 刚度从 7000 降到 3800：比库默认(1500)跟手，但比 7000 慢一些、起止更柔和。
+ */
+private const val ReorderShiftStiffness = 3800f
+
+private const val ReorderShiftDamping = 1f
+
+/** 列表头部展示卡片（海报/进度/全部开始）的 key：集数拖拽的上边界就是它 */
+private const val HEADER_KEY = "header"
+
+/** 拖拽手柄的触摸区与图标尺寸：触摸区取 34dp（与右侧徽章同高），不撑高行 */
+private val OfflineDragHandleSize = 34.dp
+
+private val OfflineDragHandleIconSize = 20.dp
 
 @Composable
 fun OfflineSeriesScreen(
@@ -82,11 +174,13 @@ fun OfflineSeriesScreen(
     val sourceName by vm.sourceName.collectAsStateWithLifecycle()
     val doneCount by vm.doneCount.collectAsStateWithLifecycle()
     val totalBytes by vm.totalBytes.collectAsStateWithLifecycle()
-    val pausedAll by vm.pausedAll.collectAsStateWithLifecycle()
+    val reorderMode by vm.reorderMode.collectAsStateWithLifecycle()
     var confirmDeleteAll by remember { mutableStateOf(false) }
     var confirmDeleteEpisode by remember { mutableStateOf<OfflineEpisodeRow?>(null) }
 
     AppTopBarScaffold(
+        // 顶栏固定不折叠：列表滚动时标题栏保持原位
+        collapseEnabled = false,
         titleContent = {
             Text(
                 text = title.ifEmpty { stringResource(R.string.offline_tab) },
@@ -104,12 +198,32 @@ fun OfflineSeriesScreen(
             )
         },
         actions = {
+            // 与记录页右上角一致：多个动作放进 Row，间隔 8dp
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
             if (rows.isNotEmpty()) {
-                TopBarActionBox(
-                    R.drawable.ic_delete,
-                    stringResource(R.string.offline_delete_title),
-                    onClick = { confirmDeleteAll = true },
-                )
+                if (reorderMode) {
+                    // 拖拽模式下只留「完成」：删除按钮收起来，避免拖拽时误触
+                    TopBarActionBox(
+                        R.drawable.ic_check,
+                        stringResource(R.string.common_done),
+                        onClick = { vm.exitReorder() },
+                    )
+                } else {
+                    TopBarActionBox(
+                        R.drawable.ic_drag_handle,
+                        stringResource(R.string.offline_reorder_enter),
+                        onClick = { vm.enterReorder() },
+                    )
+                    TopBarActionBox(
+                        R.drawable.ic_delete,
+                        stringResource(R.string.offline_delete_title),
+                        onClick = { confirmDeleteAll = true },
+                    )
+                }
+            }
             }
         },
     ) { topPad, navBottom ->
@@ -125,19 +239,69 @@ fun OfflineSeriesScreen(
                     .padding(bottom = navBottom),
             )
 
-            else -> LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+            else -> {
+            val listState = rememberLazyListState()
+            val haptic = LocalHapticFeedback.current
+            val dragScope = rememberCoroutineScope()
+            // 行间距（px）：拖拽上下边界都要各收进这一个间距
+            val rowGapPx = with(LocalDensity.current) { RowGap.toPx() }
+            // 拖动累计位移（px）：用来把「拖到列表可视区外」的部分吃掉
+            var dragAccum by remember { mutableStateOf(0f) }
+
+            // 拖动期间维护一份临时顺序：库负责手势识别、让位动画与自动滚动，这里只管数据。
+            var order by remember { mutableStateOf<List<Int>?>(null) }
+            val displayRows = remember(rows, order) {
+                val current = order
+                if (current == null) {
+                    rows
+                } else {
+                    val byIndex = rows.associateBy { it.episode.episodeIndex }
+                    current.mapNotNull { byIndex[it] } +
+                        rows.filter { it.episode.episodeIndex !in current }
+                }
+            }
+            val reorderState = rememberReorderableLazyListState(
+                listState,
+                scrollThresholdPadding = PaddingValues(bottom = navBottom),
+            ) { from, to ->
+                // 拖拽范围只允许在集数行之间：
+                // ① 头部卡片没有用 ReorderableItem 包裹，库不会把它当目标（结构上已隔离）；
+                // ② 这里再兜一层：key 必须能对上集数行，且目标下标落在这批行的范围内。
+                val fromId = from.key as? Int ?: return@rememberReorderableLazyListState
+                val toId = to.key as? Int ?: return@rememberReorderableLazyListState
+                val fromPos = displayRows.indexOfFirst { it.episode.id == fromId }
+                val toPos = displayRows.indexOfFirst { it.episode.id == toId }
+                val lastPos = displayRows.lastIndex
+                if (fromPos < 0 || toPos < 0 || fromPos == toPos) {
+                    return@rememberReorderableLazyListState
+                }
+                if (fromPos > lastPos || toPos > lastPos) {
+                    return@rememberReorderableLazyListState
+                }
+                val current = displayRows.map { it.episode.episodeIndex }.toMutableList()
+                val moved = current.removeAt(fromPos)
+                current.add(toPos, moved)
+                order = current
+                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+            }
+            LazyColumn(
+                state = listState,
+                // clipToBounds：拖动中的行一旦越过列表上下边界就被裁掉，
+                // 视觉上「只能在列表高度范围内拖」，不会飘到顶栏或导航栏上方
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds(),
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
                     top = topPad + 8.dp,
                     bottom = 16.dp + navBottom,
                 ),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(RowGap),
             ) {
-                item(key = "header") {
-                    // 「有活干」才显示全部暂停：没有等待/下载中的条目时，暂停无意义
-                    // （`pausedAll` 只是全局开关，默认 false，直接拿它判会永远显示「全部暂停」）
+                item(key = HEADER_KEY) {
+                    // 「有活干」才显示全部暂停：本组没有等待/下载中的条目时，暂停无意义。
+                    // 判定只看**本组**（不再读全局 pausedAll）—— A 剧点暂停不应影响 B 剧。
                     val hasRunnable = rows.any { row ->
                         row.episode.status == OfflineEpisode.STATUS_WAITING ||
                             row.episode.status == OfflineEpisode.STATUS_DOWNLOADING ||
@@ -153,7 +317,7 @@ fun OfflineSeriesScreen(
                         doneCount = doneCount,
                         episodeCount = rows.size,
                         totalBytes = totalBytes,
-                        showPauseAll = hasRunnable && !pausedAll,
+                        showPauseAll = hasRunnable,
                         allDone = allDone,
                         onPlayAll = {
                             val index = rows.firstOrNull {
@@ -165,20 +329,64 @@ fun OfflineSeriesScreen(
                         onPauseAll = { vm.pauseAll() },
                     )
                 }
-                items(rows, key = { it.episode.id }) { row ->
-                    EpisodeCacheRow(
-                        row = row,
-                        onClick = {
-                            if (row.episode.status == OfflineEpisode.STATUS_DONE) {
-                                onPlay(groupKey, row.episode.episodeIndex)
+                itemsIndexed(displayRows, key = { _, row -> row.episode.id }) { _, row ->
+                    ReorderableItem(
+                        reorderState,
+                        key = row.episode.id,
+                        // 换位让位动画：刚度高保证跟手，阻尼略低于临界值让尾部有减速（不生硬）
+                        animateItemModifier = Modifier.animateItem(
+                            placementSpec = spring(
+                                dampingRatio = ReorderShiftDamping,
+                                stiffness = ReorderShiftStiffness,
+                            ),
+                            fadeInSpec = null,
+                            fadeOutSpec = null,
+                        ),
+                    ) { isDragging ->
+                        EpisodeCacheRow(
+                            row = row,
+                            reorderMode = reorderMode,
+                            dragging = isDragging,
+                            // 拖拽手势交给库；这里传自定义 DragGestureDetector，
+                            // 用来把「累计位移」夹在列表可视区高度内 —— 库本身不限制位移，
+                            // 只限制重排，所以不夹的话行能一直拖到屏幕外（需求 0）。
+                            dragModifier = if (reorderMode) {
+                                Modifier.draggableHandle(
+                                    onDragStarted = {
+                                        dragAccum = 0f
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    },
+                                    onDragStopped = {
+                                        order?.let { vm.applyReorder(it) }
+                                        order = null
+                                    },
+                                    dragGestureDetector = clampedDragDetector(
+                                        listState = listState,
+                                        draggedKey = { row.episode.id },
+                                        topBoundaryKey = HEADER_KEY,
+                                        rowGapPx = rowGapPx,
+                                        accumulated = { dragAccum },
+                                        onAccumulate = { dragAccum = it },
+                                    ),
+                                )
                             } else {
-                                handleAction(vm, row)
-                            }
-                        },
-                        onLongClick = { confirmDeleteEpisode = row },
-                        onAction = { handleAction(vm, row) },
-                    )
+                                Modifier
+                            },
+                            onClick = {
+                                if (!reorderMode && !isDragging) {
+                                    if (row.episode.status == OfflineEpisode.STATUS_DONE) {
+                                        onPlay(groupKey, row.episode.episodeIndex)
+                                    } else {
+                                        handleAction(vm, row)
+                                    }
+                                }
+                            },
+                            onLongClick = { if (!reorderMode) confirmDeleteEpisode = row },
+                            onAction = { handleAction(vm, row) },
+                        )
+                    }
                 }
+            }
             }
         }
     }
@@ -381,20 +589,57 @@ private fun EpisodeCacheRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onAction: () -> Unit,
+    modifier: Modifier = Modifier,
+    reorderMode: Boolean = false,
+    dragging: Boolean = false,
+    /** 由拖拽库提供的长按拖拽手柄修饰符（只在拖拽模式下非空） */
+    dragModifier: Modifier = Modifier,
 ) {
     val episode = row.episode
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            // 拖拽手势挂在**整行**：按住卡片任意位置都能拖，不再只限左侧手柄
+            .then(dragModifier)
+            // 拖拽中的行抬到最上层，跟随手指的位移与让位动画由库的 ReorderableItem 负责
+            .zIndex(if (dragging) 1f else 0f),
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.cardContainer,
+        color = if (dragging) {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        } else {
+            MaterialTheme.colorScheme.cardContainer
+        },
     ) {
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(18.dp))
-                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .then(
+                    if (reorderMode) {
+                        Modifier
+                    } else {
+                        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                    },
+                )
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (reorderMode) {
+                // 手柄只作视觉提示（手势已挂在整行上）。
+                // 尺寸必须与不开拖拽时的内容高度一致 —— 早先用 40dp 反而比右侧 34dp
+                // 徽章更高，导致开启拖拽模式后每行都被撑高（列表整体变高）。
+                Box(
+                    modifier = Modifier.size(OfflineDragHandleSize),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_drag_handle),
+                        contentDescription = stringResource(R.string.offline_reorder_enter),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(OfflineDragHandleIconSize),
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = episode.episodeName ?: (episode.episodeIndex + 1).toString(),
@@ -459,17 +704,21 @@ private fun EpisodeCacheRow(
                     }
                 }
             }
+            // 拖拽模式下不显示右侧操作徽章：避免拖动时误触暂停/播放
+            if (!reorderMode) {
             Spacer(modifier = Modifier.width(8.dp))
-            when (episode.status) {
+            when (row.displayStatus) {
+                // 下载中 / 解析中 / 等待中**统一同一个图标与配色**，只用文案区分。
+                // 一旦给等待态单独换图标，「等待 → 开始下载」那一帧就会闪一下
+                //（status 依次经过 WAITING → RESOLVING → DOWNLOADING，换图标必然可见）。
                 OfflineEpisode.STATUS_DOWNLOADING,
                 OfflineEpisode.STATUS_RESOLVING,
                 OfflineEpisode.STATUS_WAITING,
                 -> ActionBadge(
-                    R.drawable.ic_episode_reverse,
+                    R.drawable.ic_offline_downloading,
                     R.string.offline_action_pause,
                     onAction,
-                    // 等待队列里没在跑，不动；下载/解析时箭头循环下移
-                    flowing = episode.status != OfflineEpisode.STATUS_WAITING,
+                    tint = MaterialTheme.colorScheme.primary,
                 )
 
                 // 已暂停/失败 → 「继续」用播放三角，语义比向下箭头清楚
@@ -494,6 +743,7 @@ private fun EpisodeCacheRow(
 
                 else -> Unit
             }
+            }
         }
     }
 }
@@ -503,8 +753,8 @@ private fun ActionBadge(
     iconRes: Int,
     labelRes: Int,
     onClick: () -> Unit,
-    /** 下载/解析中：箭头循环下移，表示「数据正往下流」 */
-    flowing: Boolean = false,
+    /** 下载中：用主题色区分「真的在跑」；等待中走 onSurfaceVariant */
+    tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface,
 ) {
     Box(
         modifier = Modifier
@@ -514,19 +764,12 @@ private fun ActionBadge(
         contentAlignment = Alignment.Center,
     ) {
         androidx.compose.material3.IconButton(onClick = onClick, modifier = Modifier.size(34.dp)) {
-            if (flowing) {
-                DownloadFlowIcon(
-                    iconRes = iconRes,
-                    contentDescription = stringResource(labelRes),
-                )
-            } else {
-                Icon(
-                    painter = painterResource(iconRes),
-                    contentDescription = stringResource(labelRes),
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = stringResource(labelRes),
+                tint = tint,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
@@ -538,7 +781,7 @@ private fun statusText(row: OfflineEpisodeRow): String {
     val bytes = row.liveBytes
     val size = OfflineStorage.formatSize(bytes)
     val speed = OfflineStorage.formatSpeedText(row.speed)
-    return when (episode.status) {
+    return when (row.displayStatus) {
         OfflineEpisode.STATUS_WAITING -> stringResource(R.string.offline_state_waiting)
         OfflineEpisode.STATUS_RESOLVING -> stringResource(R.string.offline_state_resolving)
         // 只显示已下载大小，不显示「已下载 / 总量」：网盘源给不出总长，

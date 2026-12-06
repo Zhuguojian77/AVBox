@@ -352,6 +352,7 @@
     <string name="history_see_percent">看到 %1$d%%</string>
     <string name="history_episode_progress">第%1$d集/共%2$d集</string>
     <string name="history_watched_percent">已看%1$d%%</string>
+    <string name="history_cached_badge">已快取</string>
     <string name="time_ago_just_now">剛剛</string>
     <string name="time_ago_minutes">%1$d 分鐘前</string>
     <string name="time_ago_hours">%1$d 小時前</string>
@@ -665,6 +666,7 @@
     <string name="offline_start_all">全部開始</string>
     <string name="offline_pause_all">全部暫停</string>
     <string name="offline_header_summary">已完成 %1$d/%2$d 集 · 佔用 %3$s</string>
+    <string name="offline_reorder_enter">拖拽排序</string>
     <string name="offline_card_episodes">已緩存 %1$d/%2$d 集 · %3$s</string>
     <string name="offline_card_progress">%1$d%%</string>
     <string name="offline_state_waiting">等待中</string>
@@ -694,6 +696,9 @@
     <string name="offline_notify_resume">繼續下載</string>
     <string name="offline_notify_done_title">緩存完成</string>
     <string name="offline_notify_done_text">有劇集已完成緩存，可離線觀看</string>
+    <string name="offline_notify_group_text">已緩存 %1$d/%2$d 集 · %3$s</string>
+    <string name="offline_notify_group_summary">%1$d 部 · 已緩存 %2$d/%3$d 集</string>
+    <string name="offline_notify_done_group">《%1$s》%2$s 緩存完成</string>
     <string name="offline_fail_source_missing">數據源不存在或未啟用</string>
     <string name="offline_fail_spider">數據源外掛載入失敗</string>
     <string name="offline_fail_raw_url_empty">集數位址為空</string>

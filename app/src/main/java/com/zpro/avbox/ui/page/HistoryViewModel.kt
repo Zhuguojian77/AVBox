@@ -13,9 +13,11 @@ import com.zpro.avbox.event.UiEvents
 import com.zpro.avbox.data.AppGraph
 import com.zpro.avbox.data.EpisodeTotals
 import com.zpro.avbox.data.HistoryRepository
+import com.zpro.avbox.data.OfflineEpisode
 import com.zpro.avbox.data.PlaybackProgress
 import com.zpro.avbox.data.WatchProgressStore
 import com.zpro.avbox.ui.settings.UiSettingsState
+import com.zpro.avbox.util.AppLog
 import com.zpro.avbox.util.KVKeys
 import com.zpro.avbox.util.HistoryHelper
 import com.zpro.avbox.util.KV
@@ -30,6 +32,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class HistoryViewModel(
     private val history: HistoryRepository = AppGraph.historyRepository,
@@ -50,7 +53,38 @@ class HistoryViewModel(
     private val _incognito = MutableStateFlow(HistoryHelper.isIncognito())
     val incognito = _incognito.asStateFlow()
 
+    /**
+     * 已缓存过的片（`sourceKey|vodId`）：历史卡片封面右上角据此打「缓存」角标。
+     *
+     * 忽略线路（flag）：同一部剧任一线路缓存过就算；只要有一集 `DONE` 即算。
+     */
+    private val _cachedTitles = MutableStateFlow<Set<String>>(emptySet())
+    val cachedTitles = _cachedTitles.asStateFlow()
+
+    private fun observeCachedTitles() {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                AppGraph.offlineRepository.observeAllEpisodes().collect { episodes ->
+                    val keys = episodes
+                        .asSequence()
+                        .filter { it.status == OfflineEpisode.STATUS_DONE }
+                        .map { cachedKey(it.sourceKey, it.vodId) }
+                        .toSet()
+                    withContext(Dispatchers.Main) {
+                        if (keys != _cachedTitles.value) _cachedTitles.value = keys
+                    }
+                }
+            } catch (th: Throwable) {
+                AppLog.e("HistoryViewModel", th)
+            }
+        }
+    }
+
+    private fun cachedKey(sourceKey: String?, vodId: String?): String =
+        sourceKey.orEmpty() + "|" + vodId.orEmpty()
+
     init {
+        observeCachedTitles()
         observeUiEvents()
         viewModelScope.launch(Dispatchers.IO) {
             combine(
@@ -190,6 +224,17 @@ class HistoryViewModel(
     }
 
     companion object {
-        fun key(item: VodInfo): String = item.sourceKey + "|" + item.id
+        /**
+         * 列表项稳定键：**必须带来源**。
+         *
+         * 同一部剧在线看过又从缓存页看过时会有两条记录（origin 0/1）。若键不含来源，
+         * 两条 key 相同 ⇒ LazyColumn 复用同一个 item 槽位，点击回调会串到另一条，
+         * 表现为「明明点的是离线记录，却进了在线详情页」。
+         */
+        fun key(item: VodInfo): String =
+            item.sourceKey + "|" + item.id + "|" + if (item.offlineRecord) "offline" else "online"
+
+        /** 缓存角标用的键：只看片子，不分在线/离线来源。 */
+        fun cacheKey(item: VodInfo): String = item.sourceKey.orEmpty() + "|" + item.id.orEmpty()
     }
 }

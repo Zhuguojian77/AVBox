@@ -67,6 +67,7 @@ object OfflineProgressiveDownloader {
         target: File,
         abort: AbortChecker,
         listener: ProgressListener?,
+        owner: OfflineHttp.Owner?,
     ): Result {
         val existing = if (target.exists() && target.length() > 0) target.length() else 0L
         // 续传前提:已有部分必须本身是「可识别容器的开头」。
@@ -83,7 +84,7 @@ object OfflineProgressiveDownloader {
         // 最多清零重下一次：再次 416 直接失败，防「Range 越界 → 416 → 重试」死循环
         for (attempt in 0 until 2) {
             val from = if (attempt == 0) resumeFrom else 0L
-            val result = downloadOnce(url, headers, target, abort, listener, from)
+            val result = downloadOnce(url, headers, target, abort, listener, from, owner)
             if (result.restart) continue
             return result
         }
@@ -99,6 +100,7 @@ object OfflineProgressiveDownloader {
         abort: AbortChecker,
         listener: ProgressListener?,
         downloaded: Long,
+        owner: OfflineHttp.Owner?,
     ): Result {
         val result = Result()
         if (abort.shouldAbort()) {
@@ -106,7 +108,7 @@ object OfflineProgressiveDownloader {
             return result
         }
         try {
-            OfflineHttp.execute(OfflineHttp.buildRequest(url, headers, downloaded, true)).use { response ->
+            OfflineHttp.execute(OfflineHttp.buildRequest(url, headers, downloaded, true), owner).use { response ->
                 if (response.code == 416) {
                     val total = totalFromContentRange(response.header(CONTENT_RANGE))
                     if (total >= 0 && downloaded >= total) {

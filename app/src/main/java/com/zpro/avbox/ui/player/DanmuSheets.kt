@@ -40,7 +40,7 @@ private val DANMU_SPEEDS = listOf(2.4f, 1.8f, 1.5f, 1.0f)
 fun DanmuSettingSheet(sheet: DanmuSettingSheetState, onDismiss: () -> Unit) {
     PlayerDialog(onDismiss = onDismiss) {
         val dismissThen = LocalPlayerSheetDismissThen.current
-        SheetPanel(width = playerDim(R.dimen.vs_520)) {
+        SheetPanel() {
             var colorIdx by remember { mutableIntStateOf(if (DanmuSettingsState.config.randomColor) 1 else 0) }
             var speedIdx by remember {
                 mutableIntStateOf(DANMU_SPEEDS.indexOf(DanmuSettingsState.config.speed).coerceAtLeast(0))
@@ -210,10 +210,7 @@ fun DanmuSearchSheet(sheet: DanmuSearchSheetState, onDismiss: () -> Unit) {
 
     PlayerDialog(onDismiss = onDismiss) {
         val dismiss = LocalPlayerSheetDismiss.current
-        SheetPanel(
-                width = playerDim(R.dimen.vs_960),
-                modifier = Modifier.height(playerDim(R.dimen.vs_480)),
-            ) {
+        SheetPanel(modifier = Modifier.height(playerDim(R.dimen.vs_480))) {
                 Spacer(Modifier.height(playerDim(R.dimen.vs_30)))
                 Row(
                     Modifier

@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,10 +54,15 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clip
 import com.zpro.avbox.ui.theme.ContinuousDialog
 import com.zpro.avbox.ui.theme.ContinuousSheetStart
 import com.zpro.avbox.ui.theme.ContinuousSheetTop
+import com.kyant.backdrop.backdrops.LayerBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -69,6 +76,16 @@ fun AVBoxBottomSheet(
     isScrollable: Boolean = true,
     headerContent: (@Composable () -> Unit)? = null,
     slideFromEnd: Boolean = false,
+    /**
+     * 用不透明底色代替磨砂。
+     *
+     * 播放页要开：面板叠在视频上，视频是 SurfaceView/TextureView（独立 View 树 +
+     * 硬件合成层），Compose 采样层抓不到它的像素，磨砂只会退化成半透明盖板。
+     */
+    opaque: Boolean = false,
+    /** 标题左右两侧的动作槽（左侧取消 / 右侧确认），与标题同一行 */
+    headerLeading: (@Composable () -> Unit)? = null,
+    headerTrailing: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) = OverlayRequest(
     onDismissRequest = onDismissRequest,
@@ -78,6 +95,9 @@ fun AVBoxBottomSheet(
     isScrollable = isScrollable,
     headerContent = headerContent,
     variant = if (slideFromEnd) SheetVariant.END else SheetVariant.BOTTOM,
+    opaque = opaque,
+    headerLeading = headerLeading,
+    headerTrailing = headerTrailing,
     content = content,
 )
 
@@ -91,6 +111,9 @@ internal fun OverlayRequest(
     headerContent: (@Composable () -> Unit)? = null,
     variant: SheetVariant = SheetVariant.BOTTOM,
     dismissible: Boolean = true,
+    opaque: Boolean = false,
+    headerLeading: (@Composable () -> Unit)? = null,
+    headerTrailing: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val host = LocalSheetHost.current
@@ -104,6 +127,8 @@ internal fun OverlayRequest(
             headerContent = headerContent,
             variant = variant,
             dismissible = dismissible,
+            headerLeading = headerLeading,
+            headerTrailing = headerTrailing,
             content = content,
         )
     } else {
@@ -112,7 +137,7 @@ internal fun OverlayRequest(
             host.submit(
                 SheetRequest(
                     id, onDismissRequest, modifier, title, containerColor, isScrollable, headerContent, variant,
-                    dismissible, content,
+                    dismissible, headerLeading, headerTrailing, content,
                 ),
             )
         }
@@ -177,7 +202,7 @@ private val SheetMaxWidth = 640.dp
 
 private const val SheetMaxHeightFraction = 0.9f
 
-private const val SHEET_END_WIDTH_FRACTION = 0.45f
+private const val SHEET_END_WIDTH_FRACTION = 0.34f
 
 private const val SHEET_SLIDE_DURATION_MS = 280
 
@@ -203,6 +228,8 @@ internal class SheetRequest(
     val headerContent: (@Composable () -> Unit)?,
     val variant: SheetVariant,
     val dismissible: Boolean,
+    val headerLeading: (@Composable () -> Unit)?,
+    val headerTrailing: (@Composable () -> Unit)?,
     val content: @Composable ColumnScope.() -> Unit,
 )
 
@@ -226,6 +253,14 @@ val LocalSheetDismiss = staticCompositionLocalOf<() -> Unit> { {} }
 
 val LocalSheetDismissThen = staticCompositionLocalOf<(action: () -> Unit) -> Unit> { { it() } }
 
+/**
+ * 弹窗玻璃底的采样层。
+ *
+ * 由 [SheetHostScaffold] / `MainScreen` 提供：**只录制页面内容层**，
+ * 弹窗自身在采样范围之外（否则会自采样递归闪退，见 `DetailScreen` 的同类注释）。
+ */
+internal val LocalDialogBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
+
 @Composable
 fun SheetHost(state: SheetHostState) {
     state.request?.let { req ->
@@ -239,6 +274,8 @@ fun SheetHost(state: SheetHostState) {
                 headerContent = req.headerContent,
                 variant = req.variant,
                 dismissible = req.dismissible,
+                headerLeading = req.headerLeading,
+                headerTrailing = req.headerTrailing,
                 content = req.content,
             )
         }
@@ -248,9 +285,20 @@ fun SheetHost(state: SheetHostState) {
 @Composable
 fun SheetHostScaffold(content: @Composable () -> Unit) {
     val host = remember { SheetHostState() }
-    CompositionLocalProvider(LocalSheetHost provides host) {
+    // 弹窗玻璃的采样层：只录 content()（页面内容），SheetHost 在录制层之外
+    val dialogBackdrop = rememberLayerBackdrop(onDraw = { drawContent() })
+    CompositionLocalProvider(
+        LocalSheetHost provides host,
+        LocalDialogBackdrop provides dialogBackdrop,
+    ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            content()
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .layerBackdrop(dialogBackdrop),
+            ) {
+                content()
+            }
             SheetHost(host)
         }
     }
@@ -267,6 +315,9 @@ private fun SheetOverlay(
     headerContent: (@Composable () -> Unit)? = null,
     variant: SheetVariant = SheetVariant.BOTTOM,
     dismissible: Boolean = true,
+    opaque: Boolean = false,
+    headerLeading: (@Composable () -> Unit)? = null,
+    headerTrailing: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -331,7 +382,10 @@ private fun SheetOverlay(
         title = title,
         containerColor = containerColor,
         isScrollable = isScrollable,
+        opaque = opaque,
         headerContent = headerContent,
+        headerLeading = headerLeading,
+        headerTrailing = headerTrailing,
         content = content,
     )
 }
@@ -351,11 +405,15 @@ private fun SheetSurface(
     title: String? = null,
     containerColor: Color? = null,
     isScrollable: Boolean = true,
+    opaque: Boolean = false,
     headerContent: (@Composable () -> Unit)? = null,
+    headerLeading: (@Composable () -> Unit)? = null,
+    headerTrailing: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val centered = variant == SheetVariant.CENTER
     val fromEnd = variant == SheetVariant.END
+    val dialogBackdrop = LocalDialogBackdrop.current
     var panelHeightPx by remember { mutableIntStateOf(0) }
     var panelWidthPx by remember { mutableIntStateOf(0) }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -428,6 +486,50 @@ private fun SheetSurface(
                             translationY = collapse.value * size.height
                         }
                     }
+                    .then(
+                        when {
+                            // 播放页面板（opaque）：叠在视频上，采样层抓不到视频像素，
+                            // 统一用不透明底色 —— 竖屏(下弹)、横屏(侧滑)表现一致。
+                            opaque -> Modifier
+                                .clip(
+                                    when {
+                                        centered -> ContinuousDialog
+                                        fromEnd -> ContinuousSheetStart
+                                        else -> ContinuousSheetTop
+                                    },
+                                )
+                                .background(
+                                    containerColor ?: BottomSheetDefaults.ContainerColor,
+                                )
+
+                            // 弹窗与底部面板统一走磨砂：液态玻璃的折射/高光在
+                            // 小面积弹窗上会让文字背景发亮、可读性变差（记录页删除弹窗实测）。
+                            centered -> Modifier.frostedSurface(
+                                backdrop = dialogBackdrop,
+                                shape = ContinuousDialog,
+                                fallbackColor = containerColor ?: BottomSheetDefaults.ContainerColor,
+                            )
+
+                            !fromEnd -> Modifier.frostedSurface(
+                                backdrop = dialogBackdrop,
+                                shape = ContinuousSheetTop,
+                                fallbackColor = containerColor ?: BottomSheetDefaults.ContainerColor,
+                            )
+
+                            // 侧边面板（播放页选集 / 投屏）用**不透明底色**，不做磨砂：
+                            // 面板叠在视频之上，而视频是 SurfaceView/TextureView（独立的
+                            // Android View 树 + 硬件合成层），Compose 的采样层抓不到它的像素，
+                            // 磨砂会退化成"半透明盖板"，背后的视频反而更抢眼。
+                            // 播放器类面板走纯色是行业惯例（B 站/YouTube 同做法）。
+                            // 必须 clip：否则这块直角背景会盖住 Surface 的连续圆角，
+                            // 表现为"横屏面板左边圆角消失"。
+                            else -> Modifier
+                                .clip(ContinuousSheetStart)
+                                .background(
+                                    containerColor ?: BottomSheetDefaults.ContainerColor,
+                                )
+                        },
+                    )
                     .onGloballyPositioned {
                         panelHeightPx = it.size.height
                         panelWidthPx = it.size.width
@@ -437,7 +539,11 @@ private fun SheetSurface(
                     fromEnd -> ContinuousSheetStart
                     else -> ContinuousSheetTop
                 },
-                color = containerColor ?: BottomSheetDefaults.ContainerColor,
+                color = if (dialogBackdrop != null && (!fromEnd)) {
+                    Color.Transparent
+                } else {
+                    containerColor ?: BottomSheetDefaults.ContainerColor
+                },
             ) {
                 CompositionLocalProvider(
                     LocalSheetDismiss provides { dismiss() },
@@ -472,17 +578,46 @@ private fun SheetSurface(
                                     }
                                 }
                                 headerContent?.invoke()
-                                title?.let {
-                                    Text(
-                                        text = it,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = if (fromEnd) {
-                                            Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
-                                        } else {
-                                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                                        },
-                                    )
+                                val titleHasActions = headerLeading != null || headerTrailing != null
+                                if (titleHasActions) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Box(contentAlignment = Alignment.CenterStart) {
+                                            headerLeading?.invoke()
+                                        }
+                                        title?.let {
+                                            Text(
+                                                text = it,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(horizontal = 8.dp),
+                                            )
+                                        } ?: Spacer(modifier = Modifier.weight(1f))
+                                        Box(contentAlignment = Alignment.CenterEnd) {
+                                            headerTrailing?.invoke()
+                                        }
+                                    }
+                                } else {
+                                    title?.let {
+                                        Text(
+                                            text = it,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = if (fromEnd) {
+                                                Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
+                                            } else {
+                                                Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -36,7 +36,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -51,6 +50,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -60,14 +60,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Dp
+import android.content.res.Configuration
 import androidx.compose.ui.unit.dp
 import com.zpro.avbox.R
-import com.zpro.avbox.ui.theme.ContinuousPlayerPanel
+import com.zpro.avbox.ui.components.AVBoxBottomSheet
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val PanelShape = ContinuousPlayerPanel
 private val ItemShape = RoundedCornerShape(12.dp)
 
 private const val PANEL_ENTER_DURATION_MS = 220
@@ -121,70 +123,46 @@ internal fun PlayerDialog(
 
     BackHandler { if (!closing) dismissAnimated() }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .imePadding(),
-        contentAlignment = Alignment.Center,
+    // 统一走 AVBoxBottomSheet：横屏从右侧滑出、竖屏从底部弹出，与播放页选集面板一致。
+    // 面板内容沿用纯色底（播放页视频抓不到采样层），遮罩压暗视频。
+    AVBoxBottomSheet(
+        onDismissRequest = dismissAnimated,
+        isScrollable = false,
+        slideFromEnd = isLandscape(),
+        opaque = true,
+        modifier = if (isLandscape()) Modifier else Modifier.wrapContentHeight(),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = progress.value }
-                .background(BottomSheetDefaults.ScrimColor.copy(alpha = PANEL_SCRIM_ALPHA))
-                .clickable(
-                    enabled = !closing,
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = { dismissAnimated() },
-                ),
+        CompositionLocalProvider(
+            LocalPlayerSheetDismiss provides dismissAnimated,
+            LocalPlayerSheetDismissThen provides dismissThen,
+            content = content,
         )
-        Box(
-            modifier = Modifier
-                .graphicsLayer {
-                    val p = progress.value
-                    val scale = PANEL_ENTER_SCALE + (1f - PANEL_ENTER_SCALE) * p
-                    scaleX = scale
-                    scaleY = scale
-                    alpha = p
-                }
-                .pointerInput(Unit) { detectTapGestures { } },
-        ) {
-            CompositionLocalProvider(
-                LocalPlayerSheetDismiss provides dismissAnimated,
-                LocalPlayerSheetDismissThen provides dismissThen,
-                content = content,
-            )
-        }
-        if (closing) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
-            )
-        }
     }
 }
+
+/** 当前是否横屏（横屏走右侧面板，竖屏走底部面板）。 */
+@Composable
+private fun isLandscape(): Boolean =
+    LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
 private val FocusStroke = 2.dp
 
 @Composable
 internal fun SheetPanel(
-    width: Dp,
+    width: Dp = Dp.Unspecified,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Surface(
-        modifier = modifier.width(width),
-        shape = PanelShape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shadowElevation = 6.dp,
+    // **播放页弹层一律不加模糊**：视频是 SurfaceView（硬件合成层），
+    // Compose 采样层取不到它的像素，磨砂只会退化成半透明盖板、还白耗一次模糊绘制。
+    // 背景由外层 AVBoxBottomSheet 的面板负责（opaque 纯色）。
+    // 不再自带圆角/阴影：外层 AVBoxBottomSheet 的面板已经提供了外形与背景，
+    // 内容层再画一次会出现"面板里套一个圆角卡片"的双层边缘。
+    Column(
+        modifier = modifier
+            .then(if (width == Dp.Unspecified) Modifier.fillMaxWidth() else Modifier.width(width)),
     ) {
-        Column(content = content)
+        content()
     }
 }
 

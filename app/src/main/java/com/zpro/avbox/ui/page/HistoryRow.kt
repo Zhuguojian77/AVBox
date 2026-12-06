@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.Surface
@@ -58,6 +59,8 @@ internal fun HistoryRow(
     item: VodInfo,
     totalEpisodes: Int?,
     playedPercent: Int?,
+    // 该片是否已有离线缓存（任一线路、任一集已完成）：决定封面右上角的缓存角标
+    hasCache: Boolean,
     // 必须传 State 且在行内取值：分钟跳动靠本行作用域失效驱动，不依赖父级是否重组
     nowMs: State<Long>,
     editMode: Boolean,
@@ -101,6 +104,13 @@ internal fun HistoryRow(
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(6.dp),
+                    )
+                }
+                if (hasCache) {
+                    CacheBadge(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp),
                     )
                 }
             }
@@ -223,6 +233,34 @@ internal fun HistoryRow(
 }
 
 private val HistoryCardCorner = 22.dp
+
+/**
+ * 封面右上角的「已缓存」角标：与编辑态的勾选圈（TopStart）对称。
+ * 小圆角方块 + 缓存图标，不抢文字信息。
+ */
+@Composable
+private fun CacheBadge(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(HistoryCacheBadgeSize)
+            .clip(RoundedCornerShape(HistoryCacheBadgeCorner))
+            .background(MaterialTheme.colorScheme.primary),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_play_cache),
+            contentDescription = stringResource(R.string.history_cached_badge),
+            tint = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier.size(HistoryCacheBadgeIconSize),
+        )
+    }
+}
+
+private val HistoryCacheBadgeSize = 20.dp
+
+private val HistoryCacheBadgeCorner = 6.dp
+
+private val HistoryCacheBadgeIconSize = 14.dp
 
 private val HistoryPosterCorner = 12.dp
 

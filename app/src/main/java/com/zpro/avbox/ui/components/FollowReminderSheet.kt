@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -13,7 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -60,27 +61,19 @@ fun FollowReminderSheet(
 
     AVBoxBottomSheet(
         onDismissRequest = onDismissRequest,
-        title = null,
+        title = stringResource(R.string.follow_reminder_title),
         modifier = Modifier.fillMaxHeight(ReminderSheetHeightFraction),
-        headerContent = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_tab_following),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(28.dp),
-                )
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    text = stringResource(R.string.follow_reminder_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+        headerLeading = {
+            TextButton(onClick = { dismissAnimated() }) {
+                Text(stringResource(R.string.common_cancel))
+            }
+        },
+        headerTrailing = {
+            TextButton(onClick = {
+                onSave(selectedDays, selectedHour)
+                dismissAnimated()
+            }) {
+                Text(stringResource(R.string.follow_save_settings))
             }
         },
     ) {
@@ -189,17 +182,7 @@ fun FollowReminderSheet(
             }
         }
 
-        Button(
-            onClick = {
-                onSave(selectedDays, selectedHour)
-                dismissAnimated()
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 24.dp),
-        ) {
-            Text(stringResource(R.string.follow_save_settings))
-        }
+        Spacer(Modifier.height(24.dp))
     }
 }
 

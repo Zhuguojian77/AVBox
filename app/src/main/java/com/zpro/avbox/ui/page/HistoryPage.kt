@@ -5,6 +5,8 @@
 
 package com.zpro.avbox.ui.page
 
+import android.widget.Toast
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -50,6 +52,7 @@ private data class HistoryContent(
     val items: List<VodInfo>,
     val episodeTotals: Map<String, Int>,
     val playedPercents: Map<String, Int>,
+    val cachedKeys: Set<String>,
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -69,6 +72,7 @@ internal fun HistoryTab(
     val loading by vm.loading.collectAsStateWithLifecycle()
     val episodeTotals by vm.episodeTotals.collectAsStateWithLifecycle()
     val playedPercents by vm.playedPercents.collectAsStateWithLifecycle()
+    val cachedTitles by vm.cachedTitles.collectAsStateWithLifecycle()
     val placementAnim by vm.placementAnim.collectAsStateWithLifecycle()
     val incognito by vm.incognito.collectAsStateWithLifecycle()
     val nowMsState = rememberMinuteTickState()
@@ -95,7 +99,7 @@ internal fun HistoryTab(
         }
 
         else -> AnimatedContent(
-            targetState = HistoryContent(items, episodeTotals, playedPercents),
+            targetState = HistoryContent(items, episodeTotals, playedPercents, cachedTitles),
             contentKey = { it.items.isEmpty() },
             transitionSpec = {
                 fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) togetherWith
@@ -140,6 +144,11 @@ internal fun HistoryTab(
                                 playedPercent = content.playedPercents[
                                     PlaybackProgress.key(item.sourceKey, item.id),
                                 ],
+                                // 角标是「离线记录」的视觉标识：只有从缓存页进入播放记录的那条才显示。
+                                // 在线记录即使这部片也缓存过也不打标 —— 否则两种记录外观一致，
+                                // 用户分不清点进去是详情页还是本地播放页。
+                                hasCache = item.offlineRecord &&
+                                    HistoryViewModel.cacheKey(item) in content.cachedKeys,
                                 nowMs = nowMsState,
                                 editMode = editMode,
                                 selected = itemKey in selected,
@@ -155,6 +164,16 @@ internal fun HistoryTab(
                                 onClick = {
                                     if (editMode) {
                                         onToggleSelected(itemKey)
+                                    } else if (item.offlineRecord) {
+                                        // 离线记录：直接回本地播放页（沿用缓存页的播放入口），
+                                        // 目标集号取记录里的 playIndex
+                                        context.jumpToOfflinePlay(item, onCacheMissing = {
+                                            Toast.makeText(
+                                                context,
+                                                R.string.offline_file_missing,
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        })
                                     } else {
                                         context.jumpToDetail(item.id, item.sourceKey, item.name, item.pic)
                                     }

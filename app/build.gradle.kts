@@ -204,3 +204,33 @@ dependencies {
 configurations.configureEach {
     exclude(group = "io.antmedia", module = "rtmp-client")
 }
+
+val launchDebugApp = tasks.register("launchDebugApp") {
+    doLast {
+        val adbName = if (System.getProperty("os.name").lowercase().contains("windows")) "adb.exe" else "adb"
+        val adb = File(android.sdkDirectory, "platform-tools/$adbName")
+        val component = "${android.namespace ?: "com.zpro.avbox"}/.ui.MainActivity"
+        val serial = System.getenv("ANDROID_SERIAL")?.takeIf { it.isNotBlank() }
+            ?: ProcessBuilder(adb.absolutePath, "devices")
+                .redirectErrorStream(true)
+                .start()
+                .let { process ->
+                    val text = process.inputStream.bufferedReader().use { it.readText() }
+                    process.waitFor()
+                    val devices = text.lineSequence()
+                        .map { it.trim() }
+                        .filter { it.endsWith("\tdevice") }
+                        .map { it.substringBefore('\t') }
+                    devices.firstOrNull { !it.contains("_adb-tls-connect") } ?: devices.firstOrNull()
+                }
+        val args = mutableListOf(adb.absolutePath)
+        serial?.let { args.addAll(listOf("-s", it)) }
+        args.addAll(listOf("shell", "am", "start", "-n", component))
+        val exitCode = ProcessBuilder(args).inheritIO().start().waitFor()
+        if (exitCode != 0) throw GradleException("launchDebugApp failed with exit code $exitCode")
+    }
+}
+
+tasks.matching { it.name == "installDebug" }.configureEach {
+    finalizedBy(launchDebugApp)
+}

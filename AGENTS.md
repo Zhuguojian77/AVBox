@@ -56,6 +56,29 @@ python .tools/playstate_gate.py     # PlayState 单一真源
 python .tools/i18n_gate.py          # ui 层硬闸门须 0 处
 ```
 
+## 真机快速迭代（编译即安装并拉起）
+
+日常改完代码想直接看效果，一条命令完成编译 + 安装 + 拉起：
+
+```bash
+.\gradlew.bat :app:installDebug
+```
+
+`app/build.gradle.kts` 把 `launchDebugApp` 挂成 `:app:installDebug` 的 finalizer：安装成功后自动从
+`local.properties` 的 `sdk.dir` 取 adb，执行 `am start -n com.zpro.avbox/.ui.MainActivity`。
+不需要手动敲 `adb install` / `am start`；该 finalizer 不挂 `:app:assembleDebug`，纯编译不会碰设备。
+
+- 多个 adb 连接（USB + 无线同时在线）时，`launchDebugApp` 会自动从 `adb devices` 选一个设备
+  （优先跳过 `_adb-tls-connect` 的 mDNS 条目），不用手动指定；想固定设备可设 `ANDROID_SERIAL`：
+
+```powershell
+$env:ANDROID_SERIAL="<adb devices 输出的序列号>"
+.\gradlew.bat :app:installDebug
+```
+
+- 手机需开启「USB 调试」并授权本机；debug 包复用 release 签名，覆盖安装不会丢应用数据。
+- 拉起后看日志：`adb logcat -c && adb logcat -s TVBox-runtime`。
+
 **改了离线缓存（`offline/` 包、`OfflineMediaMerger`、`OfflineTaskManager`）额外必做**：
 `MediaMuxer` 写坏不会报错，构建与单测**都发现不了**，必须真机确认产物可播。
 不变量与判据见 `skill/avbox-mobile-ui-spec.md` §6.23，日志与症状对照见

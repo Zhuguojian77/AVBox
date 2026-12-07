@@ -38,7 +38,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.zpro.avbox.R
-import com.zpro.avbox.ui.components.SettingsIconBadge
 import com.zpro.avbox.ui.components.clearFocusOnDrag
 import com.zpro.avbox.ui.page.ManageActionIcon
 import com.zpro.avbox.ui.settings.UiSettingsState
@@ -77,8 +76,6 @@ internal fun SearchIdleContent(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SettingsIconBadge(R.drawable.ic_search_history, stringResource(R.string.search_history))
-                Spacer(modifier = Modifier.width(12.dp))
                 Text(
                     text = stringResource(R.string.search_history),
                     style = MaterialTheme.typography.titleMedium,
@@ -160,8 +157,6 @@ internal fun SearchIdleContent(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SettingsIconBadge(R.drawable.ic_hot_search, suggestTitle)
-                Spacer(modifier = Modifier.width(12.dp))
                 Text(
                     text = suggestTitle,
                     style = MaterialTheme.typography.titleMedium,

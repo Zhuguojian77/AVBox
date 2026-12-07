@@ -30,6 +30,7 @@ import com.zpro.avbox.ui.player.CastSheet
 import com.zpro.avbox.util.PermissionHelper
 import com.zpro.avbox.util.SpiderStorageNotice
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -56,6 +57,13 @@ class OfflinePlayerActivity : BaseActivity(), PageHost {
     }
 
     private var playContainer: PlayContainer? = null
+
+    /** 当前播放的 vod 快照：播放参数变化时用它把 playerCfg 写回离线历史 */
+    private var currentVod: VodInfo? = null
+
+    private var startJob: Job? = null
+
+    private var playerCfgJob: Job? = null
 
     private var pendingGroupKey: String = ""
 
@@ -134,6 +142,27 @@ class OfflinePlayerActivity : BaseActivity(), PageHost {
     private fun startPlayback(done: List<OfflineEpisode>) {
         doneEpisodes = done
         val first = done.first()
+        startJob?.cancel()
+        startJob = lifecycleScope.launch {
+            // 离线页的 VodInfo 每次进入都会重建，播放参数（片头/片尾等）只能从离线历史里取回；
+            // 本页内切集时内存里的 currentVod 更新（避免刚设置完就切集读到旧的落库值）
+            val savedPlayerCfg = currentVod
+                ?.takeIf { it.id == first.vodId && it.sourceKey == first.sourceKey }
+                ?.playerCfg
+                ?: withContext(Dispatchers.IO) {
+                    runCatching {
+                        AppGraph.historyRepository.getOfflineVodInfo(
+                            first.sourceKey.orEmpty(),
+                            first.vodId.orEmpty(),
+                        )
+                    }.getOrNull()?.playerCfg.orEmpty()
+                }
+            beginPlayback(done, savedPlayerCfg)
+        }
+    }
+
+    private fun beginPlayback(done: List<OfflineEpisode>, savedPlayerCfg: String) {
+        val first = done.first()
         val flag = first.flag.orEmpty()
         val series = ArrayList<VodInfo.VodSeries>(done.size)
         var startIndex = 0
@@ -155,8 +184,11 @@ class OfflinePlayerActivity : BaseActivity(), PageHost {
             sourceKey = first.sourceKey,
             // 历史行靠 playNote 展示「第N集 / 集名」，与在线播放同一口径
             playNote = done.getOrNull(startIndex)?.episodeName.orEmpty(),
+            // 回显上次在离线页设置的片头/片尾等播放参数
+            playerCfg = savedPlayerCfg,
             offlineRecord = true,
         )
+        currentVod = vod
         // 离线播放单独记一条「离线」历史（与在线记录并存）：历史列表里点这一条要直接回到
         // 本地播放页，而不是在线详情页。只 upsert 本集所在剧的离线行，
         // 之后的进度采样（PlaybackProgressSampler.flush → touch）就能更新到它。
@@ -165,6 +197,28 @@ class OfflinePlayerActivity : BaseActivity(), PageHost {
         val container = ensurePlayContainer()
         mountEpisodeSheet(container)
         container.setData(PlaybackSession(vod, first.sourceKey, false))
+        watchPlayerCfg(container)
+    }
+
+    /**
+     * 播放参数（片头/片尾等）变化后写回离线历史。
+     *
+     * 在线页由 `DetailViewModel` 订阅 `persistedPlayerCfg` 落库；离线页没有 ViewModel，
+     * 这里补同一条链路，否则重进离线播放页时取不到上次的设置（不回显）。
+     */
+    private fun watchPlayerCfg(container: PlayContainer) {
+        playerCfgJob?.cancel()
+        playerCfgJob = lifecycleScope.launch {
+            container.scheduler.persistedPlayerCfg.collect { cfg ->
+                val vod = currentVod ?: return@collect
+                val playing = container.scheduler.vod()
+                if (playing?.id != vod.id || playing?.sourceKey != vod.sourceKey) return@collect
+                if (cfg.isNullOrEmpty() || cfg == vod.playerCfg) return@collect
+                val updated = vod.copy(playerCfg = cfg)
+                currentVod = updated
+                HistoryWriter.writeOffline(updated.sourceKey.orEmpty(), updated)
+            }
+        }
     }
 
     private fun ensurePlayContainer(): PlayContainer {
@@ -224,7 +278,7 @@ class OfflinePlayerActivity : BaseActivity(), PageHost {
                     onSelect = { episode -> switchToEpisode(episode) },
                 )
                 if (castSheet != null) {
-                    CastSheet(castSheet) { playContainer?.uiState()?.dismissCastSheet() }
+                    CastSheet(castSheet, onDismiss = { playContainer?.uiState()?.dismissCastSheet() })
                 }
             }
         }

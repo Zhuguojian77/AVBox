@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
@@ -58,6 +59,7 @@ import com.zpro.avbox.bean.TmdbEpisode
 import com.zpro.avbox.bean.VodInfo
 import com.zpro.avbox.data.EpisodeMatcher
 import com.zpro.avbox.ui.components.AVBoxBottomSheet
+import com.zpro.avbox.ui.components.AVBoxOptionSheet
 import com.zpro.avbox.ui.components.LocalSheetDismiss
 import com.zpro.avbox.ui.theme.filterChipColors
 import com.zpro.avbox.util.TmdbImages
@@ -80,21 +82,44 @@ internal fun EpisodeRow(
             .fillMaxWidth()
             .padding(top = 16.dp)
     ) {
+        val listState = rememberLazyListState()
+        var showFlagSheet by remember { mutableStateOf(false) }
+        val flagNames = remember(info.seriesFlags) {
+            info.seriesFlags.orEmpty().map { it.name.orEmpty() }.filter { it.isNotEmpty() }
+        }
+        var prevReverseSort by remember { mutableStateOf(info.reverseSort) }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SectionTitleIcon(painterResource(R.drawable.ic_detail_episodes))
-            Text(
-                text = stringResource(R.string.detail_episodes),
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+            // 线路选择顶替原「选集」标题：显示当前线路名，点击用订阅源同款单选面板切换。
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 8.dp),
-            )
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { showFlagSheet = true }
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = currentFlag ?: stringResource(R.string.detail_line),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 160.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    painter = painterResource(R.drawable.ic_arrow_down),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            // 线路按钮按内容宽度，弹性间隔把倒序/全部顶到右侧。
+            Spacer(Modifier.weight(1f))
             PillAction(
                 iconRes = if (info.reverseSort) {
                     R.drawable.ic_episode_order_asc
@@ -111,8 +136,6 @@ internal fun EpisodeRow(
                 onClick = { vm.showEpisodeSheet() },
             )
         }
-        val listState = rememberLazyListState()
-        var prevReverseSort by remember { mutableStateOf(info.reverseSort) }
         val seasonHint = remember(info.name, currentFlag) {
             vm.seasonHintFor(info.name, currentFlag)
         }
@@ -159,10 +182,18 @@ internal fun EpisodeRow(
                         name = ep.name ?: (index + 1).toString(),
                         selected = index == playIndex,
                         onClick = { vm.onEpisodeClick(index) },
-                        modifier = Modifier.fillParentMaxWidth(),
                     )
                 }
             }
+        }
+        if (showFlagSheet) {
+            AVBoxOptionSheet(
+                onDismissRequest = { showFlagSheet = false },
+                title = stringResource(R.string.detail_line),
+                options = flagNames,
+                selected = currentFlag,
+                onSelect = { vm.onFlagClick(it) },
+            )
         }
     }
 }
@@ -262,35 +293,30 @@ private fun EpisodeNameCard(
     name: String,
     selected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(16.dp)
-    Box(
-        modifier = modifier
-            .detailGlass(shape)
-            .then(
-                if (selected) {
-                    Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, shape)
-                } else {
-                    Modifier
-                },
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        contentAlignment = Alignment.Center,
+    // 尺寸与「线路」卡片保持一致（宽 132 × 高 54），片名最多两行。
+    DetailItemCard(
+        selected = selected,
+        onClick = onClick,
+        modifier = Modifier.width(DetailLineCardWidth),
+        height = DetailLineCardHeight,
+        minWidth = DetailLineCardMinWidth,
+        horizontalPadding = 10.dp,
+        verticalPadding = 4.dp,
     ) {
         Text(
             text = name,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             color = if (selected) {
                 MaterialTheme.colorScheme.primary
             } else {
                 MaterialTheme.colorScheme.onSurface
             },
-            maxLines = Int.MAX_VALUE,
+            maxLines = 2,
             softWrap = true,
             textAlign = TextAlign.Center,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -307,13 +333,14 @@ private fun PillAction(iconRes: Int, text: String, onClick: () -> Unit) {
         Icon(
             painter = painterResource(iconRes),
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurface,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(16.dp),
         )
         Text(
             text = text,
             style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.Normal,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 4.dp),
         )
     }
@@ -321,7 +348,12 @@ private fun PillAction(iconRes: Int, text: String, onClick: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-internal fun EpisodeSheet(vm: DetailViewModel, slideFromEnd: Boolean, showQuality: Boolean) {
+internal fun EpisodeSheet(
+    vm: DetailViewModel,
+    slideFromEnd: Boolean,
+    showQuality: Boolean,
+    opaque: Boolean = true,
+) {
     val vodUi by vm.vodUi.collectAsState()
     val show by vm.episodeSheet.collectAsState()
     if (!show) return
@@ -369,8 +401,9 @@ internal fun EpisodeSheet(vm: DetailViewModel, slideFromEnd: Boolean, showQualit
             },
         isScrollable = false,
         slideFromEnd = slideFromEnd,
-        // 播放页：面板叠在视频上，Compose 采样层拿不到视频像素，用不透明底色
-        opaque = true,
+        // 详情页「全部」打开时没有视频在底下，走磨砂；播放器底栏打开时（full/fullBox）
+        // 面板叠在视频上，Compose 采样层拿不到视频像素，必须用不透明底色。
+        opaque = opaque,
         modifier = if (slideFromEnd) {
             Modifier
         } else {

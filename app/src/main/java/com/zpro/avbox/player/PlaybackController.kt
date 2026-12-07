@@ -18,6 +18,7 @@ import com.zpro.avbox.sourcedata.SourceHelper
 import com.zpro.avbox.sourcedata.SourceViewModel
 import com.zpro.avbox.util.AppLog
 import com.zpro.avbox.util.LanguageManager
+import com.zpro.avbox.util.PlaybackTimeMarks
 import com.zpro.avbox.player.state.NearEndRules
 import com.zpro.avbox.player.core.PlayState
 import com.zpro.avbox.player.engine.SourcePolicy
@@ -172,6 +173,8 @@ class PlaybackController {
             return false
         }
         playerCfg = next
+        // 片头/片尾按「剧集」跨端共享：在线与离线播放写同一份，重进任一端都能回显
+        PlaybackTimeMarks.writeIfChanged(sourceKey, vod?.id, next.optInt("st", 0), next.optInt("et", 0))
         val bridge = view
         if (bridge != null) {
             if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -388,6 +391,8 @@ class PlaybackController {
         override fun sourceBean(): SourceBean? = this@PlaybackController.sourceBean
 
         override fun playerCfg(): JSONObject? = this@PlaybackController.playerCfg
+
+        override fun sourceKey(): String = this@PlaybackController.sourceKey
 
         override fun setPlayerCfg(cfg: JSONObject) {
             this@PlaybackController.playerCfg = cfg

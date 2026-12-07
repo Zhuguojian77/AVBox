@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -69,6 +70,7 @@ import com.zpro.avbox.server.ControlManager
 import com.zpro.avbox.ui.LivePlayActivity
 import com.zpro.avbox.ui.components.AVBoxAlertDialog
 import com.zpro.avbox.ui.components.LocalDialogBackdrop
+import com.zpro.avbox.ui.components.LocalDialogBackdropHostView
 import com.zpro.avbox.ui.components.LocalTopBarGlassPauseRecording
 import com.zpro.avbox.ui.components.LocalSheetDismissThen
 import com.zpro.avbox.ui.components.LocalSheetHost
@@ -243,6 +245,7 @@ private fun MainContent() {
     CompositionLocalProvider(
         LocalSheetHost provides sheetHost,
         LocalDialogBackdrop provides dialogBackdrop,
+        LocalDialogBackdropHostView provides LocalView.current,
         LocalTopBarGlassPauseRecording provides pauseTopBarRecording,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {

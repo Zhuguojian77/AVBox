@@ -30,7 +30,8 @@ object TmdbPoster {
     private const val IMAGES_CACHE_PREFIX = "cache_tmdb_images_"
     private const val LOGOS_CACHE_PREFIX = "cache_tmdb_logos_"
     private const val DETAIL_CACHE_PREFIX = "cache_tmdb_detail2_"
-    private const val EPISODES_CACHE_PREFIX = "cache_tmdb_episodes2_"
+    // v3：v2 里电影命中写的是空列表 []，恢复电影剧照后必须让旧缓存失效。
+    private const val EPISODES_CACHE_PREFIX = "cache_tmdb_episodes3_"
     private const val SEASON_CACHE_PREFIX = "cache_tmdb_season_"
     private const val STILLS_CACHE_PREFIX = "cache_tmdb_stills_"
     private const val PERSON_CACHE_PREFIX = "cache_tmdb_person_"
@@ -234,9 +235,13 @@ object TmdbPoster {
     ): List<TmdbEpisode>? {
         if (!isActive() || episodeCount <= 0) return null
         for (candidate in nameCandidates(name, altName)) {
-            val key = episodesKey(candidate, episodeCount, seasonHint, episodeNumbers) ?: continue
-            val raw = readCached(key) ?: continue
-            return decodeEpisodesValue(raw)
+            // 缓存键带 mediaType，电影与同名剧集不会互相污染；TV 优先。
+            for (mediaType in arrayOf(TmdbApi.MEDIA_TV, TmdbApi.MEDIA_MOVIE)) {
+                val key = episodesKey(candidate, episodeCount, seasonHint, episodeNumbers, mediaType)
+                    ?: continue
+                val raw = readCached(key) ?: continue
+                return decodeEpisodesValue(raw)
+            }
         }
         return null
     }
@@ -252,9 +257,7 @@ object TmdbPoster {
         if (episodeCount <= 0) return null
         val candidates = nameCandidates(name, altName)
         for (candidate in candidates) {
-            val key = episodesKey(candidate, episodeCount, seasonHint, episodeNumbers) ?: continue
-            val cachedRaw = readCached(key)
-            if (cachedRaw != null) return decodeEpisodesValue(cachedRaw)
+            // mediaType 只有在命中后才确定，带类型的缓存读取放在 resolveEpisodeMetaForName 里。
             val resolved = resolveEpisodeMetaForName(candidate, year, episodeCount, seasonHint, episodeNumbers)
             if (resolved != null) return resolved
         }
@@ -269,7 +272,6 @@ object TmdbPoster {
         seasonHint: Int?,
         episodeNumbers: List<Int>?,
     ): List<TmdbEpisode>? {
-        val key = episodesKey(name, episodeCount, seasonHint, episodeNumbers) ?: return null
         val query = TmdbApi.searchQuery(name)
         val hits = ensureHits(name) ?: return null
         val best = pickBestWithAlias(hits, name, year)
@@ -277,10 +279,23 @@ object TmdbPoster {
             AppLog.i("echo-tmdb episodes skip q=$query reason=nomatch count=$episodeCount")
             return null
         }
+        val key = episodesKey(name, episodeCount, seasonHint, episodeNumbers, best.mediaType)
+            ?: return null
+        readCached(key)?.let { return decodeEpisodesValue(it) }
         if (best.mediaType != TmdbApi.MEDIA_TV) {
-            AppLog.i("echo-tmdb episodes movie=${best.id} count=$episodeCount thumbs=off")
-            writeCached(key, "[]")
-            return emptyList()
+            // 电影没有 /tv/{id}/season 的 still_path，用 /movie/{id}/images 的 backdrops 兜底。
+            val stills = ensureStills(best.mediaType, best.id)
+            if (stills.isEmpty()) {
+                AppLog.i("echo-tmdb episodes movie=${best.id} count=$episodeCount thumbs=off reason=nostills")
+                writeCached(key, "[]")
+                return emptyList()
+            }
+            val episodes = List(episodeCount) { index ->
+                TmdbEpisode("", stills[index % stills.size])
+            }
+            AppLog.i("echo-tmdb episodes movie=${best.id} count=$episodeCount thumbs=on paths=${stills.size}")
+            writeCached(key, gson.toJson(episodes, episodeListType))
+            return episodes
         }
         val detail = ensureDetail(best.mediaType, best.id)
         if (detail == null) {
@@ -412,12 +427,13 @@ object TmdbPoster {
         episodeCount: Int,
         seasonHint: Int?,
         episodeNumbers: List<Int>?,
+        mediaType: String? = null,
     ): String? {
         val normalized = TmdbApi.normalizeForMatch(name)
         if (normalized.isEmpty()) return null
         val numbers = episodeNumbers?.joinToString(",").orEmpty()
         return EPISODES_CACHE_PREFIX + MD5.encode(
-            normalized + "|" + episodeCount + "|" + (seasonHint ?: 0) + "|" + numbers,
+            normalized + "|" + episodeCount + "|" + (seasonHint ?: 0) + "|" + numbers + "|" + (mediaType ?: ""),
         )
     }
 

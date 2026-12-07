@@ -281,7 +281,8 @@ fun MusicPlayerScreen(
 @Composable
 private fun MusicCastOverlay(state: MusicPlayerState) {
     state.castSheet?.let { sheet ->
-        CastSheet(sheet) { state.dismissCastSheet() }
+        // 音乐页没有视频采样层问题，投屏面板走全局磨砂配置。
+        CastSheet(sheet, onDismiss = { state.dismissCastSheet() }, opaque = false)
     }
 }
 

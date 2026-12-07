@@ -20,6 +20,14 @@ interface HistoryRepository {
 
     suspend fun getVodInfo(sourceKey: String, vodId: String): VodInfo?
 
+    /**
+     * 离线缓存播放记录（origin = OFFLINE）。
+     *
+     * 离线播放页每次进入都会重建 VodInfo，需要靠这条记录回显片头/片尾等播放参数；
+     * 与 [getVodInfo] 分开，避免在线详情把它当成可继续播放的在线记录。
+     */
+    suspend fun getOfflineVodInfo(sourceKey: String, vodId: String): VodInfo?
+
     fun observeVodRecords(cid: String?, limit: Int): Flow<List<VodInfo>>
 
     suspend fun sweepDuplicates()
@@ -73,6 +81,25 @@ internal class RoomHistoryRepository(
                 if (vodInfo.name == null) return null
                 return vodInfo.copy(offlineRecord = record.origin == VodRecord.ORIGIN_OFFLINE)
             }
+        } catch (e: Exception) {
+            AppLog.e("RoomHistoryRepository", e)
+        }
+        return null
+    }
+
+    override suspend fun getOfflineVodInfo(sourceKey: String, vodId: String): VodInfo? {
+        val record = records().getVodRecord(
+            CurrentSubscription.cid(),
+            sourceKey,
+            vodId,
+            VodRecord.ORIGIN_OFFLINE,
+        ) ?: return null
+        try {
+            val json = record.dataJson
+            if (json.isNullOrEmpty()) return null
+            val vodInfo = vodInfoGson().fromJson<VodInfo>(json, vodInfoType()) ?: return null
+            if (vodInfo.name == null) return null
+            return vodInfo.copy(offlineRecord = true)
         } catch (e: Exception) {
             AppLog.e("RoomHistoryRepository", e)
         }

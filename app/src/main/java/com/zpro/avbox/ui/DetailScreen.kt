@@ -47,6 +47,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
@@ -279,11 +280,16 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
         }
     }
 
-    // 完全照搬 `AppTopBarScaffold` 的做法（设置页/首页顶栏那套，玻璃效果已验证）：
-    // ① backdrop 只 `drawContent()`，**不垫实色底**；
-    // ② 录制范围用 `glassBounds` 限定为「顶部那一条」，不是全屏；
-    // ③ 采样源包含顶部 scrim，有明暗边界，lens 折射才看得出来。
-    val pageBackdrop = rememberLayerBackdrop(onDraw = { drawContent() })
+    // 顶部栏玻璃的采样层：录制范围用 `glassBounds` 限定为「顶部那一条」，不是全屏。
+    // ⚠️ `onDraw` 必须先垫一层实色底再 `drawContent()`：页面底色（根 Box 的 surface）
+    // 和背后的模糊海报都在录制节点之外，不垫底时「只有文字的区域」录到的是
+    // 「透明 + 几行字」，26dp 高斯一糊几乎什么都不剩 —— 表现为只有海报（不透明图片）
+    // 能看出模糊，标题 / 简介 / 线路标题这些纯文字的层看着完全没效果。
+    val pageBackdropBase = colorScheme.surface
+    val pageBackdropOnDraw: ContentDrawScope.() -> Unit = remember(pageBackdropBase) {
+        { drawRect(pageBackdropBase); drawContent() }
+    }
+    val pageBackdrop = rememberLayerBackdrop(onDraw = pageBackdropOnDraw)
     val glassBandHeight = with(density) {
         WindowInsets.statusBarsIgnoringVisibility.getTop(this).toDp() + DetailGlassBandPx
     }
@@ -291,8 +297,8 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
         { size -> Rect(0f, 0f, size.width, with(density) { glassBandHeight.toPx() }) }
     }
     // 播放按钮单独用一份 backdrop，只采海报层：它和顶部栏不能共用同一个采样层，
-    // 否则「采样层包含播放按钮自己」会自采样递归闪退。
-    val posterBackdrop = rememberLayerBackdrop(onDraw = { drawContent() })
+    // 否则「采样层包含播放按钮自己」会自采样递归闪退。底衬同样垫 surface。
+    val posterBackdrop = rememberLayerBackdrop(onDraw = pageBackdropOnDraw)
     MaterialTheme(colorScheme = colorScheme) {
         Box(
             modifier = Modifier
@@ -300,106 +306,109 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                 .onSizeChanged { slideWidthPx = it.width.toFloat() }
                 .background(MaterialTheme.colorScheme.surface),
         ) {
-            // 采样层：**只包海报底图**。
-            // ⚠️ 绝不能把「使用该 backdrop 的玻璃按钮」也包进来 —— 播放按钮就在下面的
-            // DetailContent 里、用 glassTopBarSurface 采样同一个 pageBackdrop，
-            // 一旦它落在被录制范围内就会自采样递归，绘制时直接栈溢出闪退（真机复现过）。
-            // 玻璃按钮全部在外层，属于「观察者」，只读这张底图。
-            if (flatHero) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    Box(modifier = Modifier.fillMaxSize().layerBackdrop(posterBackdrop)) {
-                        val info = vm.vodInfo
-                        if (info != null) {
-                            DetailHeroPoster(
-                                vm = vm,
-                                title = info.name ?: "TVBox",
-                                altTitle = info.en,
-                                picture = info.pic,
-                                year = info.year,
-                                onImage = { image ->
-                                    scope.launch {
-                                        val seed = withContext(Dispatchers.Default) { ImagePalette.seedOf(image) }
-                                        if (seed != null && backdropSeed == null) backdropSeed = seed
-                                    }
-                                },
-                                onBackdropPic = { backdropPic = it },
-                                paused = full,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Brush.verticalGradient(*FlatPageScrimStops)),
-                        )
-                    }
-                    FlatScrollScrim(progress = { heroProgress })
-                }
-            } else {
-                Box(modifier = Modifier.fillMaxSize().layerBackdrop(posterBackdrop)) {
-                    PosterBackdrop(
-                        pic = backdropSource,
-                        onImage = { image ->
-                            scope.launch {
-                                val seed = withContext(Dispatchers.Default) { ImagePalette.seedOf(image) }
-                                if (seed != null && backdropSeed == null) backdropSeed = seed
-                            }
-                        },
-                    )
-                }
-            }
-
+            // 采样范围 = 「海报底图 + 内容层」，即吸顶按钮背后真实可见的整页：
+            // 只有把底色/海报一起录进来，滚到纯文字区域时按钮里才糊得出东西。
+            // ⚠️ 绝不能把「使用该 backdrop 的玻璃按钮」也包进来 —— 吸顶栏与播放胶囊
+            // 都在这一层外面、属于「观察者」；一旦落进录制范围就会自采样递归，
+            // 绘制时直接栈溢出闪退（真机复现过）。
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .offset {
-                        IntOffset((-slideProgress() * slideWidthPx * ContentSlideRatio).toInt(), 0)
-                    }
-                    // 顶部栏的采样源：这一层「内容 + 顶部 scrim」，有明暗边界。
-                    // 播放按钮不在这里采样（见下），所以不会自采样。
                     .layerBackdrop(pageBackdrop, glassBounds),
             ) {
-                if (!fullBox || exitingFullscreen) {
-                    when (val state = pageState) {
-                        is DetailViewModel.PageState.Loading -> {
-                            // 占位：真正的加载遮罩画在顶部栏之后（能盖住顶部按钮）
-                        }
-
-                        is DetailViewModel.PageState.Empty -> {
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                LoadStateBox(
-                                    state = LoadState.Empty,
-                                    emptyText = state.msg ?: stringResource(R.string.detail_empty_source),
-                                    errorText = "",
-                                    retryText = "",
-                                    modifier = Modifier.weight(1f),
-                                )
-                                SourceSection(vm, currentSourceName = null)
-                            }
-                        }
-
-                        is DetailViewModel.PageState.Ready -> {
-                            // 播放按钮等「内容里的玻璃」采样海报层（在内容层外面，无递归）
-                            CompositionLocalProvider(LocalTopBarGlassBackdrop provides posterBackdrop) {
-                                DetailContent(
-                                    activity = activity,
+                if (flatHero) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.fillMaxSize().layerBackdrop(posterBackdrop)) {
+                            val info = vm.vodInfo
+                            if (info != null) {
+                                DetailHeroPoster(
                                     vm = vm,
-                                    listState = listState,
-                                    onPosterPic = { backdropPic = it },
-                                    onSeed = { argb -> if (argb != null) backdropSeed = argb },
+                                    title = info.name ?: "TVBox",
+                                    altTitle = info.en,
+                                    picture = info.pic,
+                                    year = info.year,
+                                    onImage = { image ->
+                                        scope.launch {
+                                            val seed = withContext(Dispatchers.Default) { ImagePalette.seedOf(image) }
+                                            if (seed != null && backdropSeed == null) backdropSeed = seed
+                                        }
+                                    },
+                                    onBackdropPic = { backdropPic = it },
+                                    paused = full,
+                                    modifier = Modifier.fillMaxSize(),
                                 )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Brush.verticalGradient(*FlatPageScrimStops)),
+                            )
+                        }
+                        FlatScrollScrim(progress = { heroProgress })
+                    }
+                } else {
+                    Box(modifier = Modifier.fillMaxSize().layerBackdrop(posterBackdrop)) {
+                        PosterBackdrop(
+                            pic = backdropSource,
+                            onImage = { image ->
+                                scope.launch {
+                                    val seed = withContext(Dispatchers.Default) { ImagePalette.seedOf(image) }
+                                    if (seed != null && backdropSeed == null) backdropSeed = seed
+                                }
+                            },
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .offset {
+                            IntOffset((-slideProgress() * slideWidthPx * ContentSlideRatio).toInt(), 0)
+                        },
+                ) {
+                    if (!fullBox || exitingFullscreen) {
+                        when (val state = pageState) {
+                            is DetailViewModel.PageState.Loading -> {
+                                // 占位：真正的加载遮罩画在顶部栏之后（能盖住顶部按钮）
+                            }
+
+                            is DetailViewModel.PageState.Empty -> {
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    LoadStateBox(
+                                        state = LoadState.Empty,
+                                        emptyText = state.msg ?: stringResource(R.string.detail_empty_source),
+                                        errorText = "",
+                                        retryText = "",
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    SourceSection(vm, currentSourceName = null)
+                                }
+                            }
+
+                            is DetailViewModel.PageState.Ready -> {
+                                // 播放按钮等「内容里的玻璃」采样海报层（在内容层外面，无递归）
+                                CompositionLocalProvider(LocalTopBarGlassBackdrop provides posterBackdrop) {
+                                    DetailContent(
+                                        activity = activity,
+                                        vm = vm,
+                                        listState = listState,
+                                        onPosterPic = { backdropPic = it },
+                                        onSeed = { argb -> if (argb != null) backdropSeed = argb },
+                                    )
+                                }
                             }
                         }
                     }
-                }
-                // 加载态不画顶部黑色渐变：那时上面没有按钮需要 `DetailTopScrim` 托底，
-                // 而它会在状态栏那一条压出一道黑边，和下方偏白的背景形成分界，
-                // 看起来像「残留的一条阴影」。等 Ready 再画。
-                if ((!fullBox || exitingFullscreen) && pageState !is DetailViewModel.PageState.Loading) {
-                    DetailTopScrim(
-                        modifier = Modifier.align(Alignment.TopCenter),
-                        alpha = if (flatHero) 1f else 1f - heroProgress,
-                    )
+                    // 加载态不画顶部黑色渐变：那时上面没有按钮需要 `DetailTopScrim` 托底，
+                    // 而它会在状态栏那一条压出一道黑边，和下方偏白的背景形成分界，
+                    // 看起来像「残留的一条阴影」。等 Ready 再画。
+                    if ((!fullBox || exitingFullscreen) && pageState !is DetailViewModel.PageState.Loading) {
+                        DetailTopScrim(
+                            modifier = Modifier.align(Alignment.TopCenter),
+                            alpha = if (flatHero) 1f else 1f - heroProgress,
+                        )
+                    }
                 }
             }
 
@@ -455,7 +464,7 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                 }
             }
 
-            container?.uiState()?.let { PlayerCastOverlay(it) }
+            container?.uiState()?.let { PlayerCastOverlay(it, opaque = full || fullBox) }
 
             if (inTransition) {
                 Box(
@@ -472,20 +481,26 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
             }
         }
 
-        EpisodeSheet(vm, slideFromEnd = fullBox && isLandscapeNow, showQuality = full)
+        EpisodeSheet(
+            vm,
+            slideFromEnd = fullBox && isLandscapeNow,
+            showQuality = full,
+            opaque = full || fullBox,
+        )
         VodCardMenu(vodMenu) { menuContext.jumpToSearch(it) }
     }
 }
 
 @Composable
-private fun PlayerCastOverlay(state: PlayerUiState) {
+private fun PlayerCastOverlay(state: PlayerUiState, opaque: Boolean) {
     if (state.castPreparing) {
         // 点投屏到拿到地址之间要解析（最长 5s）：给一个轻量 loading，
         // 否则这段时间界面毫无变化，用户会以为按钮坏了并反复点
         CastPreparingOverlay()
     }
     state.castSheet?.let { sheet ->
-        CastSheet(sheet) { state.dismissCastSheet() }
+        // 详情页未起播：底下是海报页，走磨砂；全屏播放时底下是视频，必须实色。
+        CastSheet(sheet, onDismiss = { state.dismissCastSheet() }, opaque = opaque)
     }
 }
 

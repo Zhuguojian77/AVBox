@@ -84,6 +84,7 @@ internal val LocalPlayerSheetDismissThen = staticCompositionLocalOf<(action: () 
 @Composable
 internal fun PlayerDialog(
     onDismiss: () -> Unit,
+    opaque: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val progress = remember { Animatable(0f) }
@@ -129,7 +130,7 @@ internal fun PlayerDialog(
         onDismissRequest = dismissAnimated,
         isScrollable = false,
         slideFromEnd = isLandscape(),
-        opaque = true,
+        opaque = opaque,
         modifier = if (isLandscape()) Modifier else Modifier.wrapContentHeight(),
     ) {
         CompositionLocalProvider(

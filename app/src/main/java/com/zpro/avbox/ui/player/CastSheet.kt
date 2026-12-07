@@ -48,14 +48,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-fun CastSheet(sheet: CastSheetState, onDismiss: () -> Unit) {
+fun CastSheet(sheet: CastSheetState, onDismiss: () -> Unit, opaque: Boolean = true) {
     AVBoxTheme(manageStatusBarIcons = false) {
-        CastSheetContent(sheet, onDismiss)
+        CastSheetContent(sheet, onDismiss, opaque)
     }
 }
 
 @Composable
-private fun CastSheetContent(sheet: CastSheetState, onDismiss: () -> Unit) {
+private fun CastSheetContent(sheet: CastSheetState, onDismiss: () -> Unit, opaque: Boolean) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivityOrNull() }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
@@ -166,7 +166,7 @@ private fun CastSheetContent(sheet: CastSheetState, onDismiss: () -> Unit) {
         }
     }
 
-    PlayerDialog(onDismiss = onDismiss) {
+    PlayerDialog(onDismiss = onDismiss, opaque = opaque) {
         val dismiss = LocalPlayerSheetDismiss.current
         SheetPanel() {
                 Spacer(Modifier.height(playerDim(R.dimen.vs_24)))

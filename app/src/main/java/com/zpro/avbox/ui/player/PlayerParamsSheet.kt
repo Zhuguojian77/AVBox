@@ -55,6 +55,8 @@ internal fun PlayerParamsSheet(
         slideFromEnd = slideFromEnd,
         title = stringResource(R.string.player_menu_more),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        // 叠在视频上：采样层抓不到视频像素，竖屏贴底必须用纯色底，磨砂只会退化成半透明盖板
+        opaque = true,
     ) {
         Column(
             Modifier

@@ -11,6 +11,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.viewModels
 import com.zpro.avbox.ui.theme.enableTransparentEdgeToEdge
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.ComposeView
@@ -32,6 +33,7 @@ import com.zpro.avbox.player.PlaybackService
 import com.zpro.avbox.player.controller.ComposeLiveController
 import com.zpro.avbox.player.engine.MediaSources
 import com.zpro.avbox.player.core.PlayState
+import com.zpro.avbox.ui.components.LocalDialogBlurEnabled
 import com.zpro.avbox.ui.components.SheetHostScaffold
 import com.zpro.avbox.ui.settings.LiveSettingsState
 import com.zpro.avbox.ui.theme.AVBoxTheme
@@ -189,9 +191,12 @@ class LivePlayActivity : BaseActivity() {
         initVideoView()
         findViewById<ComposeView>(R.id.compose_view).setContent {
             AVBoxTheme(manageStatusBarIcons = false) {
-                SheetHostScaffold {
-                    val state by uiState.collectAsStateWithLifecycle()
-                    LiveScreen(state = state, actions = remember { liveActions() })
+                // 直播页弹窗（密码框 / EPG / 设置等）一律实色，不参与全局模糊。
+                CompositionLocalProvider(LocalDialogBlurEnabled provides false) {
+                    SheetHostScaffold {
+                        val state by uiState.collectAsStateWithLifecycle()
+                        LiveScreen(state = state, actions = remember { liveActions() })
+                    }
                 }
             }
         }

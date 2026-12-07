@@ -2,6 +2,7 @@
 
 package com.zpro.avbox.ui
 
+import android.content.res.Configuration
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -584,6 +585,8 @@ private fun EpgSheet(
         },
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         isScrollable = false,
+        // 横屏与播放页一致：面板从右侧滑出，宽度由 BottomSheet 的侧滑档统一给出。
+        slideFromEnd = isLandscape(),
     ) {
         val dismissAnimated = LocalSheetDismiss.current
         val epgList = epg.epgList
@@ -668,6 +671,7 @@ private fun SettingsSheet(
         title = stringResource(R.string.live_settings),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         isScrollable = false,
+        slideFromEnd = isLandscape(),
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
@@ -720,3 +724,8 @@ private fun SettingsSheet(
         }
     }
 }
+
+/** 横屏面板从右侧滑出，与播放页 `PlayerDialog` 的形态判定一致。 */
+@Composable
+private fun isLandscape(): Boolean =
+    LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE

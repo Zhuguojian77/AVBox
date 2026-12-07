@@ -370,6 +370,10 @@
     <string name="theme_distortion">Distortion</string>
     <string name="theme_translucency">Translucency</string>
     <string name="theme_dispersion">Edge Dispersion</string>
+    <string name="theme_dialog_glass">Dialog Blur</string>
+    <string name="theme_dialog_glass_hint">Applies to dialogs and sheets app-wide; player dialogs use a solid background and are excluded</string>
+    <string name="theme_dialog_blur">Blur Radius</string>
+    <string name="theme_dialog_transparency">Transparency</string>
     <string name="theme_custom_color">Custom Color</string>
     <string name="theme_custom_theme">Custom Theme</string>
     <string name="theme_mode">Theme Mode</string>
@@ -555,7 +559,6 @@
     <string name="tmdb_meta_title">TMDB Metadata</string>
     <string name="tmdb_rating">Rating %1$s / 10</string>
     <string name="detail_cast">Cast</string>
-    <string name="detail_genres">Genres</string>
     <string name="detail_content_not_ready">Content is not ready yet</string>
     <string name="detail_no_playable_content">Nothing playable yet</string>
     <string name="filter_title">Filter · %1$s</string>

@@ -27,6 +27,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,7 +36,6 @@ import androidx.compose.ui.unit.dp
 import com.zpro.avbox.R
 import com.zpro.avbox.ui.theme.ContinuousMenuContainer
 import com.zpro.avbox.ui.theme.ContinuousMenuItem
-
 private val OptionMenuMinWidth = 156.dp
 
 private val OptionMenuIconSize = 22.dp
@@ -48,14 +49,23 @@ fun AVBoxOptionMenu(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // 下拉菜单原先是实色 surfaceContainer，是模糊体系之外的遗留弹窗。
+    // Popup 是独立窗口，必须按屏幕坐标差校正 backdrop 采样位置（否则采到页面左上角）。
+    // 没有 backdrop 的宿主会由 frostedSurface 自动回落到实色。
+    val popupBackdrop = rememberPopupBackdrop(LocalDialogBackdrop.current)
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
-        modifier = modifier,
+        modifier = modifier.frostedSurface(
+            backdrop = popupBackdrop,
+            shape = ContinuousMenuContainer,
+            fallbackColor = MaterialTheme.colorScheme.surfaceContainer,
+        ),
         shape = ContinuousMenuContainer,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        containerColor = Color.Transparent,
         shadowElevation = 4.dp,
     ) {
+        popupBackdrop?.popupView = LocalView.current
         Column(
             modifier = Modifier
                 .widthIn(min = OptionMenuMinWidth)

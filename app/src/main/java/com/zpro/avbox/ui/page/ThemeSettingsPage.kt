@@ -63,6 +63,7 @@ import com.zpro.avbox.ui.components.SettingsSwitchRow
 import com.zpro.avbox.ui.components.ThemeColorPickerSheet
 import com.zpro.avbox.ui.components.TopBarActionBox
 import com.zpro.avbox.ui.theme.AppThemeState
+import com.zpro.avbox.ui.theme.DialogGlassState
 import com.zpro.avbox.ui.theme.LiquidGlassState
 import com.zpro.avbox.ui.theme.PaletteStyles
 import com.zpro.avbox.ui.theme.PresetSeeds
@@ -91,6 +92,9 @@ fun ThemeSettingsScreen(onNavigateBack: () -> Unit) {
     var blurValue by remember(glassConfig.blurDp) { mutableStateOf(glassConfig.blurDp) }
     var distortionValue by remember(glassConfig.distortionDp) { mutableStateOf(glassConfig.distortionDp) }
     var translucencyValue by remember(glassConfig.translucency) { mutableStateOf(glassConfig.translucency) }
+    val dialogConfig = DialogGlassState.config
+    var dialogBlurValue by remember(dialogConfig.blurDp) { mutableStateOf(dialogConfig.blurDp) }
+    var dialogTransparencyValue by remember(dialogConfig.transparency) { mutableStateOf(dialogConfig.transparency) }
 
     val listState = rememberScrollState()
 
@@ -247,6 +251,43 @@ fun ThemeSettingsScreen(onNavigateBack: () -> Unit) {
                         title = stringResource(R.string.theme_dispersion),
                         checked = glassConfig.dispersion,
                         onCheckedChange = { LiquidGlassState.dispersion = it },
+                    )
+                }
+            }
+
+            SettingsGroup(title = stringResource(R.string.theme_dialog_glass)) {
+                SettingsCard(SettingsCardPosition.FIRST) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RowLeadingIcon(R.drawable.ic_theme_liquid_glass, enabled = true)
+                        Text(
+                            text = stringResource(R.string.theme_dialog_glass_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                SettingsCard(SettingsCardPosition.MIDDLE) {
+                    GlassSliderRow(
+                        title = stringResource(R.string.theme_dialog_blur),
+                        value = dialogBlurValue,
+                        valueRange = DialogGlassState.BLUR_RANGE,
+                        onValueChange = { dialogBlurValue = it },
+                        onValueChangeFinished = { DialogGlassState.blurDp = dialogBlurValue },
+                    )
+                }
+                SettingsCard(SettingsCardPosition.LAST) {
+                    GlassSliderRow(
+                        title = stringResource(R.string.theme_dialog_transparency),
+                        value = dialogTransparencyValue,
+                        valueRange = DialogGlassState.TRANSPARENCY_RANGE,
+                        onValueChange = { dialogTransparencyValue = it },
+                        onValueChangeFinished = { DialogGlassState.transparency = dialogTransparencyValue },
+                        valueText = "${(dialogTransparencyValue * 100f).roundToInt()}%",
                     )
                 }
             }

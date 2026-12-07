@@ -218,6 +218,13 @@ fun PreferenceSettingsScreen(onNavigateBack: () -> Unit) {
                         },
                     )
                 }
+                SettingsCard(SettingsCardPosition.MIDDLE) {
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.search_exact),
+                        checked = searchConfig.exactMatch,
+                        onCheckedChange = { SearchSettingsState.exactMatch = it },
+                    )
+                }
                 SettingsCard(SettingsCardPosition.LAST) {
                     SettingsSliderRow(
                         title = stringResource(R.string.settings_search_threads),

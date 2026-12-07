@@ -33,7 +33,7 @@ object TmdbApi {
     private const val IMAGES_PATH = "images"
     const val MEDIA_TV = "tv"
 
-    private const val MEDIA_MOVIE = "movie"
+    const val MEDIA_MOVIE = "movie"
     private const val TEST_POSTER_PATH = "/1E5baAaEse26fej7uHcjOgEE2t2.jpg"
     private const val TEST_POSTER_SIZE = "w92"
     private const val IMAGE_CONTENT_TYPE_PREFIX = "image/"

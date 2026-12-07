@@ -6,6 +6,7 @@ import com.zpro.avbox.player.thirdparty.PlayerCatalog
 import com.zpro.avbox.util.KVKeys
 import com.zpro.avbox.util.KV
 import com.zpro.avbox.util.AppLog
+import com.zpro.avbox.util.PlaybackTimeMarks
 import org.json.JSONObject
 
 class PlaybackConfigDelegate(private val host: Host) {
@@ -16,6 +17,8 @@ class PlaybackConfigDelegate(private val host: Host) {
         fun sourceBean(): SourceBean?
 
         fun playerCfg(): JSONObject?
+
+        fun sourceKey(): String
 
         fun setPlayerCfg(cfg: JSONObject)
 
@@ -58,10 +61,31 @@ class PlaybackConfigDelegate(private val host: Host) {
             if (!cfg.has("et")) {
                 cfg.put("et", 0)
             }
+            applySharedTimeMarks(cfg)
         } catch (th: Throwable) {
             AppLog.d("PlaybackController", "initPlayerCfg fill-up failed, keep parsed part")
         }
         host.setPlayerCfg(cfg)
+    }
+
+    /**
+     * 片头/片尾以共享存储为准：在线播放与离线缓存播放的同一剧集共用一份。
+     * 共享存储还没有记录时（本次升级前的老数据），用历史行里的播放参数补种。
+     */
+    private fun applySharedTimeMarks(cfg: JSONObject) {
+        val sourceKey = host.sourceKey()
+        val vodId = host.vod()?.id
+        val marks = PlaybackTimeMarks.read(sourceKey, vodId)
+        if (marks != null) {
+            cfg.put("st", marks.startSec)
+            cfg.put("et", marks.endSec)
+            return
+        }
+        val start = cfg.optInt("st", 0)
+        val end = cfg.optInt("et", 0)
+        if (start != 0 || end != 0) {
+            PlaybackTimeMarks.writeIfChanged(sourceKey, vodId, start, end)
+        }
     }
 
     fun setAllowSwitchPlayer(allow: Boolean) {

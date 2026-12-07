@@ -175,9 +175,8 @@
   `PosterBackdrop` 退化成「只有 surface 渐变」= 接近白。这是切片时避免旧图残留的有意设计。)
   ⚠️ 加载态的转圈只能画**一处**(在遮罩里),内容区的 `PageState.Loading` 分支留空占位。
 - **详情页玻璃采样的两条铁律**(2026-12-05,三轮真机返工后定稿):
-  ① **顶部栏采「内容层 + 顶部 scrim」,不能采 `PosterBackdrop`** ——
-     后者已经 `blur(40dp)`,对模糊图再做 lens 折射什么都看不出来,表现为「只有一点模糊,
-     不像液体玻璃」。参照物是 `AppTopBarScaffold`:条带 `glassBounds` + 不垫底色;
+  ① **顶部栏的采样层 = 整页(海报底图 + 内容层 + 顶部 scrim),且 `onDraw` 必须先垫实色底**
+     (2026-12-07 修正,见下条)。只录内容层、不垫底时,滚到纯文字区域按钮里糊不出东西;
   ② **播放按钮单独一份 `posterBackdrop`**(只采海报层),与顶部栏的 `pageBackdrop` 分开。
      两者共用会让「采样层包含播放按钮自己」→ 自采样递归 → 进页面直接闪退。
   ① **顶部按钮常驻吸顶**:`DetailHero` 内部不再画顶部按钮,统一由
@@ -193,6 +192,15 @@
      ④ 线路区块标题右侧**不再显示来源名**(`R.string.detail_source`) —— 来源信息统一由顶部换源药丸承担,
      页内重复一遍是噪音;
   ③ **收藏下移**:改为 `DetailActionRow` 里的一枚圆钮(音乐 / 投屏 / 下载 / **收藏** / 追剧)。
+- **吸顶玻璃「只糊了海报,标题 / 简介没效果」= 采样层里只有「透明 + 文字」**(2026-12-07,真机):
+  `pageBackdrop` 原先只挂在 `DetailContent` 那一层,页面底色(根 Box 的 surface)与背后的
+  `PosterBackdrop` 都在录制节点之外 ⇒ 顶部那一条带里,海报是不透明图片(糊得出来),
+  而标题 / 简介 / 线路标题这些纯文字处录到的是「透明 + 几行字」,26dp 高斯一糊几乎什么都不剩,
+  画出来就是「只对海报做了模糊,文字信息完全没效果」。
+  现行做法 = 用一个 `Box.layerBackdrop(pageBackdrop, glassBounds)` 把**海报底图 + 内容层**
+  一起框住(吸顶栏、播放胶囊仍在这层外面当观察者),`onDraw` 先 `drawRect(colorScheme.surface)`
+  再 `drawContent()`。⚠️ `posterBackdrop` 现在是嵌在它里面录制的另一份层,不构成自采样;
+  玻璃按钮一旦被框进这层就会自采样递归闪退,别为了「多糊点」把吸顶栏挪进去。
 - **播放按钮与操作栏的玻璃语言**(2026-12-05):
   播放胶囊改用 `glassTopBarSurface(ContinuousCapsule, primaryContainer)`(原实心 `Button`),
   文字/图标用 `onPrimaryContainer`;**它靠的是 `LocalTopBarGlassBackdrop`**,所以必须确保
@@ -877,7 +885,7 @@
 - ⚠️ **取色键与"轮播不跟随"口径**:首页 Hero 的 `HomeBackdrop` 缓存键、详情页 `PosterBackdrop` 上报链一律用**站点 `pic`** 当键(seed 属于"这部片",与当前显示哪张图无关);详情页三档样式(固定/随机/轮播)只在 Hero **前景**换图,**取色与页面背景固定用首图**(`seedSent` 门控 + `LaunchedEffect(urls)` 上报首图)——别把轮播后的图喂给 `PosterBackdrop`/`onSeed`。
 - **详情页轮播只在可见时跑**:`DetailHeroPoster` 用 `LocalLifecycleOwner + repeatOnLifecycle(STARTED)` 起 5s 定时器(退后台/离开即停),切图前用 Coil `enqueue` 预载下一张;多图来源 = `/3/{media}/{id}/images`(vote 降序取前 10),未命中/未启用自动退回单图档。「随机」= 进入详情页时 `Random.nextInt` 一次并 `remember` 住(重组不变)。
 - ⚠️ **并发与退避**:`TmdbPoster` 内置 4 路信号量 + 同键 `Deferred` 去重 + 429 退避 60s(退避期不查也不写负缓存;网络失败不写负缓存,只有"搜索成功但无匹配"才写)。429 判定依赖 `Http.getRaw` 的 `HttpRawResponse.code`(2026-10-10 新增字段)——改动该类的构造点时必须保留。
-- **分集映射口径升级(2026-10-10 收尾批,真机踩点驱动)**:在原三规则之上加三条——①**单季缺集放宽**:唯一普通季且站点集数 < 该季集数(更新中/缺集,如凡人修仙传 194/206)→ 按序取前 N 集;②**特别篇并入**:含 season 0 时"站点集数 ≤ 正片+特别篇总和"→ 0 季按 TMDB 顺序(在前)并入映射,超出部分按序截断(斗罗大陆 266=2+264 全映射、265=缺 1 集取前 N);带季号提示时不放宽;③~~电影剧照兜底~~ **2026-10-20 整项撤销(用户拍板)**:匹配到 movie 时不再取 `/images` 的 backdrops 填充选集缩略图(日志 `echo-tmdb episodes movie=… thumbs=off`,缓存写 `[]` 作为"movie 命中"标记;`EPISODES_CACHE_PREFIX` 升为 `cache_tmdb_episodes2_`,旧图缓存自然失效、无需清理)。详情页选集改为**整宽文字卡显示完整资源名**(`MovieNameCard`,不截断、自动换行,选中态 primary 描边+文字变色);**TV 命中仍保持每集剧照/标题的 16:9 卡不变**。分集映射各失败分支有 `echo-tmdb episodes skip reason=nomatch|detail|map`(map 带季结构摘要)可定位;movie 命中走 `echo-tmdb episodes movie=… thumbs=off`。
+- **分集映射口径升级(2026-10-10 收尾批,真机踩点驱动)**:在原三规则之上加三条——①**单季缺集放宽**:唯一普通季且站点集数 < 该季集数(更新中/缺集,如凡人修仙传 194/206)→ 按序取前 N 集;②**特别篇并入**:含 season 0 时"站点集数 ≤ 正片+特别篇总和"→ 0 季按 TMDB 顺序(在前)并入映射,超出部分按序截断(斗罗大陆 266=2+264 全映射、265=缺 1 集取前 N);带季号提示时不放宽;③**电影剧照兜底(2026-10-20 曾撤销,2026-12-07 按用户要求恢复)**:匹配到 movie 时取 `/movie/{id}/images` 的 backdrops 循环填充选集 still(日志 `echo-tmdb episodes movie=… thumbs=on paths=N`;无剧照才写 `[]` 并记 `thumbs=off reason=nostills`);`episodesKey` 带 mediaType,电影与同名剧集缓存互不污染;`EPISODES_CACHE_PREFIX` 升为 `cache_tmdb_episodes3_`,v2 的 `[]` 缓存自然失效。无剧照时走文字卡 `EpisodeNameCard`;**TV 命中仍保持每集剧照/标题的 16:9 卡不变**。分集映射各失败分支有 `echo-tmdb episodes skip reason=nomatch|detail|map`(map 带季结构摘要)可定位。
 - **列表海报 = 仅缓存模式(2026-10-10 收尾批,用户拍板)**:`VodPoster` 新参 `tmdbCacheOnly`,7 个列表调用点(VodCard×2/搜索/历史/追剧/收藏/首页 Hero 前景+背景上报)全传 true —— `tmdbPosterPath` 走 `cacheOnly` 分支**只读 `cachedPoster` 不发网络**,未命中保持站点图;详情页(Hero+分集)保持完整解析 ⇒ "没进过详情页的片不触发 TMDB 请求"。cacheOnly 分支**每次重组重读缓存**(内存命中代价可忽略),换取详情页解析后返回列表立即变高清图。滚动期零 `echo-tmdb search` 行 = 验证点。
 - **pickBest 决胜评分(2026-10-10 收尾批,借鉴 webhtv)**:完全相等候选内按「年份距离 → 站点无年份时取最早原版(原版=续作/真人版误配防线)→ `original_language == "zh"` 优先 → id 稳定」决胜;`TmdbSearchHit` 新增可空 `originalLanguage`(Gson 旧缓存缺字段=null,`=="zh"` 比较安全)。webhtv 的"分季变体防护"**不抄** —— "归一化完全相等"口径下分季变体归一化必不等,天然免疫,抄来是死代码;其"best−second<200 放弃门槛"属模糊评分体系,我们无此问题。
 - **清洗词表扩充(2026-10-10 收尾批,借鉴 webhtv)**:尾标签加 版本地区词(国语版/粤语版/台版/港版/日版/美版/英版/韩版/泰版)、修复词(未删减/无删减/删减版/修复版)、画质编码词(杜比视界/全景声/真彩/高码/无水印/HDR/2160P/1080I/8K/H.265/HEVC/X265/X264/60帧/120帧/FPS)、进度词(**更新至N集/连载至N集**)、完结/加长版/导演剪辑版;括号词表同步(**长词必须排在短词前**,否则"国语版"剥成"版"残留)。**解说类后缀清洗**:空格/冒号后的解说段整体截断 + 尾部解说词删除(治「伟大的长征 深度解读：…」「凡人修仙传剧情揭秘」「仙逆杂谈」「XX之精彩解说」);**归一化折叠「剧场版→剧场」**(治「仙逆剧场弑仙之战」↔「仙逆剧场版：弑仙之战」;只折叠不删除,防"剧场版条目"归一成"正片名"误配)。清洗结果同时是搜索词,命中率随之上行。

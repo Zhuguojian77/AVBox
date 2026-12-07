@@ -3,7 +3,6 @@
 package com.zpro.avbox.ui
 
 import android.view.inputmethod.InputMethodManager
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -56,6 +55,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -68,10 +68,13 @@ import com.zpro.avbox.R
 import com.zpro.avbox.bean.Movie
 import com.zpro.avbox.util.SearchSettingsState
 import com.zpro.avbox.ui.components.ClearFocusOnImeDismiss
+import com.zpro.avbox.ui.components.LocalDialogBackdrop
 import com.zpro.avbox.ui.components.PressableCard
 import com.zpro.avbox.ui.components.VodPoster
 import com.zpro.avbox.ui.components.clearFocusOnDrag
+import com.zpro.avbox.ui.components.frostedSurface
 import com.zpro.avbox.ui.components.glassSurface
+import com.zpro.avbox.ui.components.rememberPopupBackdrop
 import com.zpro.avbox.ui.WindowSize
 import com.zpro.avbox.ui.theme.ContinuousMenuContainer
 import com.zpro.avbox.ui.theme.ContinuousMenuItem
@@ -86,13 +89,13 @@ internal fun HistoryChip(
 ) {
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = Color.Transparent,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        // 与设置页图标徽章同色（primaryContainer），实色标签。
+        color = MaterialTheme.colorScheme.primaryContainer,
     ) {
         Text(
             text = word,
             style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
@@ -116,23 +119,37 @@ internal fun LayoutSwitchAction(
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        Icon(
-            painter = painterResource(R.drawable.ic_more_vert),
-            contentDescription = stringResource(R.string.search_result_layout),
-            tint = MaterialTheme.colorScheme.onSurface,
+        // 视图选项改成纯文字按钮，不再显示 ⋮ 图标。
+        Text(
+            text = stringResource(
+                if (selected == SearchSettingsState.SearchLayout.Horizontal) {
+                    R.string.search_layout_horizontal
+                } else {
+                    R.string.search_layout_vertical
+                },
+            ),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
             modifier = Modifier
-                .clip(RoundedCornerShape(50))
+                .clip(RoundedCornerShape(8.dp))
                 .clickable { expanded = true }
-                .padding(4.dp)
-                .size(22.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
         )
+        val popupBackdrop = rememberPopupBackdrop(LocalDialogBackdrop.current)
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
+            modifier = Modifier.frostedSurface(
+                backdrop = popupBackdrop,
+                shape = ContinuousMenuContainer,
+                fallbackColor = MaterialTheme.colorScheme.surfaceContainer,
+            ),
             shape = ContinuousMenuContainer,
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            containerColor = Color.Transparent,
             shadowElevation = 4.dp,
         ) {
+            popupBackdrop?.popupView = LocalView.current
             Column(
                 modifier = Modifier
                     .width(156.dp)
@@ -140,7 +157,6 @@ internal fun LayoutSwitchAction(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 LayoutSwitchCard(
-                    iconRes = R.drawable.ic_layout_horizontal,
                     label = stringResource(R.string.search_result_layout_horizontal),
                     selected = selected == SearchSettingsState.SearchLayout.Horizontal,
                     onClick = {
@@ -149,7 +165,6 @@ internal fun LayoutSwitchAction(
                     },
                 )
                 LayoutSwitchCard(
-                    iconRes = R.drawable.ic_layout_vertical,
                     label = stringResource(R.string.search_result_layout_vertical),
                     selected = selected == SearchSettingsState.SearchLayout.Vertical,
                     onClick = {
@@ -164,7 +179,6 @@ internal fun LayoutSwitchAction(
 
 @Composable
 internal fun LayoutSwitchCard(
-    iconRes: Int,
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
@@ -179,13 +193,6 @@ internal fun LayoutSwitchCard(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                painter = painterResource(iconRes),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyMedium,

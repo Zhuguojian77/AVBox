@@ -1,20 +1,9 @@
 package com.zpro.avbox.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -22,14 +11,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.zpro.avbox.R
 import com.zpro.avbox.data.FollowDays
 import com.zpro.avbox.ui.components.FollowReminderSheet
 import com.zpro.avbox.util.PermissionHelper
@@ -54,7 +37,6 @@ internal fun DetailContent(
     val vodUi by vm.vodUi.collectAsState()
     val info = vodUi?.info ?: return
 
-    val flags = info.seriesFlags.orEmpty()
     val currentFlag = info.playFlag
     val episodes = info.seriesMap?.get(currentFlag).orEmpty()
     val playIndex = info.playIndex
@@ -104,52 +86,10 @@ internal fun DetailContent(
             }
         }
 
-        if (flags.isNotEmpty()) {
-            item(key = "flags") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 16.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
-                    ) {
-                        SectionTitleIcon(painterResource(R.drawable.ic_detail_line))
-                        Text(
-                            text = stringResource(R.string.detail_line),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(start = 8.dp),
-                        )
-                    }
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        itemsIndexed(flags, key = { i, f -> "${i}_${f.name}" }) { _, flag ->
-                            LineCard(
-                                name = flag.name ?: "",
-                                count = info.seriesMap?.get(flag.name)?.size ?: 0,
-                                selected = flag.name == currentFlag,
-                                onClick = { vm.onFlagClick(flag.name ?: "") },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
         // 片源列表已上移到吸顶栏的「换源」面板（DetailScreen.DetailStickyTopBar）
 
         item(key = "tmdb_info") {
             TmdbCastSection(vm, info.name, info.en, info.year)
-        }
-
-        item(key = "tmdb_genres") {
-            TmdbGenreSection(vm, info.name, info.en, info.year)
         }
     }
 
@@ -164,38 +104,4 @@ internal fun DetailContent(
     }
 
     DetailDownloadSheet(vm)
-}
-
-@Composable
-private fun LineCard(
-    name: String,
-    count: Int,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    DetailItemCard(
-        selected = selected,
-        onClick = onClick,
-        modifier = Modifier.width(DetailLineCardWidth),
-        height = DetailLineCardHeight,
-        minWidth = DetailLineCardMinWidth,
-        horizontalPadding = 12.dp,
-        verticalPadding = 8.dp,
-    ) {
-        Text(
-            text = name,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = stringResource(R.string.detail_line_video_count, count),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            modifier = Modifier.padding(top = 3.dp),
-        )
-    }
 }

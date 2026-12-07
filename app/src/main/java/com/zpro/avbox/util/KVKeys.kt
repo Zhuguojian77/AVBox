@@ -107,6 +107,8 @@ object KVKeys {
     const val LIQUID_GLASS_DISTORTION = "liquid_glass_distortion"
     const val LIQUID_GLASS_TRANSLUCENCY = "liquid_glass_translucency"
     const val LIQUID_GLASS_DISPERSION = "liquid_glass_dispersion"
+    const val DIALOG_GLASS_BLUR = "dialog_glass_blur"
+    const val DIALOG_GLASS_TRANSPARENCY = "dialog_glass_transparency"
     const val THUNDER_IMEI = "thunder_imei"
     const val THUNDER_MAC = "thunder_mac"
     const val LOCAL_SOURCE_TREES = "local_source_trees"

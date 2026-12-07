@@ -370,6 +370,10 @@
     <string name="theme_distortion">扭曲效果</string>
     <string name="theme_translucency">通透度</string>
     <string name="theme_dispersion">边缘色散</string>
+    <string name="theme_dialog_glass">弹窗模糊效果</string>
+    <string name="theme_dialog_glass_hint">作用于全局弹窗与面板；播放页弹窗使用实色底，不受影响</string>
+    <string name="theme_dialog_blur">模糊度</string>
+    <string name="theme_dialog_transparency">透明度</string>
     <string name="theme_custom_color">自定义颜色</string>
     <string name="theme_custom_theme">自定义主题</string>
     <string name="theme_mode">主题模式</string>
@@ -555,7 +559,6 @@
     <string name="tmdb_meta_title">TMDB 元数据</string>
     <string name="tmdb_rating">评分 %1$s / 10</string>
     <string name="detail_cast">演员阵容</string>
-    <string name="detail_genres">分类</string>
     <string name="detail_content_not_ready">内容还没加载好</string>
     <string name="detail_no_playable_content">暂无可播放的内容</string>
     <string name="filter_title">筛选 · %1$s</string>

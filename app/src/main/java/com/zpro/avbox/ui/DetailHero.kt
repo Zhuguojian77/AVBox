@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -73,7 +74,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -148,17 +151,32 @@ private val HeroContentHorizontalPadding = 16.dp
 
 private val HeroContentTopPadding = 10.dp
 
-private val HeroContentBottomPadding = 4.dp
+private val HeroContentBottomPadding = 2.dp
 
 private val HeroLogoBottomPadding = 16.dp
 
 private val HeroPlayCapsuleHeight = 52.dp
 
-private val HeroCircleButtonSize = 46.dp
+/** 信息层整体上移半个播放胶囊高度，让文字区更多地压在海报渐隐区上。 */
+private val HeroInfoLayerLift = HeroPlayCapsuleHeight / 2
 
-private val HeroCircleIconSize = 24.dp
+/**
+ * 上移信息层，同时把它的布局高度扣掉同样的量。
+ * 只用 `offset` 会在简介下方多留一条与位移等高的空白，这里在 measure 阶段同步收掉。
+ */
+private fun Modifier.liftInfoLayer(lift: Dp): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    val liftPx = lift.roundToPx()
+    layout(placeable.width, (placeable.height - liftPx).coerceAtLeast(0)) {
+        placeable.placeRelative(0, -liftPx)
+    }
+}
 
-private val HeroCircleButtonSpacing = 16.dp
+private val HeroCircleButtonSize = 50.dp
+
+private val HeroCircleIconSize = 26.dp
+
+private val HeroCircleButtonSpacing = 12.dp
 
 /**
  * 播放胶囊宽度 = 下方 5 个圆钮组的总宽（含间距）。
@@ -173,7 +191,7 @@ private const val HeroActionItemCount = 5
 
 private val HeroPlayCapsuleHorizontalPadding = 32.dp
 
-private val HeroActionSpacing = 16.dp
+private val HeroActionSpacing = 12.dp
 
 private val HeroButtonRowSpacing = 12.dp
 
@@ -196,11 +214,17 @@ private val HeroRatingStarColor = Color(0xFFFFC107)
 
 private val HeroDescriptionSpacing = 14.dp
 
-private const val HeroDescriptionAlpha = 0.82f
+private val HeroGenresSpacing = 6.dp
+
+private const val HeroDescriptionAlpha = 0.72f
+
+private val HeroDescriptionLineHeight = 22.sp
 
 private const val HeroDescriptionCollapsedLines = 3
 
 private val MetaSeparator = " · "
+
+private const val GenreSeparator = "·"
 
 private val TypeSeparators = Regex("[,，、/|;；]+")
 
@@ -264,6 +288,11 @@ internal fun DetailHero(
     ).joinToString(MetaSeparator)
     val descriptionText = detail?.overview?.takeIf { it.isNotBlank() }
         ?: description?.takeIf { it.isNotBlank() }
+    // 分类（TMDB genres）从页面底部的 chips 分区移到 Hero 内，播放按钮上方单独一行文字。
+    val genresText = detail?.genres.orEmpty()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .joinToString(GenreSeparator)
     var descriptionExpanded by rememberSaveable(title) { mutableStateOf(false) }
     val configuration = LocalConfiguration.current
     val imageHeight = (configuration.screenHeightDp * HERO_IMAGE_HEIGHT_RATIO)
@@ -305,6 +334,7 @@ internal fun DetailHero(
                 DetailHeroInfoBlock(
                     ratingText = ratingText,
                     metaTail = metaTail,
+                    genresText = genresText,
                     descriptionText = descriptionText,
                     descriptionExpanded = descriptionExpanded,
                     onToggleDescription = { descriptionExpanded = !descriptionExpanded },
@@ -318,7 +348,9 @@ internal fun DetailHero(
                     onFollow = onFollow,
                     captionColor = captionColor,
                     flat = true,
-                    modifier = Modifier.padding(top = HeroContentTopPadding),
+                    modifier = Modifier
+                        .padding(top = HeroContentTopPadding)
+                        .liftInfoLayer(HeroInfoLayerLift),
                 )
             }
         }
@@ -391,6 +423,7 @@ internal fun DetailHero(
         DetailHeroInfoBlock(
             ratingText = ratingText,
             metaTail = metaTail,
+            genresText = genresText,
             descriptionText = descriptionText,
             descriptionExpanded = descriptionExpanded,
             onToggleDescription = { descriptionExpanded = !descriptionExpanded },
@@ -403,12 +436,14 @@ internal fun DetailHero(
             onDownload = onDownload,
             onFollow = onFollow,
             captionColor = captionColor,
-            modifier = Modifier.padding(
-                start = HeroContentHorizontalPadding,
-                end = HeroContentHorizontalPadding,
-                top = HeroContentTopPadding,
-                bottom = HeroContentBottomPadding,
-            ),
+            modifier = Modifier
+                .padding(
+                    start = HeroContentHorizontalPadding,
+                    end = HeroContentHorizontalPadding,
+                    top = HeroContentTopPadding,
+                    bottom = HeroContentBottomPadding,
+                )
+                .liftInfoLayer(HeroInfoLayerLift),
         )
     }
 }
@@ -517,6 +552,7 @@ private fun SourceSwitchAction(
 private fun DetailHeroInfoBlock(
     ratingText: String?,
     metaTail: String,
+    genresText: String,
     descriptionText: String?,
     descriptionExpanded: Boolean,
     onToggleDescription: () -> Unit,
@@ -542,14 +578,9 @@ private fun DetailHeroInfoBlock(
         if (ratingText != null || metaTail.isNotEmpty()) {
             DetailHeroRatingLine(rating = ratingText, tail = metaTail, color = captionColor)
         }
-        if (!descriptionText.isNullOrEmpty()) {
-            DetailHeroDescription(
-                text = descriptionText,
-                expanded = descriptionExpanded,
-                onToggle = onToggleDescription,
-                color = captionColor,
-                flat = flat,
-            )
+        // 顺序：属性行 → 分类（单独一行文字）→ 播放胶囊 → 图标按钮组 → 简介
+        if (genresText.isNotEmpty()) {
+            DetailHeroGenresLine(text = genresText, color = captionColor)
         }
         val playInteraction = remember { MutableInteractionSource() }
         // 玻璃播放按钮：原来是实心 primary 胶囊，和顶部按钮的毛玻璃语言不一致。
@@ -597,7 +628,33 @@ private fun DetailHeroInfoBlock(
             onFollow = onFollow,
             modifier = Modifier.padding(top = HeroButtonRowSpacing),
         )
+        if (!descriptionText.isNullOrEmpty()) {
+            DetailHeroDescription(
+                text = descriptionText,
+                expanded = descriptionExpanded,
+                onToggle = onToggleDescription,
+                color = captionColor,
+                flat = flat,
+            )
+        }
     }
+}
+
+@Composable
+private fun DetailHeroGenresLine(text: String, color: Color) {
+    Text(
+        text = text,
+        // 与上方属性行同一套字重/字号/颜色，不使用简介的半透明弱化。
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Medium,
+        color = color,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = HeroGenresSpacing),
+    )
 }
 
 @Composable
@@ -776,10 +833,10 @@ private fun DetailHeroDescription(
     color: Color,
     flat: Boolean,
 ) {
+    val interaction = remember { MutableInteractionSource() }
     Text(
         text = text,
-        style = MaterialTheme.typography.bodyMedium,
-        fontWeight = FontWeight.Medium,
+        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = HeroDescriptionLineHeight),
         color = color.copy(alpha = HeroDescriptionAlpha),
         textAlign = if (flat) TextAlign.Center else TextAlign.Start,
         maxLines = if (expanded) Int.MAX_VALUE else HeroDescriptionCollapsedLines,
@@ -787,8 +844,8 @@ private fun DetailHeroDescription(
         modifier = Modifier
             .fillMaxWidth(if (flat) HeroFlatDescriptionWidthFraction else 1f)
             .padding(top = HeroDescriptionSpacing)
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onToggle),
+            // 保留点击展开，但不给涟漪/按压底色：点击态不可见。
+            .clickable(interactionSource = interaction, indication = null, onClick = onToggle),
     )
 }
 

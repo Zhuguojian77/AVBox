@@ -1,5 +1,6 @@
 package com.zpro.avbox.ui.components
 
+import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
@@ -54,6 +55,7 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.draw.clip
@@ -127,6 +129,7 @@ internal fun OverlayRequest(
             headerContent = headerContent,
             variant = variant,
             dismissible = dismissible,
+            opaque = opaque,
             headerLeading = headerLeading,
             headerTrailing = headerTrailing,
             content = content,
@@ -137,7 +140,7 @@ internal fun OverlayRequest(
             host.submit(
                 SheetRequest(
                     id, onDismissRequest, modifier, title, containerColor, isScrollable, headerContent, variant,
-                    dismissible, headerLeading, headerTrailing, content,
+                    dismissible, opaque, headerLeading, headerTrailing, content,
                 ),
             )
         }
@@ -202,7 +205,8 @@ private val SheetMaxWidth = 640.dp
 
 private const val SheetMaxHeightFraction = 0.9f
 
-private const val SHEET_END_WIDTH_FRACTION = 0.34f
+// 侧滑面板宽度占屏宽的比例（原 0.34，按要求先后两次各加宽 10%）
+private const val SHEET_END_WIDTH_FRACTION = 0.4114f
 
 private const val SHEET_SLIDE_DURATION_MS = 280
 
@@ -228,6 +232,7 @@ internal class SheetRequest(
     val headerContent: (@Composable () -> Unit)?,
     val variant: SheetVariant,
     val dismissible: Boolean,
+    val opaque: Boolean,
     val headerLeading: (@Composable () -> Unit)?,
     val headerTrailing: (@Composable () -> Unit)?,
     val content: @Composable ColumnScope.() -> Unit,
@@ -261,6 +266,15 @@ val LocalSheetDismissThen = staticCompositionLocalOf<(action: () -> Unit) -> Uni
  */
 internal val LocalDialogBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
 
+/**
+ * 录制 [LocalDialogBackdrop] 的宿主 View。
+ *
+ * Popup（DropdownMenu）是独立窗口，`LayerBackdrop` 自己的坐标换算只在同一窗口内成立，
+ * 跨窗口会采到宿主页面左上角。Popup 里的玻璃需要用宿主 View 与 Popup View 的
+ * 屏幕坐标差做偏移，这里把宿主 View 传下来。
+ */
+internal val LocalDialogBackdropHostView = staticCompositionLocalOf<View?> { null }
+
 @Composable
 fun SheetHost(state: SheetHostState) {
     state.request?.let { req ->
@@ -274,6 +288,7 @@ fun SheetHost(state: SheetHostState) {
                 headerContent = req.headerContent,
                 variant = req.variant,
                 dismissible = req.dismissible,
+                opaque = req.opaque,
                 headerLeading = req.headerLeading,
                 headerTrailing = req.headerTrailing,
                 content = req.content,
@@ -287,9 +302,11 @@ fun SheetHostScaffold(content: @Composable () -> Unit) {
     val host = remember { SheetHostState() }
     // 弹窗玻璃的采样层：只录 content()（页面内容），SheetHost 在录制层之外
     val dialogBackdrop = rememberLayerBackdrop(onDraw = { drawContent() })
+    val hostView = LocalView.current
     CompositionLocalProvider(
         LocalSheetHost provides host,
         LocalDialogBackdrop provides dialogBackdrop,
+        LocalDialogBackdropHostView provides hostView,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Box(
@@ -516,18 +533,13 @@ private fun SheetSurface(
                                 fallbackColor = containerColor ?: BottomSheetDefaults.ContainerColor,
                             )
 
-                            // 侧边面板（播放页选集 / 投屏）用**不透明底色**，不做磨砂：
-                            // 面板叠在视频之上，而视频是 SurfaceView/TextureView（独立的
-                            // Android View 树 + 硬件合成层），Compose 的采样层抓不到它的像素，
-                            // 磨砂会退化成"半透明盖板"，背后的视频反而更抢眼。
-                            // 播放器类面板走纯色是行业惯例（B 站/YouTube 同做法）。
-                            // 必须 clip：否则这块直角背景会盖住 Surface 的连续圆角，
-                            // 表现为"横屏面板左边圆角消失"。
-                            else -> Modifier
-                                .clip(ContinuousSheetStart)
-                                .background(
-                                    containerColor ?: BottomSheetDefaults.ContainerColor,
-                                )
+                            // 侧滑面板：播放页的（opaque=true）在上面已走实色分支；
+                            // 这里剩下的只有非播放页侧滑面板（如详情页横屏投屏），同样接磨砂。
+                            else -> Modifier.frostedSurface(
+                                backdrop = dialogBackdrop,
+                                shape = ContinuousSheetStart,
+                                fallbackColor = containerColor ?: BottomSheetDefaults.ContainerColor,
+                            )
                         },
                     )
                     .onGloballyPositioned {
@@ -539,7 +551,7 @@ private fun SheetSurface(
                     fromEnd -> ContinuousSheetStart
                     else -> ContinuousSheetTop
                 },
-                color = if (dialogBackdrop != null && (!fromEnd)) {
+                color = if (dialogBackdrop != null && !opaque) {
                     Color.Transparent
                 } else {
                     containerColor ?: BottomSheetDefaults.ContainerColor

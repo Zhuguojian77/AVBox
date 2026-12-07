@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -28,17 +29,54 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.zpro.avbox.R
 import com.zpro.avbox.ui.theme.ContinuousMenuContainer
 import com.zpro.avbox.ui.theme.ContinuousMenuItem
 private val OptionMenuMinWidth = 156.dp
 
-private val OptionMenuIconSize = 22.dp
+private val IconActionIconSize = 20.dp
+
+/** 图标按钮的点击区（含涟漪）直径；图标本身保持 20dp，只调整可点范围。 */
+private val IconActionTouchSize = 32.dp
+
+/** 无底色的图标按钮：只有图标与圆形涟漪点击态，供搜索栏尾随按钮与标题行操作共用。 */
+@Composable
+fun AVBoxIconAction(
+    painter: Painter,
+    contentDescription: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+) {
+    Box(
+        modifier = modifier
+            .size(IconActionTouchSize)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painter,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(IconActionIconSize),
+        )
+    }
+}
+
+/**
+ * 无底色按钮没有视觉实体，所以文案列的右边界应以图标边缘而不是点击区边缘为准。
+ * 标题行把点击区向右偏移这个量，图标右缘就与列的右内边距重合。
+ */
+internal val IconActionIconEdgeOffset: Dp
+    get() = (IconActionTouchSize - IconActionIconSize) / 2
 
 @Composable
 fun AVBoxOptionMenu(
@@ -93,15 +131,10 @@ fun AVBoxOptionMenuAction(
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box(modifier = modifier) {
-        Icon(
+        AVBoxIconAction(
             painter = painterResource(R.drawable.ic_more_vert),
             contentDescription = contentDescription,
-            tint = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .clickable { expanded = true }
-                .padding(4.dp)
-                .size(OptionMenuIconSize),
+            onClick = { expanded = true },
         )
         AVBoxOptionMenu(
             expanded = expanded,

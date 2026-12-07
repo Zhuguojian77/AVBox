@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import com.zpro.avbox.R
 import com.zpro.avbox.bean.Movie
 import com.zpro.avbox.util.SearchSettingsState
+import com.zpro.avbox.ui.components.AVBoxIconAction
 import com.zpro.avbox.ui.components.ClearFocusOnImeDismiss
 import com.zpro.avbox.ui.components.LocalDialogBackdrop
 import com.zpro.avbox.ui.components.PressableCard
@@ -89,18 +90,19 @@ internal fun HistoryChip(
 ) {
     Surface(
         shape = RoundedCornerShape(20.dp),
-        // 与设置页图标徽章同色（primaryContainer），实色标签。
-        color = MaterialTheme.colorScheme.primaryContainer,
+        // 半透明白底标签；字重取 Normal（400），正好落在 Light 与 Medium 之间，行高沿用 labelLarge。
+        color = Color.White.copy(alpha = 0.67f),
     ) {
         Text(
             text = word,
             style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            fontWeight = FontWeight.Normal,
+            color = Color(0xFF1F1F1F),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(horizontal = 13.dp, vertical = 7.dp),
         )
     }
 }
@@ -119,22 +121,11 @@ internal fun LayoutSwitchAction(
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        // 视图选项改成纯文字按钮，不再显示 ⋮ 图标。
-        Text(
-            text = stringResource(
-                if (selected == SearchSettingsState.SearchLayout.Horizontal) {
-                    R.string.search_layout_horizontal
-                } else {
-                    R.string.search_layout_vertical
-                },
-            ),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable { expanded = true }
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+        // 与首页订阅源弹窗搜索栏尾随按钮同款：无底色图标按钮，保留点击态。
+        AVBoxIconAction(
+            painter = painterResource(R.drawable.ic_more_vert),
+            contentDescription = stringResource(R.string.search_options),
+            onClick = { expanded = true },
         )
         val popupBackdrop = rememberPopupBackdrop(LocalDialogBackdrop.current)
         DropdownMenu(

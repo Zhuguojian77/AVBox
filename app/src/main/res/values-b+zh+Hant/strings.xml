@@ -104,7 +104,10 @@
     <string name="search_history_clear">清除搜尋紀錄</string>
     <string name="search_history_empty">暫無搜尋紀錄</string>
     <string name="search_incognito">無痕模式：不顯示搜尋紀錄</string>
-    <string name="search_hot_rank">熱搜榜</string>
+    <string name="search_hot_rank">熱搜榜單</string>
+    <string name="search_hot_hide">隱藏熱搜榜單</string>
+    <string name="search_hot_show">顯示熱搜榜單</string>
+    <string name="search_options">更多選項</string>
     <string name="search_suggest">搜尋建議</string>
     <string name="search_hot_empty">暫無熱搜資料</string>
     <string name="search_no_exact_result">未找到與「%1$s」完全一致的結果</string>

@@ -104,7 +104,10 @@
     <string name="search_history_clear">清空搜索历史</string>
     <string name="search_history_empty">暂无搜索历史</string>
     <string name="search_incognito">无痕模式：不显示搜索记录</string>
-    <string name="search_hot_rank">热搜榜</string>
+    <string name="search_hot_rank">热搜榜单</string>
+    <string name="search_hot_hide">隐藏热搜榜单</string>
+    <string name="search_hot_show">显示热搜榜单</string>
+    <string name="search_options">更多选项</string>
     <string name="search_suggest">搜索建议</string>
     <string name="search_hot_empty">暂无热搜数据</string>
     <string name="search_no_exact_result">未找到与「%1$s」完全一致的结果</string>

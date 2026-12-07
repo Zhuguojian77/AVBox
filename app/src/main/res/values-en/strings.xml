@@ -104,7 +104,10 @@
     <string name="search_history_clear">Clear search history</string>
     <string name="search_history_empty">No search history</string>
     <string name="search_incognito">Incognito: search history hidden</string>
-    <string name="search_hot_rank">Trending Searches</string>
+    <string name="search_hot_rank">Trending Search Rankings</string>
+    <string name="search_hot_hide">Hide trending rankings</string>
+    <string name="search_hot_show">Show trending rankings</string>
+    <string name="search_options">More options</string>
     <string name="search_suggest">Suggestions</string>
     <string name="search_hot_empty">No trending data</string>
     <string name="search_no_exact_result">No exact match for “%1$s”</string>

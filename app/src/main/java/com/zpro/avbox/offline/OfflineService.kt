@@ -188,12 +188,12 @@ class OfflineService : Service() {
         val group = groups.firstOrNull()
         val paused = groups.isNotEmpty() && groups.all { !it.running && !it.waiting }
         val title = when {
-            single && group != null -> group.title
+            single && group != null -> group.activeEpisodeName.ifEmpty { group.title }
             paused -> getString(R.string.offline_notify_paused_title)
             else -> getString(R.string.offline_notify_downloading_title)
         }
         val text = when {
-            single && group != null -> groupText(group)
+            single && group != null -> group.title
             groups.isNotEmpty() -> {
                 val done = groups.sumOf { it.doneCount }
                 val total = groups.sumOf { it.totalCount }
@@ -214,8 +214,9 @@ class OfflineService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
         if (single && group != null) {
             builder.setContentIntent(groupContentIntent(group))
-            if (group.totalBytes > 0) {
-                val percent = (group.downloadedBytes * 100 / group.totalBytes).coerceIn(0L, 100L).toInt()
+            if (group.episodeTotalBytes > 0) {
+                val percent = (group.episodeDownloadedBytes * 100 / group.episodeTotalBytes)
+                    .coerceIn(0L, 100L).toInt()
                 builder.setProgress(100, percent, false)
             } else if (group.running) {
                 builder.setProgress(0, 0, true)
@@ -249,21 +250,31 @@ class OfflineService : Service() {
         return builder.build()
     }
 
+    /**
+     * 单部剧的通知：**标题 = 当前集名，副标题 = 剧名**，进度条只反映当前这一集。
+     *
+     * 下载已全局串行（同一时刻只跑一集），原先「剧名 + 已缓存 x/y 集」的聚合口径
+     * 在通知里既看不出进度、又与用户在列表里看到的当前集对不上，所以改成本集口径。
+     */
     private fun buildGroupNotification(group: OfflineNotifyGroup): Notification {
+        val title = group.activeEpisodeName.ifEmpty { group.title }
         val builder = NotificationCompat.Builder(this, CHANNEL_PROGRESS)
             .setSmallIcon(R.drawable.ic_play_cache)
-            .setContentTitle(group.title)
-            .setContentText(groupText(group))
+            .setContentTitle(title)
+            .setContentText(group.title)
             .setContentIntent(groupContentIntent(group))
             .setOngoing(group.running || group.waiting)
             .setShowWhen(false)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-        if (group.totalBytes > 0) {
-            val percent = (group.downloadedBytes * 100 / group.totalBytes).coerceIn(0L, 100L).toInt()
+        if (group.episodeTotalBytes > 0) {
+            val percent = (group.episodeDownloadedBytes * 100 / group.episodeTotalBytes)
+                .coerceIn(0L, 100L).toInt()
             builder.setProgress(100, percent, false)
         } else if (group.running) {
             builder.setProgress(0, 0, true)
+        } else {
+            builder.setProgress(0, 0, false)
         }
         builder.addAction(
             0,
@@ -280,19 +291,6 @@ class OfflineService : Service() {
             ),
         )
         return builder.build()
-    }
-
-    private fun groupText(group: OfflineNotifyGroup): String {
-        val episode = group.activeEpisodeName
-        val progress = getString(
-            R.string.offline_notify_group_text,
-            group.doneCount,
-            group.totalCount,
-            episode,
-        )
-        val speed = OfflineStorage.formatSpeedText(group.bytesPerSecond)
-        if (!group.running || speed.isEmpty()) return progress
-        return progress + " · " + speed
     }
 
     private fun groupContentIntent(group: OfflineNotifyGroup): PendingIntent? {

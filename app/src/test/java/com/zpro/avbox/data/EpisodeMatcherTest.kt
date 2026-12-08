@@ -46,6 +46,23 @@ class EpisodeMatcherTest {
     }
 
     @Test
+    fun episodeNumber_seasonNumberDoesNotWin() {
+        // 真机现场：剧名里带季号，直接取第一个数字会拿到季号 2 而不是第 10 集
+        assertEquals(10, EpisodeMatcher.extractEpisodeNumber("斗破第2季 斗破第2季 第10集_4K.mp4"))
+        assertEquals(9, EpisodeMatcher.extractEpisodeNumber("斗破苍穹第1-4季/斗破第2季 第09集_4K.mp4"))
+        assertEquals(11, EpisodeMatcher.extractEpisodeNumber("斗破第1季 第11集_4K.mp4"))
+        assertEquals(6, EpisodeMatcher.extractEpisodeNumber("斗破苍穹年番第3季 第06集"))
+    }
+
+    @Test
+    fun episodeNumber_ignoresSeasonRangeAndLatinForms() {
+        // 「第1-4季」整体是季范围，不能把 1 当集号
+        assertEquals(12, EpisodeMatcher.extractEpisodeNumber("斗破苍穹第1-4季 第12集_4K.mp4"))
+        assertEquals(7, EpisodeMatcher.extractEpisodeNumber("Show Season 2 Episode 7"))
+        assertEquals(3, EpisodeMatcher.extractEpisodeNumber("S02E03"))
+    }
+
+    @Test
     fun matchScore_exactNameWins() {
         assertEquals(100, EpisodeMatcher.episodeMatchScore("第3集", 3, "第3集"))
         assertEquals(100, EpisodeMatcher.episodeMatchScore("Final", -1, "final"))

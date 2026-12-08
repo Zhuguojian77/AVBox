@@ -65,9 +65,24 @@ class OfflinePlayerActivity : BaseActivity(), PageHost {
 
     private var playerCfgJob: Job? = null
 
+    /** 订阅播放器当前集，用来让选集面板高亮与离线历史跟随切集 */
+    private var selectionJob: Job? = null
+
     private var pendingGroupKey: String = ""
 
-    private var pendingIndex: Int = 0
+    /**
+     * 当前选中的集（`OfflineEpisode.episodeIndex`，即源站集号，不是列表下标）。
+     *
+     * 用 Compose 状态而不是普通字段：它同时是选集面板的高亮依据，
+     * 普通 `var` 赋值不会触发重组，切集后重新打开面板仍会画旧的选中项。
+     */
+    private var pendingIndexState = mutableStateOf(0)
+
+    private var pendingIndex: Int
+        get() = pendingIndexState.value
+        set(value) {
+            pendingIndexState.value = value
+        }
 
     /** 已缓存完成、可离线播放的集（选集面板的数据源，顺序跟随缓存页的拖拽排序） */
     private val doneEpisodesState = mutableStateOf<List<OfflineEpisode>>(emptyList())
@@ -215,6 +230,37 @@ class OfflinePlayerActivity : BaseActivity(), PageHost {
                 if (playing?.id != vod.id || playing?.sourceKey != vod.sourceKey) return@collect
                 if (cfg.isNullOrEmpty() || cfg == vod.playerCfg) return@collect
                 val updated = vod.copy(playerCfg = cfg)
+                currentVod = updated
+                HistoryWriter.writeOffline(updated.sourceKey.orEmpty(), updated)
+            }
+        }
+        watchSelection(container)
+    }
+
+    /**
+     * 跟随播放器当前集，同步本页的「选中集」。
+     *
+     * 切集有三条路径：底栏上一集/下一集、自动连播、选集面板点击。
+     * 前两条都只改 `PlaybackController.vod.playIndex`，而本页的 [pendingIndex]
+     * （选集面板高亮 + 离线历史里的集号）原先只在点面板时才更新，
+     * 于是「点下一集后打开选集面板，高亮还停在原集」。
+     * 这里订阅 controller 的 selection 作为唯一真源，三种路径一并覆盖。
+     *
+     * 注意语义换算：`vod.playIndex` 是 [doneEpisodes] 列表里的**下标**，
+     * 而 `pendingIndex` 存的是 `OfflineEpisode.episodeIndex`（源站集号）。
+     */
+    private fun watchSelection(container: PlayContainer) {
+        selectionJob?.cancel()
+        selectionJob = lifecycleScope.launch {
+            container.scheduler.selection.collect {
+                val playing = container.scheduler.vod() ?: return@collect
+                if (playing.offlineRecord != true) return@collect
+                val done = doneEpisodesState.value
+                val episode = done.getOrNull(playing.playIndex) ?: return@collect
+                if (pendingIndex == episode.episodeIndex) return@collect
+                pendingIndex = episode.episodeIndex
+                // 历史里存的是整条 VodInfo，切集后要跟着更新，否则重进会回到旧集
+                val updated = playing.copy(playNote = episode.episodeName.orEmpty())
                 currentVod = updated
                 HistoryWriter.writeOffline(updated.sourceKey.orEmpty(), updated)
             }

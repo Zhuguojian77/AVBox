@@ -1067,9 +1067,29 @@ object OfflineTaskManager {
                 running = running,
                 waiting = waiting,
                 activeEpisodeName = runningEpisode?.episodeName.orEmpty(),
+                // 通知的进度条只反映「当前这一集」：全局串行下同一时刻只有一集在跑，
+                // 用整组聚合会让进度条与用户看到的当前集完全对不上。
+                episodeDownloadedBytes = episodeProgressOf(runningEpisode, live),
+                episodeTotalBytes = episodeTotalOf(runningEpisode, live),
             )
         }
         .sortedBy { it.title }
+
+    /** 当前集的已下载字节：优先取 live（实时），没有则退回库里最后一次落库值。 */
+    private fun episodeProgressOf(episode: OfflineEpisode?, live: Map<Int, OfflineLive>): Long {
+        if (episode == null) return 0L
+        val item = live[episode.id]
+        if (item != null && item.downloadedBytes > 0) return item.downloadedBytes
+        return if (episode.downloadedBytes > 0) episode.downloadedBytes else 0L
+    }
+
+    /** 当前集的声明总长；0 表示未知（通知里用不确定进度条）。 */
+    private fun episodeTotalOf(episode: OfflineEpisode?, live: Map<Int, OfflineLive>): Long {
+        if (episode == null) return 0L
+        val item = live[episode.id]
+        if (item != null && item.totalBytes > 0) return item.totalBytes
+        return if (episode.totalBytes > 0) episode.totalBytes else 0L
+    }
 
     private fun processTask(task: OfflineEpisode) {
         val id = task.id
@@ -1180,6 +1200,38 @@ object OfflineTaskManager {
         val abort = OfflineProgressiveDownloader.AbortChecker {
             pauseIds.contains(id) || cancelIds.contains(id)
         }
+        // 先试分段并发：同集内多 Range 并发是安全的（跨集才串流），实测拼接后与
+        // 串行逐字节一致。拿不到总长 / 资源太小 / 进度文件不可用时返回 null，
+        // 回退到原有的单流路径。
+        val segmented = OfflineSegmentedDownloader.download(
+            task.resolvedUrl.orEmpty(),
+            headers,
+            target,
+            abort,
+            { bytes, total ->
+                publishLive(id, OfflineLive(downloadedBytes = bytes, totalBytes = total))
+            },
+            OfflineHttp.Owner(task.groupKey(), id),
+        )
+        if (segmented != null && segmented.success) {
+            val result = OfflineProgressiveDownloader.Result()
+            result.success = true
+            result.totalBytes = segmented.totalBytes
+            result.localFilePath = target.absolutePath
+            finishProgressive(task, dir, target, result)
+            return
+        }
+        if (segmented != null && segmented.paused) {
+            handleProgressivePause(task, target, segmented.totalBytes)
+            return
+        }
+        if (segmented != null && segmented.failure != null) {
+            // 分段路径自己判定失败：交给统一失败处理（会自动重试）
+            target.delete()
+            runBlocking { File(dir, "segment-state").delete() }
+            failTask(task, segmented.failure ?: OfflineFailure.HTTP_FAILED)
+            return
+        }
         val result = OfflineProgressiveDownloader.download(
             task.resolvedUrl.orEmpty(),
             headers,
@@ -1196,24 +1248,7 @@ object OfflineTaskManager {
             return
         }
         if (result.paused || pauseIds.contains(id)) {
-            pauseIds.remove(id)
-            task.status = OfflineEpisode.STATUS_PAUSED
-            task.downloadedBytes = if (target.exists()) target.length() else 0
-            // 总量未知（0）时保留库里原值：清成 0 会让「已下载 x / 总量」退化成「已下载 x」
-            if (result.totalBytes > 0) task.totalBytes = result.totalBytes
-            task.updateTime = System.currentTimeMillis()
-            persist(task)
-            // 暂停后速度归零并丢掉采样点：继续时从头采样，不会算出跨暂停的假速度
-            clearSpeed(id)
-            _live.update { current ->
-                val previous = current[id]
-                if (previous == null) {
-                    current
-                } else {
-                    current + (id to previous.copy(bytesPerSecond = 0))
-                }
-            }
-            postChanged()
+            handleProgressivePause(task, target, result.totalBytes)
             return
         }
         if (result.playlistContent) {
@@ -1228,6 +1263,42 @@ object OfflineTaskManager {
             failTask(task, result.failure ?: OfflineFailure.HTTP_FAILED)
             return
         }
+        finishProgressive(task, dir, target, result)
+    }
+
+    /** 单流 / 分段共用的暂停收尾。 */
+    private fun handleProgressivePause(task: OfflineEpisode, target: File, totalBytes: Long) {
+        val id = task.id
+        pauseIds.remove(id)
+        task.status = OfflineEpisode.STATUS_PAUSED
+        task.downloadedBytes = if (target.exists()) target.length() else 0
+        // 总量未知（0）时保留库里原值：清成 0 会让「已下载 x / 总量」退化成「已下载 x」
+        if (totalBytes > 0) task.totalBytes = totalBytes
+        task.updateTime = System.currentTimeMillis()
+        persist(task)
+        // 暂停后速度归零并丢掉采样点：继续时从头采样，不会算出跨暂停的假速度
+        clearSpeed(id)
+        _live.update { current ->
+            val previous = current[id]
+            if (previous == null) {
+                current
+            } else {
+                current + (id to previous.copy(bytesPerSecond = 0))
+            }
+        }
+        postChanged()
+    }
+
+    /**
+     * 单流 / 分段共用的产物收尾：体积校验 → 去伪装 → 认容器 → 改名 → 串流检测 → 落库。
+     */
+    private fun finishProgressive(
+        task: OfflineEpisode,
+        dir: File,
+        target: File,
+        result: OfflineProgressiveDownloader.Result,
+    ) {
+        val id = task.id
         // 完整性校验：服务端声明了多少就必须落多少。
         // 实测那条进程内代理会回「Content-Range 声明 661MB，实际只发当前游标那一段」，
         // 若把这种半截产物当成功交出去，用户点开就是黑屏。这层校验挡的是「下载期间游标
@@ -1299,6 +1370,8 @@ object OfflineTaskManager {
         task.localFilePath = product.absolutePath
         task.totalBytes = product.length()
         task.downloadedBytes = task.totalBytes
+        // 分段下载的进度文件随产物一起作废：留着会让下次下载误用旧偏移
+        File(dir, SEGMENT_STATE_FILE).delete()
         finishTask(task)
     }
 
@@ -1752,6 +1825,9 @@ object OfflineTaskManager {
 
     // i18n: keep —— 落盘文件名前缀
     private const val SOURCE_FILE_PREFIX = "source."
+
+    /** 分段下载的进度旁路文件名（与 [OfflineSegmentedDownloader] 保持一致）。 */
+    private const val SEGMENT_STATE_FILE = "segment-state"
 
     // i18n: keep —— 下载中的临时扩展名（完成后按真实容器改名）
     private const val DOWNLOADING_EXT = "bin"

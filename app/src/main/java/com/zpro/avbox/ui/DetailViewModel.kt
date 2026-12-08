@@ -16,6 +16,7 @@ import com.zpro.avbox.offline.OfflineNetwork
 import com.zpro.avbox.offline.OfflineNotice
 import com.zpro.avbox.offline.OfflineTaskManager
 import com.zpro.avbox.data.EpisodeTotals
+import com.zpro.avbox.data.EpisodeMatcher
 import com.zpro.avbox.data.HistoryWriter
 import com.zpro.avbox.data.VodFollow
 import com.zpro.avbox.net.SearchHelper
@@ -1437,34 +1438,24 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         return copy
     }
 
-    private fun findSameEpisodeIndex(current: VodInfo.VodSeries?, target: List<VodInfo.VodSeries>, fallback: Int): Int {
-        if (target.isEmpty()) return 0
-        if (target.size == 1) return 0
-        if (current == null || current.name.isNullOrEmpty()) {
-            return fallback.coerceIn(0, target.size - 1)
-        }
-        val currentEpisode = extractEpisodeNumber(current.name)
-        var matched = -1
-        var best = 0
-        target.forEachIndexed { i, series ->
-            val score = episodeMatchScore(current.name, currentEpisode, series.name)
-            if (score > best) {
-                best = score
-                matched = i
-            }
-        }
-        return if (matched >= 0) matched else fallback.coerceIn(0, target.size - 1)
-    }
+    /**
+     * 跨线路切集时，用「同名集」把下标折算到目标线路。
+     *
+     * 委托给 [EpisodeMatcher]（已包含季号排除），避免这里和 data 层各写一份
+     * 解析规则 —— 两份规则一旦分叉，就会出现「播放器在第 N 集、选集高亮第 M 集」。
+     */
+    private fun findSameEpisodeIndex(current: VodInfo.VodSeries?, target: List<VodInfo.VodSeries>, fallback: Int): Int =
+        EpisodeMatcher.sameEpisodeIndex(current, target, fallback)
 
     private fun findMatchingEpisodeIndex(current: VodInfo.VodSeries?, target: List<VodInfo.VodSeries>?): Int {
         if (target.isNullOrEmpty()) return -1
         if (target.size == 1) return 0
         if (current == null || current.name.isNullOrEmpty()) return -1
-        val currentEpisode = extractEpisodeNumber(current.name)
+        val currentEpisode = EpisodeMatcher.extractEpisodeNumber(current.name)
         var matched = -1
         var best = 0
         target.forEachIndexed { i, series ->
-            val score = episodeMatchScore(current.name, currentEpisode, series.name)
+            val score = EpisodeMatcher.episodeMatchScore(current.name, currentEpisode, series.name)
             if (score > best) {
                 best = score
                 matched = i
@@ -1473,35 +1464,10 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         return matched
     }
 
-    private fun episodeMatchScore(currentName: String?, currentEpisode: Int, targetName: String?): Int {
-        if (currentName.isNullOrEmpty() || targetName.isNullOrEmpty()) return 0
-        if (targetName.equals(currentName, ignoreCase = true)) return 100
-        if (currentEpisode >= 0 && extractEpisodeNumber(targetName) == currentEpisode) return 80
-        val currentLower = currentName.lowercase(Locale.ROOT)
-        val targetLower = targetName.lowercase(Locale.ROOT)
-        if (currentEpisode < 0 && currentName.length >= 2 && targetLower.contains(currentLower)) return 70
-        if (currentEpisode < 0 && targetName.length >= 2 && currentLower.contains(targetLower)) return 60
-        return 0
-    }
+    private fun episodeMatchScore(currentName: String?, currentEpisode: Int, targetName: String?): Int =
+        EpisodeMatcher.episodeMatchScore(currentName, currentEpisode, targetName)
 
-    private fun extractEpisodeNumber(name: String?): Int {
-        if (name.isNullOrEmpty()) return -1
-        return try {
-            var text = name.replace(Regex("\\[.*?]|\\(.*?\\)"), "")
-            text = text.replace(Regex("\\b(19|20)\\d{2}\\b"), "")
-            text = text.lowercase(Locale.ROOT).replace(Regex("2160p|1080p|720p|480p|4k|h26[45]|x26[45]|mp4"), "")
-
-        val matcher = Regex("(?i)(?:ep|第|e|[\\-\\.\\s])\\s?(\\d{1,4})").find(text) // i18n: keep(选集序号匹配关键字)
-            if (matcher != null) {
-                matcher.groupValues[1].toInt()
-            } else {
-                val number = text.replace(Regex("\\D+"), "")
-                if (number.isNotEmpty()) number.toInt() else -1
-            }
-        } catch (_: Exception) {
-            -1
-        }
-    }
+    private fun extractEpisodeNumber(name: String?): Int = EpisodeMatcher.extractEpisodeNumber(name)
 
     override fun onCleared() {
         destroyEngine()

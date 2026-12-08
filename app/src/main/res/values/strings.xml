@@ -708,7 +708,6 @@
     <string name="offline_notify_resume">继续下载</string>
     <string name="offline_notify_done_title">缓存完成</string>
     <string name="offline_notify_done_text">有剧集已完成缓存，可离线观看</string>
-    <string name="offline_notify_group_text">已缓存 %1$d/%2$d 集 · %3$s</string>
     <string name="offline_notify_group_summary">%1$d 部 · 已缓存 %2$d/%3$d 集</string>
     <string name="offline_notify_done_group">《%1$s》%2$s 缓存完成</string>
     <string name="offline_fail_source_missing">数据源不存在或未启用</string>

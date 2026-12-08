@@ -69,6 +69,16 @@ class ApiConfig private constructor() {
     @Volatile
     private var configLogo: String? = ""
 
+    /**
+     * 点播配置是否已解析完成（`parseJson` 走完）。`false` 表示进程刚起或正在切源，
+     * 此时 `getSource()` 必然返回 null —— 调用方（离线缓存调度）必须先等它就绪，
+     * 否则「源不存在」会被误判成任务失败并烧掉自动重试次数。
+     */
+    @Volatile
+    private var vodReady: Boolean = false
+
+    fun isVodConfigReady(): Boolean = vodReady
+
     fun getConfigLogo(): String {
         return configLogo ?: ""
     }
@@ -154,6 +164,7 @@ class ApiConfig private constructor() {
         warmQueue.bumpGeneration()
         clearSpiderCache()
         proxyEntry.setCurrentPlaySourceKey("")
+        vodReady = false
         configLogo = ""
         sourceBeanList = LinkedHashMap()
         liveChannelGroupList = ArrayList()
@@ -303,6 +314,7 @@ class ApiConfig private constructor() {
         ConfigApplier.applyDoh(infoJson)
         AppLog.i("echo-api-config-----------load")
         ConfigApplier.applyAds(infoJson)
+        vodReady = true
     }
 
     private fun loadDefaultConfig() {

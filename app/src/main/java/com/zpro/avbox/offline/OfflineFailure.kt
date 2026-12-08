@@ -7,6 +7,14 @@ package com.zpro.avbox.offline
  * （`i18n_gate.py` 对非 ui 层同样要求 0 处中文）。
  */
 enum class OfflineFailure {
+    /**
+     * 点播配置尚未就绪（进程刚起 / 正在切源）。
+     *
+     * 这不是任务的错：属于环境未就绪，**不消耗自动重试次数**，只退避后重新排队，
+     * 否则冷启动/热启动那一瞬间的几次失败会把重试额度烧光，任务永久停在 FAILED。
+     */
+    CONFIG_NOT_READY,
+
     /** 数据源不存在或未启用 */
     SOURCE_MISSING,
 

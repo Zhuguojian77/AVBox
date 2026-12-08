@@ -125,6 +125,9 @@ class PlayLoader(
                 if (TextUtils.isEmpty(requestUrl)) return@Callable ""
                 try {
                     AppLog.i("echo--getPlay--id: $requestUrl")
+                    // ⚠️ 这里**不加锁**：播放必须永远畅通。给解析套闸门会让「下载期间点播」
+                    // 直接失败（真机复现：下载中播放，解析被挡住返回空，用户看到播放失败）。
+                    // 串流风险改由离线侧兜住：产物收尾时校验体积/重复，坏了自动重下。
                     SpiderReaper.track(sp) { sp.playerContent(playFlag, requestUrl, ApiConfig.get().vipParseFlags) }
                 } catch (e: Exception) {
                     AppLog.i("echo--getPlay--error: " + e.message)

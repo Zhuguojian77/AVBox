@@ -831,6 +831,7 @@ private fun statusText(row: OfflineEpisodeRow): String {
 internal fun offlineFailureText(name: String): String {
     val res = when (name) {
         "SOURCE_MISSING" -> R.string.offline_fail_source_missing
+        "CONFIG_NOT_READY" -> R.string.offline_fail_config_not_ready
         "SPIDER_UNAVAILABLE" -> R.string.offline_fail_spider
         "RAW_URL_EMPTY" -> R.string.offline_fail_raw_url_empty
         "PLAY_INFO_EMPTY" -> R.string.offline_fail_play_info_empty

@@ -44,6 +44,9 @@ import kotlin.math.roundToInt
 private const val DecodeHard = "硬解码" // i18n: keep
 private const val DecodeSoft = "软解码" // i18n: keep
 
+/** 与播放器参数面板一致的倍速档位（PlayerConfigDelegate.speedOptions）。 */
+private val DefaultSpeedOptions = floatArrayOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 3.0f)
+
 @Composable
 fun PlaySettingsScreen(onNavigateBack: () -> Unit) {
     val config = PlaybackSettingsState.config
@@ -160,6 +163,20 @@ fun PlaySettingsScreen(onNavigateBack: () -> Unit) {
 
             SettingsGroup(title = stringResource(R.string.settings_group_play_behavior)) {
                 SettingsCard(SettingsCardPosition.FIRST) {
+                    val speedLabels = DefaultSpeedOptions.map { "${it}x" }
+                    val selected = DefaultSpeedOptions.indexOfFirst { it == config.defaultSpeed }
+                        .takeIf { it >= 0 } ?: 1
+                    SettingsOptionMenuRow(
+                        title = stringResource(R.string.settings_default_speed),
+                        leadingIconRes = R.drawable.ic_pref_long_press_speed,
+                        subtitle = stringResource(R.string.settings_default_speed_subtitle),
+                        valueText = speedLabels[selected],
+                        options = speedLabels,
+                        selectedIndex = selected,
+                        onSelect = { idx -> PlaybackSettingsState.defaultSpeed = DefaultSpeedOptions[idx] },
+                    )
+                }
+                SettingsCard(SettingsCardPosition.MIDDLE) {
                     SettingsSwitchRow(
                         title = stringResource(R.string.settings_play_kernel_prewarm),
                         leadingIconRes = R.drawable.ic_play_prewarm,

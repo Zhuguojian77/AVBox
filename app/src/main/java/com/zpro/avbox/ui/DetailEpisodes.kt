@@ -30,9 +30,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -51,6 +53,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -61,11 +64,14 @@ import com.zpro.avbox.data.EpisodeMatcher
 import com.zpro.avbox.ui.components.AVBoxBottomSheet
 import com.zpro.avbox.ui.components.AVBoxOptionSheet
 import com.zpro.avbox.ui.components.LocalSheetDismiss
+import com.zpro.avbox.ui.components.PosterSize
+import com.zpro.avbox.ui.components.VodPoster
 import com.zpro.avbox.ui.theme.filterChipColors
 import com.zpro.avbox.util.TmdbImages
 import kotlinx.coroutines.launch
 
-private val EpisodeThumbWidth = 210.dp
+/** 剧集封面卡片宽度（已缩到 180dp）。 */
+private val EpisodeThumbWidth = 180.dp
 
 private const val EpisodeSheetHeightFraction = 0.6f
 
@@ -91,7 +97,7 @@ internal fun EpisodeRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 10.dp),
+                .padding(start = 10.dp, end = 10.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // 线路选择顶替原「选集」标题：显示当前线路名，点击用订阅源同款单选面板切换。
@@ -152,7 +158,16 @@ internal fun EpisodeRow(
             episodeNumbers,
             info.reverseSort,
         )
-        val thumbnails = !episodeMeta.isNullOrEmpty()
+        // 无剧照时铺「当前海报」：与 Hero 同一份 TMDB 海报缓存，未命中再回落站点 pic。
+        val epoch by TmdbImages.configEpoch.collectAsState()
+        LaunchedEffect(vm, info.name, info.en, info.year, epoch) {
+            vm.ensureTmdbPosterPath(info.name, info.en, info.year)
+        }
+        val posterState by vm.tmdbPosterPath.collectAsState()
+        val posterKey = remember(info.name, info.en, info.year, epoch) {
+            listOf<Any?>(info.name, info.en, info.year, epoch)
+        }
+        val posterTmdbPath = posterState?.takeIf { it.key == posterKey }?.path.orEmpty()
         LaunchedEffect(playIndex, currentFlag, episodes.size, info.reverseSort) {
             if (episodes.isEmpty()) return@LaunchedEffect
             val reverseChanged = info.reverseSort != prevReverseSort
@@ -169,21 +184,20 @@ internal fun EpisodeRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             itemsIndexed(episodes) { index, ep ->
-                if (thumbnails) {
-                    EpisodeCard(
-                        name = ep.name ?: (index + 1).toString(),
-                        episodeNumber = episodeNumbers.getOrNull(index)?.takeIf { it > 0 } ?: (index + 1),
-                        episode = episodeMeta?.getOrNull(index),
-                        selected = index == playIndex,
-                        onClick = { vm.onEpisodeClick(index) },
-                    )
-                } else {
-                    EpisodeNameCard(
-                        name = ep.name ?: (index + 1).toString(),
-                        selected = index == playIndex,
-                        onClick = { vm.onEpisodeClick(index) },
-                    )
-                }
+                // 统一走封面卡片：没有 TMDB 剧照时铺当前海报，
+                // 不再回落成「按钮」样式的纯文字卡片。
+                EpisodeCard(
+                    name = ep.name ?: (index + 1).toString(),
+                    episodeNumber = episodeNumbers.getOrNull(index)?.takeIf { it > 0 } ?: (index + 1),
+                    episode = episodeMeta?.getOrNull(index),
+                    posterName = info.name,
+                    posterPic = info.pic,
+                    posterYear = info.year,
+                    posterAltName = info.en,
+                    posterTmdbPath = posterTmdbPath,
+                    selected = index == playIndex,
+                    onClick = { vm.onEpisodeClick(index) },
+                )
             }
         }
         if (showFlagSheet) {
@@ -227,6 +241,11 @@ private fun EpisodeCard(
     name: String,
     episodeNumber: Int,
     episode: TmdbEpisode?,
+    posterName: String?,
+    posterPic: String?,
+    posterYear: Int,
+    posterAltName: String?,
+    posterTmdbPath: String,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -259,6 +278,17 @@ private fun EpisodeCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
+            } else {
+                // 没有 TMDB 剧照：直接铺当前海报（TMDB 海报优先，回落站点 pic / 生成兜底）。
+                VodPoster(
+                    name = posterName,
+                    pic = posterPic,
+                    size = PosterSize.THUMB,
+                    year = posterYear,
+                    altName = posterAltName,
+                    tmdbPath = posterTmdbPath.takeIf { it.isNotEmpty() },
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
             Text(
                 text = episodeNumber.toString(),
@@ -275,48 +305,16 @@ private fun EpisodeCard(
         }
         Text(
             text = title,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.labelMedium,
+            // 字重由 Medium(500) 降到 Normal(400)。
+            fontWeight = FontWeight.Normal,
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 6.dp),
-        )
-    }
-}
-
-@Composable
-private fun EpisodeNameCard(
-    name: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    // 尺寸与「线路」卡片保持一致（宽 132 × 高 54），片名最多两行。
-    DetailItemCard(
-        selected = selected,
-        onClick = onClick,
-        modifier = Modifier.width(DetailLineCardWidth),
-        height = DetailLineCardHeight,
-        minWidth = DetailLineCardMinWidth,
-        horizontalPadding = 10.dp,
-        verticalPadding = 4.dp,
-    ) {
-        Text(
-            text = name,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = if (selected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
-            maxLines = 2,
-            softWrap = true,
-            textAlign = TextAlign.Center,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -347,6 +345,9 @@ private fun PillAction(iconRes: Int, text: String, onClick: () -> Unit) {
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+/** 芯片行统一的下边距（行内芯片不再有 48dp 热区留白）。 */
+private val SheetChipRowBottom = 8.dp
+
 @Composable
 internal fun EpisodeSheet(
     vm: DetailViewModel,
@@ -401,6 +402,8 @@ internal fun EpisodeSheet(
             },
         isScrollable = false,
         slideFromEnd = slideFromEnd,
+        cancelEnabled = false,
+        confirmEnabled = false,
         // 详情页「全部」打开时没有视频在底下，走磨砂；播放器底栏打开时（full/fullBox）
         // 面板叠在视频上，Compose 采样层拿不到视频像素，必须用不透明底色。
         opaque = opaque,
@@ -412,89 +415,94 @@ internal fun EpisodeSheet(
     ) {
         val dismissAnimated = LocalSheetDismiss.current
         Column(modifier = Modifier.fillMaxWidth()) {
-            if (showQuality && qualityOptions.size > 1) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    itemsIndexed(qualityOptions) { index, option ->
-                        FilterChip(
-                            selected = index == qualitySelected,
-                            onClick = { vm.switchQuality(index) },
-                            label = { Text(option) },
-                            shape = RoundedCornerShape(20.dp),
-                            colors = MaterialTheme.colorScheme.filterChipColors(),
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-            }
-            if (groups.isNotEmpty()) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    itemsIndexed(groups) { index, label ->
-                        FilterChip(
-                            selected = index == selectedGroup,
-                            onClick = {
-                                selectedGroup = index
-                                gridScope.launch { gridState.scrollToItem(index * groupCount) }
-                            },
-                            label = { Text(label) },
-                            shape = RoundedCornerShape(20.dp),
-                            colors = MaterialTheme.colorScheme.filterChipColors(),
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-            }
-            val maxNameLength = episodes.maxOfOrNull { it.name?.length ?: 0 } ?: 0
-            val gridColumnCount = when {
-                maxNameLength <= 4 -> if (slideFromEnd) 2 else 4
-                maxNameLength <= 12 -> 2
-                else -> 1
-            }
-            val gridModifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-            androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-                state = gridState,
-                columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(gridColumnCount),
-                modifier = gridModifier,
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    bottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding() + 16.dp,
-                ),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                gridItemsIndexed(episodes) { index, ep ->
-                    FilterChip(
-                        selected = index == playIndex,
-                        onClick = {
-                            vm.onEpisodeClick(index)
-                            dismissAnimated()
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(40.dp),
-                        label = {
-                            Text(
-                                text = ep.name ?: (index + 1).toString(),
-                                maxLines = 1,
-                                softWrap = false,
-                                textAlign = TextAlign.Center,
-                                fontSize = 13.sp,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.fillMaxWidth(),
+            // 芯片默认被撑到 48dp 触摸热区（可见只有 32/40dp），会凭空多出上下各 8dp 留白，
+            // 让「标题→第一行」「行→行」的视觉间距对不上。这里关掉热区补偿，行间距只由
+            // 每行统一的下边距 + 网格自身的 spacing 决定。
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                if (showQuality && qualityOptions.size > 1) {
+                    LazyRow(
+                        modifier = Modifier.padding(bottom = SheetChipRowBottom),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        itemsIndexed(qualityOptions) { index, option ->
+                            FilterChip(
+                                selected = index == qualitySelected,
+                                onClick = { vm.switchQuality(index) },
+                                label = { Text(option) },
+                                shape = RoundedCornerShape(20.dp),
+                                colors = MaterialTheme.colorScheme.filterChipColors(),
                             )
-                        },
-                        contentPadding = PaddingValues(horizontal = 6.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = MaterialTheme.colorScheme.filterChipColors(),
-                    )
+                        }
+                    }
+                }
+                if (groups.isNotEmpty()) {
+                    LazyRow(
+                        modifier = Modifier.padding(bottom = SheetChipRowBottom),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        itemsIndexed(groups) { index, label ->
+                            FilterChip(
+                                selected = index == selectedGroup,
+                                onClick = {
+                                    selectedGroup = index
+                                    gridScope.launch { gridState.scrollToItem(index * groupCount) }
+                                },
+                                label = { Text(label) },
+                                shape = RoundedCornerShape(20.dp),
+                                colors = MaterialTheme.colorScheme.filterChipColors(),
+                            )
+                        }
+                    }
+                }
+                val maxNameLength = episodes.maxOfOrNull { it.name?.length ?: 0 } ?: 0
+                val gridColumnCount = when {
+                    maxNameLength <= 4 -> if (slideFromEnd) 2 else 4
+                    maxNameLength <= 12 -> 2
+                    else -> 1
+                }
+                val gridModifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                    state = gridState,
+                    columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(gridColumnCount),
+                    modifier = gridModifier,
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        bottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding() + 16.dp,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    gridItemsIndexed(episodes) { index, ep ->
+                        FilterChip(
+                            selected = index == playIndex,
+                            onClick = {
+                                vm.onEpisodeClick(index)
+                                dismissAnimated()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(40.dp),
+                            label = {
+                                Text(
+                                    text = ep.name ?: (index + 1).toString(),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    textAlign = TextAlign.Center,
+                                    fontSize = 13.sp,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 6.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = MaterialTheme.colorScheme.filterChipColors(),
+                        )
+                    }
                 }
             }
         }

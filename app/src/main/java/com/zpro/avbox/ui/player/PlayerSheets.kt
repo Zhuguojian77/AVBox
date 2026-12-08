@@ -9,7 +9,6 @@ import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -28,11 +27,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -49,15 +47,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -65,6 +60,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Dp
 import android.content.res.Configuration
 import androidx.compose.ui.unit.dp
+import com.zpro.avbox.ui.components.SearchField
 import com.zpro.avbox.R
 import com.zpro.avbox.ui.components.AVBoxBottomSheet
 import kotlinx.coroutines.delay
@@ -84,7 +80,13 @@ internal val LocalPlayerSheetDismissThen = staticCompositionLocalOf<(action: () 
 @Composable
 internal fun PlayerDialog(
     onDismiss: () -> Unit,
+    title: String,
     opaque: Boolean = true,
+    /** 面板右侧的附加动作（重置 / 刷新等）；null 表示没有 */
+    actionText: String? = null,
+    onAction: () -> Unit = {},
+    /** 是否显示标题行左侧的取消按钮（有独立「取消」语义的面板才开） */
+    cancelEnabled: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val progress = remember { Animatable(0f) }
@@ -128,10 +130,17 @@ internal fun PlayerDialog(
     // 面板内容沿用纯色底（播放页视频抓不到采样层），遮罩压暗视频。
     AVBoxBottomSheet(
         onDismissRequest = dismissAnimated,
+        title = title,
         isScrollable = false,
         slideFromEnd = isLandscape(),
         opaque = opaque,
         modifier = if (isLandscape()) Modifier else Modifier.wrapContentHeight(),
+        cancelEnabled = cancelEnabled,
+        confirmEnabled = actionText != null,
+        confirmText = actionText ?: stringResource(R.string.common_confirm),
+        // 面板里的附带动作用完不关面板（重置 / 刷新），关面板由遮罩、返回键负责。
+        dismissOnConfirm = false,
+        onConfirm = onAction,
     ) {
         CompositionLocalProvider(
             LocalPlayerSheetDismiss provides dismissAnimated,
@@ -146,8 +155,6 @@ internal fun PlayerDialog(
 private fun isLandscape(): Boolean =
     LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-private val FocusStroke = 2.dp
-
 @Composable
 internal fun SheetPanel(
     width: Dp = Dp.Unspecified,
@@ -161,27 +168,17 @@ internal fun SheetPanel(
     // 内容层再画一次会出现"面板里套一个圆角卡片"的双层边缘。
     Column(
         modifier = modifier
-            .then(if (width == Dp.Unspecified) Modifier.fillMaxWidth() else Modifier.width(width)),
+            .then(if (width == Dp.Unspecified) Modifier.fillMaxWidth() else Modifier.width(width))
+            // 所有播放面板统一左右边距：面板内各弹窗不要再自己加横向 padding。
+            .padding(horizontal = playerDim(R.dimen.vs_30)),
     ) {
         content()
     }
 }
 
-@Composable
-internal fun SheetTitle(text: String) {
-    Text(
-        text = text,
-        color = MaterialTheme.colorScheme.onSurface,
-        fontSize = playerTextSize(R.dimen.ts_26),
-        fontWeight = FontWeight.Medium,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        textAlign = TextAlign.Center,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = playerDim(R.dimen.vs_30)),
-    )
-}
+/** 面板内小按钮的统一高度：选项、±、搜索结果、线路等所有胶囊按钮一致。 */
+internal val SheetButtonHeight: Dp
+    @Composable get() = playerDim(R.dimen.vs_60)
 
 @Composable
 internal fun SheetButton(
@@ -217,7 +214,7 @@ internal fun SheetButton(
             )
         }
         .padding(horizontal = contentPadding)
-        .height(playerDim(R.dimen.vs_40))
+        .height(SheetButtonHeight)
     Box(modifier = rowModifier, contentAlignment = Alignment.Center) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (iconRes != null) {
@@ -273,25 +270,6 @@ internal fun SheetTextAction(
 }
 
 @Composable
-internal fun SheetHeaderRow(
-    title: String,
-    modifier: Modifier = Modifier,
-    action: (@Composable () -> Unit)? = null,
-) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = playerDim(R.dimen.vs_30)),
-        contentAlignment = Alignment.Center,
-    ) {
-        SheetTitle(title)
-        if (action != null) {
-            Box(Modifier.align(Alignment.CenterEnd)) { action() }
-        }
-    }
-}
-
-@Composable
 internal fun SheetActionButton(
     text: String,
     onClick: () -> Unit,
@@ -322,7 +300,7 @@ internal fun SheetLabelRow(label: String, content: @Composable RowScope.() -> Un
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(vertical = playerDim(R.dimen.vs_5), horizontal = playerDim(R.dimen.vs_30)),
+            .padding(vertical = playerDim(R.dimen.vs_5)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -330,14 +308,14 @@ internal fun SheetLabelRow(label: String, content: @Composable RowScope.() -> Un
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = playerTextSize(R.dimen.ts_20),
             fontWeight = FontWeight.Medium,
-            textAlign = TextAlign.End,
-            modifier = Modifier.width(playerDim(R.dimen.vs_120)),
+            textAlign = TextAlign.Start,
+            modifier = Modifier.width(playerDim(R.dimen.vs_90)),
         )
         Row(
             Modifier
                 .weight(1f)
                 .padding(start = playerDim(R.dimen.vs_20))
-                .height(playerDim(R.dimen.vs_50)),
+                .height(SheetButtonHeight),
             verticalAlignment = Alignment.CenterVertically,
         ) { content() }
     }
@@ -370,7 +348,7 @@ internal fun SheetStepper(
     modifier: Modifier = Modifier,
 ) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        SheetButton("-", onClick = onMinus, modifier = Modifier.size(playerDim(R.dimen.vs_50)))
+        SheetButton("-", onClick = onMinus, modifier = Modifier.size(width = playerDim(R.dimen.vs_50), height = SheetButtonHeight))
         Text(
             text = valueText,
             color = MaterialTheme.colorScheme.onSurface,
@@ -379,74 +357,51 @@ internal fun SheetStepper(
             textAlign = TextAlign.Center,
             modifier = Modifier.weight(1f),
         )
-        SheetButton("+", onClick = onPlus, modifier = Modifier.size(playerDim(R.dimen.vs_50)))
+        SheetButton("+", onClick = onPlus, modifier = Modifier.size(width = playerDim(R.dimen.vs_50), height = SheetButtonHeight))
     }
 }
 
 @Composable
-internal fun SheetInput(
-    value: String,
-    onValueChange: (String) -> Unit,
+internal fun SheetSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onSearch: () -> Unit,
     hint: String,
     modifier: Modifier = Modifier,
-    onSubmit: (() -> Unit)? = null,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    Box(
-        modifier = modifier
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest, ItemShape)
-            .border(
-                if (focused) FocusStroke else 1.dp,
-                if (focused) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant
-                },
-                ItemShape,
-            )
-            .padding(horizontal = playerDim(R.dimen.vs_20), vertical = playerDim(R.dimen.vs_10)),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = true,
-            textStyle = TextStyle(
-                color = MaterialTheme.colorScheme.onSurface,
-                fontSize = playerTextSize(R.dimen.ts_26),
-                fontWeight = FontWeight.Medium,
-            ),
-            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { onSubmit?.invoke() }),
-            modifier = Modifier
-                .fillMaxWidth()
-                .onFocusChanged { focused = it.isFocused },
-            decorationBox = { inner ->
-                Box {
-                    if (value.isEmpty()) {
-                        Text(
-                            text = hint,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = playerTextSize(R.dimen.ts_26),
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                        )
-                    }
-                    inner()
-                }
-            },
-        )
-    }
+    // 与首页订阅源弹窗同一条搜索栏（SearchField），只把右侧换成本面板的搜索动作。
+    SearchField(
+        query = query,
+        onQueryChange = onQueryChange,
+        onSearch = onSearch,
+        hint = hint,
+        modifier = modifier.fillMaxWidth(),
+        trailing = {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clickable(onClick = onSearch),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Search,
+                    contentDescription = stringResource(R.string.common_search),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+    )
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SheetLoading(size: Dp, modifier: Modifier = Modifier) {
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(
+        ContainedLoadingIndicator(
             modifier = Modifier.size(size),
-            color = MaterialTheme.colorScheme.primary,
-            strokeWidth = playerDim(R.dimen.vs_2),
+            // 深色图标配浅色底：播放器面板是深色实色，默认容器色会把图标吞掉。
+            containerColor = MaterialTheme.colorScheme.surfaceBright,
+            indicatorColor = MaterialTheme.colorScheme.primary,
         )
     }
 }

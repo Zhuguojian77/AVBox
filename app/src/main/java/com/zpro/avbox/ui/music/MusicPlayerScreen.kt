@@ -221,6 +221,8 @@ fun MusicPlayerScreen(
                 title = stringResource(R.string.music_queue),
                 containerColor = MaterialTheme.colorScheme.surfaceContainer,
                 isScrollable = false,
+                cancelEnabled = false,
+                confirmEnabled = false,
             ) {
                 val queueListState = rememberLazyListState()
                 LaunchedEffect(Unit) {

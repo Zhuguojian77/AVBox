@@ -14,12 +14,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,9 +51,13 @@ fun ThemeColorPickerSheet(
     var hsv by remember { mutableStateOf(initialHsv.copyOf()) }
     val currentColor = remember(hsv) { android.graphics.Color.HSVToColor(hsv) }
 
-    AVBoxBottomSheet(onDismissRequest = onDismiss, title = title) {
-        val dismissAnimated = LocalSheetDismiss.current
-        var accepted by remember { mutableStateOf(false) }
+    AVBoxBottomSheet(
+        onDismissRequest = onDismiss,
+        title = title,
+        cancelText = stringResource(R.string.common_cancel),
+        confirmText = stringResource(R.string.common_confirm),
+        onConfirm = { onConfirm(currentColor) },
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -82,26 +83,6 @@ fun ThemeColorPickerSheet(
 
             ColorCompareRow(initialColor = initialColor, currentColor = currentColor)
             Spacer(Modifier.height(16.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(onClick = {
-                    if (!accepted) {
-                        accepted = true
-                        dismissAnimated()
-                    }
-                }) { Text(stringResource(R.string.common_cancel)) }
-                Spacer(Modifier.width(8.dp))
-                Button(onClick = {
-                    if (!accepted) {
-                        accepted = true
-                        onConfirm(currentColor)
-                        dismissAnimated()
-                    }
-                }) { Text(stringResource(R.string.common_confirm)) }
-            }
         }
     }
 }

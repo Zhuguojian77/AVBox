@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.zpro.avbox.R
 import com.zpro.avbox.ui.theme.cardContainer
@@ -48,7 +48,6 @@ fun FollowReminderSheet(
     onDismissRequest: () -> Unit,
     onSave: (days: Set<Int>, hour: Int) -> Unit,
 ) {
-    val dismissAnimated = LocalSheetDismiss.current
     var selectedDays by rememberSaveable { mutableStateOf(initialDays) }
     var selectedHour by rememberSaveable { mutableStateOf(initialHour) }
     var timeMenuOpen by rememberSaveable { mutableStateOf(false) }
@@ -63,21 +62,12 @@ fun FollowReminderSheet(
         onDismissRequest = onDismissRequest,
         title = stringResource(R.string.follow_reminder_title),
         modifier = Modifier.fillMaxHeight(ReminderSheetHeightFraction),
-        headerLeading = {
-            TextButton(onClick = { dismissAnimated() }) {
-                Text(stringResource(R.string.common_cancel))
-            }
-        },
-        headerTrailing = {
-            TextButton(onClick = {
-                onSave(selectedDays, selectedHour)
-                dismissAnimated()
-            }) {
-                Text(stringResource(R.string.follow_save_settings))
-            }
-        },
+        cancelText = stringResource(R.string.common_cancel),
+        confirmText = stringResource(R.string.common_save),
+        onConfirm = { onSave(selectedDays, selectedHour) },
     ) {
-        ReminderSectionTitle(titleRes = R.string.follow_update_day)
+        // 标题行已经贴住内容，第一段不再自带顶部留白
+        ReminderSectionTitle(titleRes = R.string.follow_update_day, topPadding = 0.dp)
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
@@ -187,14 +177,14 @@ fun FollowReminderSheet(
 }
 
 @Composable
-private fun ReminderSectionTitle(titleRes: Int) {
+private fun ReminderSectionTitle(titleRes: Int, topPadding: Dp = 16.dp) {
     Text(
         text = stringResource(titleRes),
         style = MaterialTheme.typography.titleMedium,
         color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, top = 16.dp),
+            .padding(start = 20.dp, end = 20.dp, top = topPadding),
     )
 }
 

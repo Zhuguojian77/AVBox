@@ -20,6 +20,7 @@
     <dimen name="vs_50">50mm</dimen>
     <dimen name="vs_60">60mm</dimen>
     <dimen name="vs_70">70mm</dimen>
+    <dimen name="vs_90">90mm</dimen>
     <dimen name="vs_120">120mm</dimen>
     <dimen name="vs_140">140mm</dimen>
     <dimen name="vs_200">200mm</dimen>

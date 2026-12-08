@@ -87,6 +87,14 @@ class KVKeySpecTest {
     }
 
     @Test
+    fun defaultSpeed_isRegisteredAsFloat() {
+        assertEquals(
+            TypeToken.get(java.lang.Float::class.java).type,
+            spec.typeOf(KVKeys.DEFAULT_SPEED),
+        )
+    }
+
+    @Test
     fun pictureParamKeys_areRegistered() {
         assertEquals(TypeToken.get(String::class.java).type, spec.typeOf(KVKeys.PICTURE_PRESET))
         assertEquals(TypeToken.get(java.lang.Float::class.java).type, spec.typeOf(KVKeys.PICTURE_SATURATION))

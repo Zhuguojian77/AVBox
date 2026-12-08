@@ -86,6 +86,9 @@
     <string name="danmu_lines">Danmaku Lines</string>
     <string name="danmu_lines_value">%1$d lines</string>
     <string name="danmu_alpha">Danmaku Opacity</string>
+    <string name="danmu_search_title">Danmaku Search</string>
+    <string name="subtitle_search_title">Subtitle Search</string>
+    <string name="cast_person_title">Cast Info</string>
     <string name="danmu_search_hint">Enter danmaku name</string>
     <string name="toast_input_empty">Input cannot be empty</string>
     <string name="toast_danmu_not_found">No matching danmaku found</string>
@@ -99,6 +102,7 @@
     <string name="home_all_categories">All Categories</string>
 
     <string name="search_settings">Search Settings</string>
+    <string name="home_site_settings_title">Home &amp; Sites</string>
     <string name="search_no_site">No search sites selected. Tick them in Search Settings on the Home page</string>
     <string name="search_history">Search History</string>
     <string name="search_history_clear">Clear search history</string>
@@ -510,6 +514,8 @@
     <string name="settings_danmu_switch">Danmaku Switch</string>
     <string name="settings_danmu_api">Danmaku API</string>
     <string name="settings_long_press_speed">Long-press Speed</string>
+    <string name="settings_default_speed">Default Speed</string>
+    <string name="settings_default_speed_subtitle">Used for titles without their own speed setting</string>
     <string name="settings_buffer_time">Buffer Time</string>
     <string name="settings_search_threads">Search Threads</string>
 

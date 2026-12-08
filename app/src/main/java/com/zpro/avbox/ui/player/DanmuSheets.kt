@@ -27,6 +27,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.zpro.avbox.R
+import com.zpro.avbox.ui.components.LoadState
+import com.zpro.avbox.ui.components.LoadStateBox
 import com.zpro.avbox.api.DanmakuApi
 import com.zpro.avbox.bean.DanmuSearchResult
 import com.zpro.avbox.player.state.DanmuSearchSheetState
@@ -38,33 +40,30 @@ private val DANMU_SPEEDS = listOf(2.4f, 1.8f, 1.5f, 1.0f)
 
 @Composable
 fun DanmuSettingSheet(sheet: DanmuSettingSheetState, onDismiss: () -> Unit) {
-    PlayerDialog(onDismiss = onDismiss) {
+    var colorIdx by remember { mutableIntStateOf(if (DanmuSettingsState.config.randomColor) 1 else 0) }
+    var speedIdx by remember {
+        mutableIntStateOf(DANMU_SPEEDS.indexOf(DanmuSettingsState.config.speed).coerceAtLeast(0))
+    }
+    var size by remember { mutableIntStateOf(Math.round(DanmuSettingsState.config.sizeScale * 10)) }
+    var line by remember { mutableIntStateOf(DanmuSettingsState.config.maxLine) }
+    var alpha by remember { mutableIntStateOf(Math.round(DanmuSettingsState.config.alpha * 100)) }
+    val resetAll: () -> Unit = {
+        sheet.onReset()
+        colorIdx = if (DanmuSettingsState.config.randomColor) 1 else 0
+        speedIdx = DANMU_SPEEDS.indexOf(DanmuSettingsState.config.speed).coerceAtLeast(0)
+        size = Math.round(DanmuSettingsState.config.sizeScale * 10)
+        line = DanmuSettingsState.config.maxLine
+        alpha = Math.round(DanmuSettingsState.config.alpha * 100)
+    }
+    PlayerDialog(
+        onDismiss = onDismiss,
+        title = stringResource(R.string.danmu_settings),
+        actionText = stringResource(R.string.theme_reset),
+        onAction = resetAll,
+        cancelEnabled = true,
+    ) {
         val dismissThen = LocalPlayerSheetDismissThen.current
         SheetPanel() {
-            var colorIdx by remember { mutableIntStateOf(if (DanmuSettingsState.config.randomColor) 1 else 0) }
-            var speedIdx by remember {
-                mutableIntStateOf(DANMU_SPEEDS.indexOf(DanmuSettingsState.config.speed).coerceAtLeast(0))
-            }
-            var size by remember { mutableIntStateOf(Math.round(DanmuSettingsState.config.sizeScale * 10)) }
-            var line by remember { mutableIntStateOf(DanmuSettingsState.config.maxLine) }
-            var alpha by remember { mutableIntStateOf(Math.round(DanmuSettingsState.config.alpha * 100)) }
-            Spacer(Modifier.height(playerDim(R.dimen.vs_24)))
-            SheetHeaderRow(title = stringResource(R.string.danmu_settings)) {
-                SheetTextAction(
-                    text = stringResource(R.string.theme_reset),
-                    padding = 0.dp,
-                    fontSizeRes = R.dimen.ts_22,
-                    onClick = {
-                        sheet.onReset()
-                        colorIdx = if (DanmuSettingsState.config.randomColor) 1 else 0
-                        speedIdx = DANMU_SPEEDS.indexOf(DanmuSettingsState.config.speed).coerceAtLeast(0)
-                        size = Math.round(DanmuSettingsState.config.sizeScale * 10)
-                        line = DanmuSettingsState.config.maxLine
-                        alpha = Math.round(DanmuSettingsState.config.alpha * 100)
-                    },
-                )
-            }
-            Spacer(Modifier.height(playerDim(R.dimen.vs_12)))
             val postSettings: (Boolean) -> Unit = { forColor ->
                 sheet.onSettingsApplied(forColor)
             }
@@ -208,36 +207,26 @@ fun DanmuSearchSheet(sheet: DanmuSearchSheetState, onDismiss: () -> Unit) {
         onDispose { DanmakuApi.cancel() }
     }
 
-    PlayerDialog(onDismiss = onDismiss) {
+    PlayerDialog(onDismiss = onDismiss, title = stringResource(R.string.danmu_search_title)) {
         val dismiss = LocalPlayerSheetDismiss.current
         SheetPanel(modifier = Modifier.height(playerDim(R.dimen.vs_480))) {
-                Spacer(Modifier.height(playerDim(R.dimen.vs_30)))
-                Row(
-                    Modifier
-                        .padding(horizontal = playerDim(R.dimen.vs_30))
-                        .height(playerDim(R.dimen.vs_50)),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SheetInput(
-                        value = word,
-                        onValueChange = { word = it },
-                        hint = stringResource(R.string.danmu_search_hint),
-                        modifier = Modifier.weight(1f),
-                        onSubmit = { search(word) },
-                    )
-                    Spacer(Modifier.width(playerDim(R.dimen.vs_5)))
-                    SheetButton(text = stringResource(R.string.common_search), onClick = { search(word) })
-                }
+                SheetSearchField(
+                    query = word,
+                    onQueryChange = { word = it },
+                    onSearch = { search(word) },
+                    hint = stringResource(R.string.danmu_search_hint),
+                )
                 Spacer(Modifier.height(playerDim(R.dimen.vs_10)))
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .padding(horizontal = playerDim(R.dimen.vs_30)),
-                ) {
-                    if (loading) {
-                        SheetLoading(size = playerDim(R.dimen.vs_50))
-                    } else {
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_5))) {
+                Box(Modifier.weight(1f)) {
+                    when {
+                        loading -> SheetLoading(size = playerDim(R.dimen.vs_70))
+                        results.isEmpty() -> LoadStateBox(
+                            state = LoadState.Empty,
+                            emptyText = stringResource(R.string.toast_danmu_not_found),
+                            errorText = "",
+                            retryText = "",
+                        )
+                        else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_5))) {
                             itemsIndexed(results) { _, item ->
                                 SheetButton(text = item.name, onClick = {
                                     loading = true
@@ -252,7 +241,7 @@ fun DanmuSearchSheet(sheet: DanmuSearchSheetState, onDismiss: () -> Unit) {
                                         dismiss()
                                         sheet.onLoad(danmu)
                                     }
-                                })
+                                }, contentPadding = playerDim(R.dimen.vs_10))
                             }
                         }
                     }

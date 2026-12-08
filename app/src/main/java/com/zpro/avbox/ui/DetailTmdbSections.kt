@@ -85,7 +85,7 @@ private fun TmdbCastBlock(vm: DetailViewModel, cast: List<TmdbCastMember>) {
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                .padding(start = 16.dp, end = 16.dp, bottom = 13.dp),
         ) {
             Text(
                 text = stringResource(R.string.detail_cast),
@@ -165,8 +165,11 @@ private fun rememberCastPerson(vm: DetailViewModel, id: Int): CastPersonState {
 private fun TmdbCastSheet(vm: DetailViewModel, member: TmdbCastMember, onDismiss: () -> Unit) {
     AVBoxBottomSheet(
         onDismissRequest = onDismiss,
+        title = stringResource(R.string.cast_person_title),
         isScrollable = false,
         modifier = Modifier.fillMaxHeight(CastSheetHeightFraction),
+        cancelEnabled = false,
+        confirmEnabled = false,
     ) {
         val state = rememberCastPerson(vm, member.id)
         val person = (state as? CastPersonState.Ready)?.person

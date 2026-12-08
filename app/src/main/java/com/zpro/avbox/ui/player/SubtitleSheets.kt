@@ -37,6 +37,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.stringResource
 import com.zpro.avbox.R
+import com.zpro.avbox.ui.components.LoadState
+import com.zpro.avbox.ui.components.LoadStateBox
 import com.zpro.avbox.bean.SourceSubtitle
 import com.zpro.avbox.player.state.SubtitleSearchSheetState
 import com.zpro.avbox.player.state.SubtitleSheetState
@@ -62,15 +64,14 @@ fun SubtitleSheet(sheet: SubtitleSheetState, onDismiss: () -> Unit) {
         mutableStateOf(if (d == 0) "0" else (d / 1000.0).toString())
     }
 
-    PlayerDialog(onDismiss = onDismiss) {
+    PlayerDialog(onDismiss = onDismiss, title = stringResource(R.string.player_menu_subtitle)) {
         val dismiss = LocalPlayerSheetDismiss.current
         val dismissThen = LocalPlayerSheetDismissThen.current
         SheetPanel() {
                 Column(
                     Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .width(playerDim(R.dimen.vs_480))
-                        .padding(vertical = playerDim(R.dimen.vs_30)),
+                        .fillMaxWidth()
+                        .padding(bottom = playerDim(R.dimen.vs_30)),
                 ) {
                     if (sheet.hasInternal) {
                         SheetButton(stringResource(R.string.subtitle_builtin), onClick = {
@@ -335,36 +336,26 @@ fun SubtitleSearchSheet(sheet: SubtitleSearchSheetState, onDismiss: () -> Unit) 
             }
     }
 
-    PlayerDialog(onDismiss = onDismiss) {
+    PlayerDialog(onDismiss = onDismiss, title = stringResource(R.string.subtitle_search_title)) {
         val dismiss = LocalPlayerSheetDismiss.current
         SheetPanel(modifier = Modifier.height(playerDim(R.dimen.vs_480))) {
-                Spacer(Modifier.height(playerDim(R.dimen.vs_30)))
-                Row(
-                    Modifier
-                        .padding(horizontal = playerDim(R.dimen.vs_30))
-                        .height(playerDim(R.dimen.vs_50)),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SheetInput(
-                        value = word,
-                        onValueChange = { word = it },
-                        hint = stringResource(R.string.subtitle_search_hint),
-                        modifier = Modifier.weight(1f),
-                        onSubmit = { search(word) },
-                    )
-                    Spacer(Modifier.width(playerDim(R.dimen.vs_5)))
-                    SheetButton(text = stringResource(R.string.common_search), onClick = { search(word) })
-                }
+                SheetSearchField(
+                    query = word,
+                    onQueryChange = { word = it },
+                    onSearch = { search(word) },
+                    hint = stringResource(R.string.subtitle_search_hint),
+                )
                 Spacer(Modifier.height(playerDim(R.dimen.vs_10)))
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .padding(horizontal = playerDim(R.dimen.vs_30)),
-                ) {
-                    if (loading) {
-                        SheetLoading(size = playerDim(R.dimen.vs_50))
-                    } else {
-                        LazyColumn(
+                Box(Modifier.weight(1f)) {
+                    when {
+                        loading -> SheetLoading(size = playerDim(R.dimen.vs_70))
+                        items.isEmpty() -> LoadStateBox(
+                            state = LoadState.Empty,
+                            emptyText = stringResource(R.string.toast_subtitle_not_found),
+                            errorText = "",
+                            retryText = "",
+                        )
+                        else -> LazyColumn(
                             state = listState,
                             verticalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_5)),
                         ) {
@@ -387,6 +378,7 @@ fun SubtitleSearchSheet(sheet: SubtitleSearchSheetState, onDismiss: () -> Unit) 
                                             dismiss()
                                         }
                                     },
+                                    contentPadding = playerDim(R.dimen.vs_10),
                                 )
                             }
                         }

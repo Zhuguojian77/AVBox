@@ -474,6 +474,8 @@ fun HomePage(
             title = stringResource(R.string.home_subscription_source),
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
             isScrollable = false,
+            cancelEnabled = false,
+            confirmEnabled = false,
         ) {
             val dismissAnimated = LocalSheetDismiss.current
             val keyboard = LocalSoftwareKeyboardController.current

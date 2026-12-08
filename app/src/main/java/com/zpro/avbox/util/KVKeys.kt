@@ -26,6 +26,8 @@ object KVKeys {
     const val PLAY_TYPE = "play_type"
     const val PLAY_RENDER = "play_render"
     const val PLAY_SCALE = "play_scale"
+    const val DEFAULT_SPEED = "default_speed"
+    const val DEFAULT_SPEED_DEFAULT = 1.0f
     const val PLAY_TUNNEL = "play_tunnel"
     const val PLAY_PREFER_AAC = "play_prefer_aac"
     const val KERNEL_PREWARM = "kernel_prewarm"

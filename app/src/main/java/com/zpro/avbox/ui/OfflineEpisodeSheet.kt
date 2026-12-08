@@ -61,6 +61,8 @@ internal fun OfflineEpisodeSheet(
         title = stringResource(R.string.detail_episodes),
         isScrollable = false,
         slideFromEnd = slideFromEnd,
+        cancelEnabled = false,
+        confirmEnabled = false,
         // 播放页：面板叠在视频上，Compose 采样层拿不到视频像素，用不透明底色
         opaque = true,
         modifier = if (slideFromEnd) {

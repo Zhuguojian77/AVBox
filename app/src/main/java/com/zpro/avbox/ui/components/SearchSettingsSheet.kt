@@ -35,16 +35,17 @@ fun SearchSettingsSheet(
 
     AVBoxBottomSheet(
         onDismissRequest = onDismiss,
-        // 弹窗内已有「海报样式」等分组，顶部再放「搜索设置」标题重复，这里去掉。
-        title = null,
+        title = stringResource(R.string.home_site_settings_title),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.heightIn(max = maxSheetHeight),
+        cancelEnabled = false,
+        confirmEnabled = false,
         headerContent = {
             Text(
                 text = stringResource(R.string.search_home_poster),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp),
             )
             CapsuleSegmentedButton(
                 options = listOf(
@@ -70,7 +71,7 @@ fun SearchSettingsSheet(
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {

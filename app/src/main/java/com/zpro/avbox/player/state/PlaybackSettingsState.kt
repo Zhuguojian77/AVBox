@@ -26,6 +26,7 @@ data class PlaybackSettingsConfig(
     val anime4kEnabled: Boolean,
     val anime4kDeblur: Boolean,
     val subtitleTextStyle: Int,
+    val defaultSpeed: Float,
 )
 
 object PlaybackSettingsState {
@@ -53,6 +54,7 @@ object PlaybackSettingsState {
         anime4kEnabled = KV.get(KVKeys.ANIME4K_ENABLED, false),
         anime4kDeblur = KV.get(KVKeys.ANIME4K_DEBLUR, false),
         subtitleTextStyle = KV.get(KVKeys.SUBTITLE_TEXT_STYLE, 0),
+        defaultSpeed = KV.get(KVKeys.DEFAULT_SPEED, KVKeys.DEFAULT_SPEED_DEFAULT),
     )
 
     var playType: Int
@@ -179,6 +181,14 @@ object PlaybackSettingsState {
         set(value) {
             KV.put(KVKeys.SUBTITLE_TEXT_STYLE, value)
             current = current.copy(subtitleTextStyle = value)
+        }
+
+    /** 全局默认倍速：没有单独设置过倍速的剧集一律用它起播。 */
+    var defaultSpeed: Float
+        get() = current.defaultSpeed
+        set(value) {
+            KV.put(KVKeys.DEFAULT_SPEED, value)
+            current = current.copy(defaultSpeed = value)
         }
 
     fun reloadSubtitleTextStyle() {

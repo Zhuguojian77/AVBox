@@ -180,6 +180,39 @@ class VideoGestureLayerWiringTest {
             r.calls.none { it == "singleTap" },
         )
     }
+
+    @Test
+    fun sessionSizeFollowsHostResize() {
+        val r = Recorder()
+        val handler = VideoGestureHandler(r)
+        var seenWidth = -1
+        val sideState = androidx.compose.runtime.mutableStateOf(200.dp)
+        rule.setContent {
+            Box(
+                Modifier
+                    .size(sideState.value)
+                    .testTag("resizing")
+                    .videoGestureLayer(
+                        handler = handler,
+                        sessionProvider = { sz, _ ->
+                            seenWidth = sz.width
+                            alwaysClaim()(sz, 0f)
+                        },
+                        onTapPending = { handler.markSingleTapConfirmed() },
+                    ),
+            )
+        }
+        rule.waitForIdle()
+        rule.runOnUiThread { sideState.value = 400.dp }
+        rule.waitForIdle()
+        rule.onNodeWithTag("resizing").performTouchInput {
+            down(center)
+            up()
+        }
+        rule.waitForIdle()
+        assertTrue("改尺寸后手势层应拿到非零尺寸，实际宽度=$seenWidth", seenWidth > 0)
+    }
+
     @Test
     fun horizontalDragPreviewsAndCommits() {
         val r = Recorder()

@@ -587,6 +587,8 @@ private fun EpgSheet(
         isScrollable = false,
         // 横屏与播放页一致：面板从右侧滑出，宽度由 BottomSheet 的侧滑档统一给出。
         slideFromEnd = isLandscape(),
+        cancelEnabled = false,
+        confirmEnabled = false,
     ) {
         val dismissAnimated = LocalSheetDismiss.current
         val epgList = epg.epgList
@@ -672,6 +674,8 @@ private fun SettingsSheet(
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         isScrollable = false,
         slideFromEnd = isLandscape(),
+        cancelEnabled = false,
+        confirmEnabled = false,
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),

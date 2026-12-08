@@ -70,6 +70,7 @@ class KVKeySpec : KVDecoder.TypeRegistry {
             register(KVKeys.PLAY_TYPE, 0)
             register(KVKeys.PLAY_RENDER, 0)
             register(KVKeys.PLAY_SCALE, 0)
+            register(KVKeys.DEFAULT_SPEED, 0f)
             register(KVKeys.LIVE_PLAY_SCALE, 0)
             register(KVKeys.DOH_URL, 0)
             register(KVKeys.HISTORY_NUM, 0)

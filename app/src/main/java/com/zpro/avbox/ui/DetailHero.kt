@@ -2,6 +2,7 @@ package com.zpro.avbox.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
@@ -153,12 +154,20 @@ private val HeroContentTopPadding = 10.dp
 
 private val HeroContentBottomPadding = 2.dp
 
-private val HeroLogoBottomPadding = 16.dp
+/** 标题与下方信息行之间要留出的可见间距。 */
+private val HeroTitleBottomGap = 16.dp
 
 private val HeroPlayCapsuleHeight = 52.dp
 
 /** 信息层整体上移半个播放胶囊高度，让文字区更多地压在海报渐隐区上。 */
 private val HeroInfoLayerLift = HeroPlayCapsuleHeight / 2
+
+/**
+ * 标题底边留白。信息层整体上移了 [HeroInfoLayerLift] 且自身还有 [HeroContentTopPadding]，
+ * 原先 16dp 会被吃掉、标题几乎贴住首行文字；这里补足，让标题真正上移并留出
+ * [HeroTitleBottomGap] 的间距。
+ */
+private val HeroLogoBottomPadding = HeroTitleBottomGap + HeroInfoLayerLift - HeroContentTopPadding
 
 /**
  * 上移信息层，同时把它的布局高度扣掉同样的量。
@@ -206,7 +215,11 @@ private val DetailSourcePillMaxTextWidth = 96.dp
 /** 玻璃药丸形状：连续胶囊，与顶部按钮同一族。 */
 private val ContinuousCapsule = RoundedCornerShape(percent = 50)
 
-private val HeroLogoHeight = 84.dp
+/**
+ * TMDB 标题图形的高度。部分 logo 是多行排版，84dp 会被压得很小，
+ * 这里加到 126dp（+50%），由 `ContentScale.Fit` 等比缩放在框内。
+ */
+private val HeroLogoHeight = 126.dp
 
 private val HeroRatingIconSize = 14.dp
 
@@ -279,20 +292,19 @@ internal fun DetailHero(
         .split(TypeSeparators)
         .map { it.trim() }
         .filter { it.isNotEmpty() }
-        .joinToString(MetaSeparator)
+    // 站点分类不再拼在「地区」后面，改到下面第二行（见 genresText 的回落）。
     val metaTail = listOfNotNull(
         note?.trim().orEmpty().takeIf { it.isNotEmpty() && !isRatingNote(it) },
         year.takeIf { it > 0 }?.toString(),
         area?.takeIf { it.isNotBlank() },
-        types.takeIf { it.isNotEmpty() },
     ).joinToString(MetaSeparator)
     val descriptionText = detail?.overview?.takeIf { it.isNotBlank() }
         ?: description?.takeIf { it.isNotBlank() }
-    // 分类（TMDB genres）从页面底部的 chips 分区移到 Hero 内，播放按钮上方单独一行文字。
-    val genresText = detail?.genres.orEmpty()
+    // 分类行：TMDB genres 优先；未配置/未命中 TMDB 时回落站点自带的 type 分类。
+    val tmdbGenres = detail?.genres.orEmpty()
         .map { it.trim() }
         .filter { it.isNotEmpty() }
-        .joinToString(GenreSeparator)
+    val genresText = (if (tmdbGenres.isNotEmpty()) tmdbGenres else types).joinToString(GenreSeparator)
     var descriptionExpanded by rememberSaveable(title) { mutableStateOf(false) }
     val configuration = LocalConfiguration.current
     val imageHeight = (configuration.screenHeightDp * HERO_IMAGE_HEIGHT_RATIO)
@@ -349,7 +361,7 @@ internal fun DetailHero(
                     captionColor = captionColor,
                     flat = true,
                     modifier = Modifier
-                        .padding(top = HeroContentTopPadding)
+                        .padding(top = HeroInfoLayerLift + HeroTitleBottomGap)
                         .liftInfoLayer(HeroInfoLayerLift),
                 )
             }
@@ -644,8 +656,8 @@ private fun DetailHeroInfoBlock(
 private fun DetailHeroGenresLine(text: String, color: Color) {
     Text(
         text = text,
-        // 与上方属性行同一套字重/字号/颜色，不使用简介的半透明弱化。
-        style = MaterialTheme.typography.titleMedium,
+        // 与上方属性行同一套字重/颜色（字号比原来降一档），不使用简介的半透明弱化。
+        style = MaterialTheme.typography.titleSmall,
         fontWeight = FontWeight.Medium,
         color = color,
         textAlign = TextAlign.Center,
@@ -804,7 +816,7 @@ private fun DetailHeroRatingLine(rating: String?, tail: String, color: Color) {
             )
             Text(
                 text = rating,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Medium,
                 color = color,
                 maxLines = 1,
@@ -814,7 +826,7 @@ private fun DetailHeroRatingLine(rating: String?, tail: String, color: Color) {
         if (tail.isNotEmpty()) {
             Text(
                 text = if (rating != null) MetaSeparator + tail else tail,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Medium,
                 color = color,
                 maxLines = 1,

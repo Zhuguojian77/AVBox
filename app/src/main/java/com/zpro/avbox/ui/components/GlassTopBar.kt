@@ -103,6 +103,59 @@ fun Modifier.glassSurface(
 ): Modifier = glassSurface(emptyBackdrop(), shape, fallbackColor, pressEffect)
 
 /**
+ * 弹窗标题行按钮底：沿用首页右上角按钮那套液态玻璃的**模糊 + 高光边框 + 阴影 + 按压形变**，
+ * 但去掉了 `lens` 折射 —— 折射会把弹窗背后的内容整块挪位，小胶囊上看起来像「模糊的位置不对」。
+ *
+ * 弹窗嵌在采样层之外（见 `LocalDialogBackdrop` 注释），所以不能复用 [glassTopBarSurface]
+ * （那层由顶栏提供，弹窗里为 null）。以下情况只画底色 + 边框 + 阴影、不做模糊：
+ * - 播放页实色面板（`opaque`）与 `LivePlayActivity` 关掉了 `LocalDialogBlurEnabled`；
+ * - 没有可用的弹窗采样层；
+ * - 用户在主题里关掉了液态玻璃控件。
+ */
+@Composable
+internal fun Modifier.dialogGlassButtonSurface(
+    shape: Shape,
+    fallbackColor: Color,
+): Modifier {
+    val glassConfig = LiquidGlassState.config
+    if (!glassConfig.controlsEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        return this.clip(shape).background(fallbackColor)
+    }
+    val dialogConfig = DialogGlassState.config
+    val density = LocalDensity.current
+    val blurPx = with(density) { dialogConfig.blurDp.dp.toPx() }
+    val blurEnabled = LocalDialogBlurEnabled.current &&
+        LocalDialogBackdrop.current != null &&
+        blurPx > 0f
+    // 空 backdrop 也会画出底色/高光/阴影，只是没有可模糊的像素。
+    val backdrop: Backdrop = if (blurEnabled) requireNotNull(LocalDialogBackdrop.current) else emptyBackdrop()
+    val containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(
+        // 与弹窗面同色同透明度：按钮叠在磨砂面板上时只多一层模糊 + 边框/阴影，
+        // 不会出现「一块更透的矩形」。
+        alpha = dialogConfig.containerAlpha,
+    )
+    val isLightTheme = !isSystemInDarkTheme()
+    val animationScope = rememberCoroutineScope()
+    val interactiveHighlight = remember(animationScope) { InteractiveHighlight(animationScope) }
+    return this.drawBackdrop(
+        backdrop = backdrop,
+        shape = { shape },
+        effects = { if (blurEnabled) blur(blurPx) },
+        highlight = { Highlight.Default },
+        shadow = {
+            Shadow(
+                radius = 8.dp,
+                color = Color.Black.copy(if (isLightTheme) 0.1f else 0.2f),
+            )
+        },
+        layerBlock = pressGrowthLayerBlock(interactiveHighlight),
+        onDrawSurface = { drawRect(containerColor) },
+    )
+        .then(interactiveHighlight.modifier)
+        .then(interactiveHighlight.gestureModifier)
+}
+
+/**
  * 普通磨砂模糊：**只做高斯模糊 + 半透明底色**，不含液态玻璃的折射、高光、阴影与按压形变。
  *
  * 用于从底部弹出的面板（下载选集 / 追更设置 / 订阅源）：要的是「背后内容糊掉」，

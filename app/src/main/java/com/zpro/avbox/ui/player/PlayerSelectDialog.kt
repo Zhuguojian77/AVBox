@@ -17,16 +17,11 @@ fun PlayerSelectDialog(
     dialogState: SelectDialogState,
     onDismiss: () -> Unit,
 ) {
-    PlayerDialog(onDismiss = onDismiss) {
+    PlayerDialog(onDismiss = onDismiss, title = dialogState.tip) {
         val dismiss = LocalPlayerSheetDismiss.current
         SheetPanel() {
-            Spacer(Modifier.height(playerDim(R.dimen.vs_20)))
-            SheetTitle(dialogState.tip)
-            Spacer(Modifier.height(playerDim(R.dimen.vs_10)))
             LazyColumn(
-                Modifier
-                    .padding(horizontal = playerDim(R.dimen.vs_30))
-                    .heightIn(max = playerDim(R.dimen.vs_410)),
+                Modifier.heightIn(max = playerDim(R.dimen.vs_410)),
                 verticalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_10)),
             ) {
                 items(dialogState.items.size) { index ->

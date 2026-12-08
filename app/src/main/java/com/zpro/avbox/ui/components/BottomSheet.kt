@@ -16,12 +16,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -56,15 +57,18 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.draw.clip
+import com.zpro.avbox.R
 import com.zpro.avbox.ui.theme.ContinuousDialog
 import com.zpro.avbox.ui.theme.ContinuousSheetStart
 import com.zpro.avbox.ui.theme.ContinuousSheetTop
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.capsule.ContinuousCapsule
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -85,9 +89,20 @@ fun AVBoxBottomSheet(
      * 硬件合成层），Compose 采样层抓不到它的像素，磨砂只会退化成半透明盖板。
      */
     opaque: Boolean = false,
-    /** 标题左右两侧的动作槽（左侧取消 / 右侧确认），与标题同一行 */
-    headerLeading: (@Composable () -> Unit)? = null,
-    headerTrailing: (@Composable () -> Unit)? = null,
+    /** 标题行左侧按钮文字（显隐由 [cancelEnabled] 控制） */
+    cancelText: String = stringResource(R.string.common_cancel),
+    /** 标题行右侧按钮文字（显隐由 [confirmEnabled] 控制） */
+    confirmText: String = stringResource(R.string.common_confirm),
+    /** false ⇒ 不渲染取消按钮（不是置灰）；默认显示 */
+    cancelEnabled: Boolean = true,
+    /** false ⇒ 不渲染确认按钮；默认显示 */
+    confirmEnabled: Boolean = true,
+    /** 点击取消后是否由标题行自己关掉弹窗；false 时只回调 [onCancel] */
+    dismissOnCancel: Boolean = true,
+    /** 点击确认后是否由标题行自己关掉弹窗；false 时只回调 [onConfirm] */
+    dismissOnConfirm: Boolean = true,
+    onCancel: () -> Unit = {},
+    onConfirm: () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) = OverlayRequest(
     onDismissRequest = onDismissRequest,
@@ -98,8 +113,14 @@ fun AVBoxBottomSheet(
     headerContent = headerContent,
     variant = if (slideFromEnd) SheetVariant.END else SheetVariant.BOTTOM,
     opaque = opaque,
-    headerLeading = headerLeading,
-    headerTrailing = headerTrailing,
+    cancelText = cancelText,
+    confirmText = confirmText,
+    cancelEnabled = cancelEnabled,
+    confirmEnabled = confirmEnabled,
+    dismissOnCancel = dismissOnCancel,
+    dismissOnConfirm = dismissOnConfirm,
+    onCancel = onCancel,
+    onConfirm = onConfirm,
     content = content,
 )
 
@@ -114,8 +135,14 @@ internal fun OverlayRequest(
     variant: SheetVariant = SheetVariant.BOTTOM,
     dismissible: Boolean = true,
     opaque: Boolean = false,
-    headerLeading: (@Composable () -> Unit)? = null,
-    headerTrailing: (@Composable () -> Unit)? = null,
+    cancelText: String = stringResource(R.string.common_cancel),
+    confirmText: String = stringResource(R.string.common_confirm),
+    cancelEnabled: Boolean = true,
+    confirmEnabled: Boolean = true,
+    dismissOnCancel: Boolean = true,
+    dismissOnConfirm: Boolean = true,
+    onCancel: () -> Unit = {},
+    onConfirm: () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val host = LocalSheetHost.current
@@ -130,8 +157,14 @@ internal fun OverlayRequest(
             variant = variant,
             dismissible = dismissible,
             opaque = opaque,
-            headerLeading = headerLeading,
-            headerTrailing = headerTrailing,
+            cancelText = cancelText,
+            confirmText = confirmText,
+            cancelEnabled = cancelEnabled,
+            confirmEnabled = confirmEnabled,
+            dismissOnCancel = dismissOnCancel,
+            dismissOnConfirm = dismissOnConfirm,
+            onCancel = onCancel,
+            onConfirm = onConfirm,
             content = content,
         )
     } else {
@@ -139,8 +172,25 @@ internal fun OverlayRequest(
         SideEffect {
             host.submit(
                 SheetRequest(
-                    id, onDismissRequest, modifier, title, containerColor, isScrollable, headerContent, variant,
-                    dismissible, opaque, headerLeading, headerTrailing, content,
+                    id = id,
+                    onDismissRequest = onDismissRequest,
+                    modifier = modifier,
+                    title = title,
+                    containerColor = containerColor,
+                    isScrollable = isScrollable,
+                    headerContent = headerContent,
+                    variant = variant,
+                    dismissible = dismissible,
+                    opaque = opaque,
+                    cancelText = cancelText,
+                    confirmText = confirmText,
+                    cancelEnabled = cancelEnabled,
+                    confirmEnabled = confirmEnabled,
+                    dismissOnCancel = dismissOnCancel,
+                    dismissOnConfirm = dismissOnConfirm,
+                    onCancel = onCancel,
+                    onConfirm = onConfirm,
+                    content = content,
                 ),
             )
         }
@@ -165,6 +215,9 @@ fun AVBoxOptionSheet(
         title = title,
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         modifier = modifier,
+        // 纯选项列表：选中即关闭，不需要标题行按钮。
+        cancelEnabled = false,
+        confirmEnabled = false,
     ) {
         val dismissAnimated = LocalSheetDismiss.current
         var accepted by remember { mutableStateOf(false) }
@@ -233,8 +286,14 @@ internal class SheetRequest(
     val variant: SheetVariant,
     val dismissible: Boolean,
     val opaque: Boolean,
-    val headerLeading: (@Composable () -> Unit)?,
-    val headerTrailing: (@Composable () -> Unit)?,
+    val cancelText: String,
+    val confirmText: String,
+    val cancelEnabled: Boolean,
+    val confirmEnabled: Boolean,
+    val dismissOnCancel: Boolean,
+    val dismissOnConfirm: Boolean,
+    val onCancel: () -> Unit,
+    val onConfirm: () -> Unit,
     val content: @Composable ColumnScope.() -> Unit,
 )
 
@@ -256,6 +315,12 @@ val LocalSheetHost = staticCompositionLocalOf<SheetHostState?> { null }
 
 val LocalSheetDismiss = staticCompositionLocalOf<() -> Unit> { {} }
 
+/**
+ * 收起动画播完后执行一个附加动作。
+ *
+ * 弹窗关闭由这里负责（会回调 `onDismissRequest`），附加动作只做业务收尾 ——
+ * 调用方不需要、也不该再手动关弹窗。
+ */
 val LocalSheetDismissThen = staticCompositionLocalOf<(action: () -> Unit) -> Unit> { { it() } }
 
 /**
@@ -289,8 +354,14 @@ fun SheetHost(state: SheetHostState) {
                 variant = req.variant,
                 dismissible = req.dismissible,
                 opaque = req.opaque,
-                headerLeading = req.headerLeading,
-                headerTrailing = req.headerTrailing,
+                cancelText = req.cancelText,
+                confirmText = req.confirmText,
+                cancelEnabled = req.cancelEnabled,
+                confirmEnabled = req.confirmEnabled,
+                dismissOnCancel = req.dismissOnCancel,
+                dismissOnConfirm = req.dismissOnConfirm,
+                onCancel = req.onCancel,
+                onConfirm = req.onConfirm,
                 content = req.content,
             )
         }
@@ -333,8 +404,14 @@ private fun SheetOverlay(
     variant: SheetVariant = SheetVariant.BOTTOM,
     dismissible: Boolean = true,
     opaque: Boolean = false,
-    headerLeading: (@Composable () -> Unit)? = null,
-    headerTrailing: (@Composable () -> Unit)? = null,
+    cancelText: String = stringResource(R.string.common_cancel),
+    confirmText: String = stringResource(R.string.common_confirm),
+    cancelEnabled: Boolean = true,
+    confirmEnabled: Boolean = true,
+    dismissOnCancel: Boolean = true,
+    dismissOnConfirm: Boolean = true,
+    onCancel: () -> Unit = {},
+    onConfirm: () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -365,12 +442,11 @@ private fun SheetOverlay(
         keyboard?.hide()
         scope.launch {
             collapse.animateTo(1f, tween(durationMs))
-            if (after == null) {
-                plainDismissPending = false
-                onDismissRequest()
-            } else {
-                after()
-            }
+            // 收尾一律由弹窗自己通知关闭：`after` 只是额外动作，不负责关弹窗。
+            // 否则调用方没在回调里翻状态时，遮罩会留在屏幕上吃掉所有触摸（页面「卡死」）。
+            plainDismissPending = false
+            onDismissRequest()
+            after?.invoke()
         }
     }
 
@@ -401,8 +477,14 @@ private fun SheetOverlay(
         isScrollable = isScrollable,
         opaque = opaque,
         headerContent = headerContent,
-        headerLeading = headerLeading,
-        headerTrailing = headerTrailing,
+        cancelText = cancelText,
+        confirmText = confirmText,
+        cancelEnabled = cancelEnabled,
+        confirmEnabled = confirmEnabled,
+        dismissOnCancel = dismissOnCancel,
+        dismissOnConfirm = dismissOnConfirm,
+        onCancel = onCancel,
+        onConfirm = onConfirm,
         content = content,
     )
 }
@@ -424,8 +506,14 @@ private fun SheetSurface(
     isScrollable: Boolean = true,
     opaque: Boolean = false,
     headerContent: (@Composable () -> Unit)? = null,
-    headerLeading: (@Composable () -> Unit)? = null,
-    headerTrailing: (@Composable () -> Unit)? = null,
+    cancelText: String = stringResource(R.string.common_cancel),
+    confirmText: String = stringResource(R.string.common_confirm),
+    cancelEnabled: Boolean = true,
+    confirmEnabled: Boolean = true,
+    dismissOnCancel: Boolean = true,
+    dismissOnConfirm: Boolean = true,
+    onCancel: () -> Unit = {},
+    onConfirm: () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val centered = variant == SheetVariant.CENTER
@@ -560,6 +648,9 @@ private fun SheetSurface(
                 CompositionLocalProvider(
                     LocalSheetDismiss provides { dismiss() },
                     LocalSheetDismissThen provides { action -> dismissThen(action) },
+                    // 播放页的实色面板叠在视频上，采样层抓不到视频像素：面板内的玻璃按钮
+                    // 只保留边框与阴影，不做模糊。
+                    LocalDialogBlurEnabled provides (LocalDialogBlurEnabled.current && !opaque),
                 ) {
                     Column(
                         modifier = if (centered || fromEnd) Modifier else Modifier.imePadding(),
@@ -585,52 +676,45 @@ private fun SheetSurface(
                                 ),
                             ) {
                                 if (!fromEnd) {
-                                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                        BottomSheetDefaults.DragHandle()
-                                    }
-                                }
-                                headerContent?.invoke()
-                                val titleHasActions = headerLeading != null || headerTrailing != null
-                                if (titleHasActions) {
-                                    Row(
+                                    // 手绘把手（不用 BottomSheetDefaults.DragHandle）：默认实现自带
+                                    // 22dp 竖直留白，会把标题行顶得很低；这里留白完全由下面两个常量控制。
+                                    Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
+                                            .padding(
+                                                top = SheetHandleTopPadding,
+                                                bottom = SheetHandleBottomPadding,
+                                            ),
+                                        contentAlignment = Alignment.Center,
                                     ) {
-                                        Box(contentAlignment = Alignment.CenterStart) {
-                                            headerLeading?.invoke()
-                                        }
-                                        title?.let {
-                                            Text(
-                                                text = it,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .padding(horizontal = 8.dp),
-                                            )
-                                        } ?: Spacer(modifier = Modifier.weight(1f))
-                                        Box(contentAlignment = Alignment.CenterEnd) {
-                                            headerTrailing?.invoke()
-                                        }
-                                    }
-                                } else {
-                                    title?.let {
-                                        Text(
-                                            text = it,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = if (fromEnd) {
-                                                Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
-                                            } else {
-                                                Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                                            },
+                                        Box(
+                                            modifier = Modifier
+                                                .size(width = SheetHandleWidth, height = SheetHandleHeight)
+                                                .clip(ContinuousCapsule)
+                                                .background(
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                        .copy(alpha = SheetHandleAlpha),
+                                                ),
                                         )
                                     }
                                 }
+                                if (title != null || cancelEnabled || confirmEnabled) {
+                                    SheetTitleRow(
+                                        title = title,
+                                        cancelText = cancelText,
+                                        confirmText = confirmText,
+                                        cancelEnabled = cancelEnabled,
+                                        confirmEnabled = confirmEnabled,
+                                        fromEnd = fromEnd,
+                                        onCancel = {
+                                            if (dismissOnCancel) dismissThen { onCancel() } else onCancel()
+                                        },
+                                        onConfirm = {
+                                            if (dismissOnConfirm) dismissThen { onConfirm() } else onConfirm()
+                                        },
+                                    )
+                                }
+                                headerContent?.invoke()
                             }
                         }
                         if (isScrollable) {
@@ -647,6 +731,116 @@ private fun SheetSurface(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SheetTitleRow(
+    title: String?,
+    cancelText: String,
+    confirmText: String,
+    cancelEnabled: Boolean,
+    confirmEnabled: Boolean,
+    fromEnd: Boolean,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            // 下弹面板的上间距由把手的下留白给出，这里只处理侧滑（无把手）的情况。
+            .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = if (fromEnd) SheetTitleRowTopEnd else SheetTitleRowTopBottom,
+                bottom = SheetTitleRowBottom,
+            ),
+    ) {
+        if (title != null) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                // 标题铺满整行居中，两侧按钮浮在两端：只显示一个按钮时标题也不会被挤偏。
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .fillMaxWidth()
+                    .padding(horizontal = SheetTitleSideInset),
+            )
+        }
+        if (cancelEnabled) {
+            Box(modifier = Modifier.align(Alignment.CenterStart)) {
+                SheetHeaderButton(text = cancelText, onClick = onCancel)
+            }
+        }
+        if (confirmEnabled) {
+            Box(modifier = Modifier.align(Alignment.CenterEnd)) {
+                SheetHeaderButton(text = confirmText, onClick = onConfirm, emphasized = true)
+            }
+        }
+    }
+}
+
+/** 标题两端要给按钮让出的宽度（要容得下「下载 12 集」这类较长的确认文案）。 */
+private val SheetTitleSideInset = 96.dp
+
+/** 标题行按钮高度（行高本身自动，由标题或按钮撑开）。 */
+private val SheetHeaderButtonHeight = 38.dp
+
+/** 侧滑面板没有拖拽把手，标题行自己留出与圆角匹配的上间距。 */
+private val SheetTitleRowTopEnd = 20.dp
+
+/** 下弹面板的上间距由把手的下留白定义，标题行自己不再留。 */
+private val SheetTitleRowTopBottom = 0.dp
+
+/** 标题行与下方内容之间的间距（两种形态共用）。 */
+private val SheetTitleRowBottom = 20.dp
+
+/** 拖拽把手：比 Material 默认更宽、更浅，竖直留白也由自己控制（默认实现自带 22dp）。 */
+private val SheetHandleWidth = 48.dp
+private val SheetHandleHeight = 4.dp
+private val SheetHandleTopPadding = 12.dp
+private val SheetHandleBottomPadding = 20.dp
+private const val SheetHandleAlpha = 0.35f
+
+/**
+ * 标题行按钮：与首页右上角按钮同一套液态玻璃（[dialogGlassButtonSurface]）。
+ *
+ * 弹窗 backdrop 不可用时（播放页面板等采样不到视频）自动退化成本地胶囊底色。
+ */
+@Composable
+private fun SheetHeaderButton(
+    text: String,
+    onClick: () -> Unit,
+    emphasized: Boolean = false,
+) {
+    val fallbackColor = if (emphasized) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceBright
+    }
+    Box(
+        modifier = Modifier
+            .height(SheetHeaderButtonHeight)
+            .dialogGlassButtonSurface(ContinuousCapsule, fallbackColor)
+            .clip(ContinuousCapsule)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (emphasized) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
+            maxLines = 1,
+        )
     }
 }
 

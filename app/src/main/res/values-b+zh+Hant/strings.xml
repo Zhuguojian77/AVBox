@@ -86,6 +86,9 @@
     <string name="danmu_lines">彈幕行數</string>
     <string name="danmu_lines_value">%1$d 行</string>
     <string name="danmu_alpha">彈幕透明</string>
+    <string name="danmu_search_title">彈幕搜尋</string>
+    <string name="subtitle_search_title">字幕搜尋</string>
+    <string name="cast_person_title">演員資訊</string>
     <string name="danmu_search_hint">請輸入彈幕名稱</string>
     <string name="toast_input_empty">輸入內容不能為空</string>
     <string name="toast_danmu_not_found">未查詢到符合的彈幕</string>
@@ -99,6 +102,7 @@
     <string name="home_all_categories">全部分類</string>
 
     <string name="search_settings">搜尋設定</string>
+    <string name="home_site_settings_title">首頁與站點</string>
     <string name="search_no_site">未選擇搜尋站點，請到首頁「搜尋設定」裡勾選</string>
     <string name="search_history">搜尋紀錄</string>
     <string name="search_history_clear">清除搜尋紀錄</string>
@@ -510,6 +514,8 @@
     <string name="settings_danmu_switch">彈幕開關</string>
     <string name="settings_danmu_api">彈幕 API</string>
     <string name="settings_long_press_speed">長按倍速</string>
+    <string name="settings_default_speed">預設倍速</string>
+    <string name="settings_default_speed_subtitle">未單獨設定倍速的劇集依此倍速起播</string>
     <string name="settings_buffer_time">緩衝時間</string>
     <string name="settings_search_threads">搜尋執行緒</string>
 

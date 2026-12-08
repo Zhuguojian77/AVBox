@@ -462,6 +462,8 @@ private fun RepoSwitchSheet(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.config_switch_repo),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        cancelEnabled = false,
+        confirmEnabled = false,
     ) {
         SettingsGroup(
             title = null,

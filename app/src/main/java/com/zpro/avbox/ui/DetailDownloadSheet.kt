@@ -24,11 +24,12 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,18 +39,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zpro.avbox.R
 import com.zpro.avbox.ui.components.AVBoxAlertDialog
 import com.zpro.avbox.ui.components.AVBoxBottomSheet
-import com.zpro.avbox.ui.components.LocalSheetDismiss
 import com.zpro.avbox.ui.components.LocalSheetDismissThen
 import com.zpro.avbox.ui.theme.filterChipColors
 import androidx.compose.material3.TextButton
 
 private const val DownloadSheetHeightFraction = 0.62f
+
+/** 芯片行统一的下边距（行内芯片不再有 48dp 热区留白）。 */
+private val SheetChipRowBottom = 8.dp
 
 private const val DownloadGridMaxColumns = 4
 
@@ -114,8 +118,6 @@ internal fun DetailDownloadSheet(vm: DetailViewModel) {
         else -> 1
     }
 
-    val sheetDismiss = LocalSheetDismiss.current
-    val sheetDismissThen = LocalSheetDismissThen.current
     AVBoxBottomSheet(
         onDismissRequest = { vm.closeOfflineSheet() },
         title = if (info.name.isNullOrEmpty()) {
@@ -125,135 +127,124 @@ internal fun DetailDownloadSheet(vm: DetailViewModel) {
         },
         isScrollable = false,
         modifier = Modifier.fillMaxHeight(DownloadSheetHeightFraction),
-        headerLeading = {
-            TextButton(onClick = { sheetDismiss() }) {
-                Text(stringResource(R.string.common_cancel))
-            }
+        cancelText = stringResource(R.string.common_cancel),
+        confirmText = if (selected.isEmpty()) {
+            stringResource(R.string.offline_download_confirm)
+        } else {
+            stringResource(R.string.offline_download_confirm_count, selected.size)
         },
-        headerTrailing = {
-            Button(
-                enabled = selected.isNotEmpty(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                onClick = {
-                    val indices = selected.toList()
-                    sheetDismissThen { vm.enqueueOfflineDownload(indices) }
-                },
-            ) {
-                Text(
-                    if (selected.isEmpty()) {
-                        stringResource(R.string.offline_download_confirm)
-                    } else {
-                        stringResource(R.string.offline_download_confirm_count, selected.size)
-                    },
-                    maxLines = 1,
-                )
-            }
-        },
+        confirmEnabled = selected.isNotEmpty(),
+        onConfirm = { vm.enqueueOfflineDownload(selected.toList()) },
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                item {
-                    FilterChip(
-                        selected = selectable.isNotEmpty() && selectable.all { it in selected },
-                        onClick = {
-                            selected = if (selectable.isNotEmpty() && selectable.all { it in selected }) {
-                                emptySet()
-                            } else {
-                                selectable.toSet()
-                            }
-                        },
-                        label = { Text(stringResource(R.string.offline_select_all)) },
-                        shape = RoundedCornerShape(20.dp),
-                        colors = MaterialTheme.colorScheme.filterChipColors(),
-                    )
-                }
-                item {
-                    FilterChip(
-                        selected = false,
-                        onClick = { selected = selectable.filterNot { it in selected }.toSet() },
-                        label = { Text(stringResource(R.string.offline_select_invert)) },
-                        shape = RoundedCornerShape(20.dp),
-                        colors = MaterialTheme.colorScheme.filterChipColors(),
-                    )
-                }
-                item {
-                    FilterChip(
-                        selected = playIndex in selected,
-                        onClick = { selected = if (playIndex in selectable) setOf(playIndex) else emptySet() },
-                        label = { Text(stringResource(R.string.offline_select_current)) },
-                        shape = RoundedCornerShape(20.dp),
-                        colors = MaterialTheme.colorScheme.filterChipColors(),
-                    )
-                }
-            }
-            if (groups.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
+            // 芯片默认被撑到 48dp 触摸热区（可见只有 32/40dp），会凭空多出上下各 8dp 留白，
+            // 让「标题→第一行」「全选行→分组行」的视觉间距对不上。这里关掉热区补偿，
+            // 行与行之间只保留统一的下边距 + 网格自身的 spacing。
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
                 LazyRow(
+                    modifier = Modifier.padding(bottom = SheetChipRowBottom),
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    itemsIndexed(groups) { index, label ->
+                    item {
                         FilterChip(
-                            selected = index == selectedGroup,
-                            onClick = { selectedGroup = index },
-                            label = { Text(label) },
+                            selected = selectable.isNotEmpty() && selectable.all { it in selected },
+                            onClick = {
+                                selected = if (selectable.isNotEmpty() && selectable.all { it in selected }) {
+                                    emptySet()
+                                } else {
+                                    selectable.toSet()
+                                }
+                            },
+                            label = { Text(stringResource(R.string.offline_select_all)) },
+                            shape = RoundedCornerShape(20.dp),
+                            colors = MaterialTheme.colorScheme.filterChipColors(),
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = { selected = selectable.filterNot { it in selected }.toSet() },
+                            label = { Text(stringResource(R.string.offline_select_invert)) },
+                            shape = RoundedCornerShape(20.dp),
+                            colors = MaterialTheme.colorScheme.filterChipColors(),
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = playIndex in selected,
+                            onClick = { selected = if (playIndex in selectable) setOf(playIndex) else emptySet() },
+                            label = { Text(stringResource(R.string.offline_select_current)) },
                             shape = RoundedCornerShape(20.dp),
                             colors = MaterialTheme.colorScheme.filterChipColors(),
                         )
                     }
                 }
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            LazyVerticalGrid(
-                state = gridState,
-                columns = GridCells.Fixed(columns),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    bottom = 8.dp,
-                ),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                gridItemsIndexed(episodes) { index, episode ->
-                    val cached = index in cachedIndices
-                    val checked = index in selected
-                    FilterChip(
-                        selected = checked || cached,
-                        enabled = !cached,
-                        onClick = {
-                            selected = if (checked) selected - index else selected + index
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(40.dp),
-                        label = {
-                            Text(
-                                text = episode.name ?: (index + 1).toString(),
-                                maxLines = 1,
-                                softWrap = false,
-                                textAlign = TextAlign.Center,
-                                fontSize = 13.sp,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.fillMaxWidth(),
+                if (groups.isNotEmpty()) {
+                    LazyRow(
+                        modifier = Modifier.padding(bottom = SheetChipRowBottom),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        itemsIndexed(groups) { index, label ->
+                            FilterChip(
+                                selected = index == selectedGroup,
+                                onClick = { selectedGroup = index },
+                                label = { Text(label) },
+                                shape = RoundedCornerShape(20.dp),
+                                colors = MaterialTheme.colorScheme.filterChipColors(),
                             )
-                        },
-                        contentPadding = PaddingValues(horizontal = 6.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = MaterialTheme.colorScheme.filterChipColors(),
-                    )
+                        }
+                    }
                 }
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Fixed(columns),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        bottom = 8.dp,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    gridItemsIndexed(episodes) { index, episode ->
+                        val cached = index in cachedIndices
+                        val checked = index in selected
+                        FilterChip(
+                            selected = checked || cached,
+                            enabled = !cached,
+                            onClick = {
+                                selected = if (checked) selected - index else selected + index
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(40.dp),
+                            label = {
+                                Text(
+                                    text = episode.name ?: (index + 1).toString(),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    textAlign = TextAlign.Center,
+                                    fontSize = 13.sp,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 6.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = MaterialTheme.colorScheme.filterChipColors(),
+                        )
+                    }
+                }
+                Spacer(
+                    modifier = Modifier
+                        .height(WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding() + 12.dp),
+                )
             }
-            Spacer(
-                modifier = Modifier
-                    .height(WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding() + 12.dp),
-            )
         }
     }
 }

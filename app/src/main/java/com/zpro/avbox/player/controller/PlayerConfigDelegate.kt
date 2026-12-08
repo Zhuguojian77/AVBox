@@ -194,7 +194,11 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
 
     fun applySpeed(value: Float) {
         host.actions.keepControlsAlive()
-        host.listener?.updatePlayerCfg { it.put("sp", value.toDouble()) }
+        // spSet=1：标记这部剧有独立倍速，起播时不再回落到设置页的全局默认倍速。
+        host.listener?.updatePlayerCfg {
+            it.put("sp", value.toDouble())
+            it.put("spSet", 1)
+        }
         host.state.updateSpeedOld(value)
         host.videoView?.setSpeed(value)
     }

@@ -32,19 +32,23 @@ fun FilterSheet(
     onConfirm: (Map<String, String>) -> Unit,
 ) {
     var selection by remember(sort.id) { mutableStateOf(sort.filterSelect.toMap()) }
+    val applyFilter: (Map<String, String>) -> Unit = onConfirm
     AVBoxBottomSheet(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.filter_title, sort.name ?: ""),
+        cancelText = stringResource(R.string.common_cancel),
+        confirmText = stringResource(R.string.common_confirm),
+        onConfirm = { applyFilter(selection) },
     ) {
-        val dismissAnimated = LocalSheetDismiss.current
-        var accepted by remember { mutableStateOf(false) }
+        val dismissAnimatedThen = LocalSheetDismissThen.current
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            sort.filters.forEach { filter ->
+            sort.filters.forEachIndexed { index, filter ->
                 Text(
                     text = filter.name ?: "",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(vertical = 8.dp),
+                    // 标题行已经给出下边距，第一组筛选条件不再自带顶部留白
+                    modifier = Modifier.padding(top = if (index == 0) 0.dp else 8.dp, bottom = 8.dp),
                 )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -71,24 +75,12 @@ fun FilterSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 12.dp),
-                horizontalArrangement = Arrangement.End,
+                    .padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.Start,
             ) {
-                TextButton(onClick = {
-                    if (!accepted) {
-                        accepted = true
-                        selection = emptyMap()
-                        onConfirm(emptyMap())
-                        dismissAnimated()
-                    }
-                }) { Text(stringResource(R.string.filter_clear)) }
-                TextButton(onClick = {
-                    if (!accepted) {
-                        accepted = true
-                        onConfirm(selection)
-                        dismissAnimated()
-                    }
-                }) { Text(stringResource(R.string.common_confirm)) }
+                TextButton(onClick = { dismissAnimatedThen { applyFilter(emptyMap()) } }) {
+                    Text(stringResource(R.string.filter_clear))
+                }
             }
         }
     }

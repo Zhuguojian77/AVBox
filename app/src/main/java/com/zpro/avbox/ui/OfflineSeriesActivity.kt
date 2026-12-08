@@ -7,6 +7,7 @@ import com.zpro.avbox.R
 import com.zpro.avbox.ui.base.BaseActivity
 import com.zpro.avbox.ui.components.SheetHostScaffold
 import com.zpro.avbox.ui.page.OfflineSeriesScreen
+import com.zpro.avbox.ui.page.jumpToDetail
 import com.zpro.avbox.ui.theme.AVBoxTheme
 import com.zpro.avbox.ui.theme.enableTransparentEdgeToEdge
 
@@ -53,6 +54,9 @@ class OfflineSeriesActivity : BaseActivity() {
                         onNavigateBack = { finish() },
                         onPlay = { key, episodeIndex ->
                             OfflinePlayerActivity.start(activity, key, episodeIndex)
+                        },
+                        onOpenDetail = { sourceKey, vodId, vodTitle, picture ->
+                            activity.jumpToDetail(vodId, sourceKey, vodTitle, picture)
                         },
                     )
                 }

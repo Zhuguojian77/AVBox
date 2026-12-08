@@ -16,8 +16,8 @@ android {
         applicationId = "com.zpro.avbox"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 35
-        versionName = "1.3.2"
+        versionCode = 36
+        versionName = "1.3.3"
         multiDexEnabled = true
         ndk {
             abiFilters += setOf("arm64-v8a")
@@ -210,6 +210,7 @@ val launchDebugApp = tasks.register("launchDebugApp") {
         val adbName = if (System.getProperty("os.name").lowercase().contains("windows")) "adb.exe" else "adb"
         val adb = File(android.sdkDirectory, "platform-tools/$adbName")
         val component = "${android.namespace ?: "com.zpro.avbox"}/.ui.MainActivity"
+
         val serial = System.getenv("ANDROID_SERIAL")?.takeIf { it.isNotBlank() }
             ?: ProcessBuilder(adb.absolutePath, "devices")
                 .redirectErrorStream(true)
@@ -221,11 +222,24 @@ val launchDebugApp = tasks.register("launchDebugApp") {
                         .map { it.trim() }
                         .filter { it.endsWith("\tdevice") }
                         .map { it.substringBefore('\t') }
-                    devices.firstOrNull { !it.contains("_adb-tls-connect") } ?: devices.firstOrNull()
+
+                    // 1. 优先取带 192.168. 的 IP 设备（排除 _adb-tls-connect 这类）
+                    devices.firstOrNull { it.contains("192.168.") && !it.contains("_adb-tls-connect") }
+                        // 2. 其次取带 192.168. 的（即使带 tls 后缀也算）
+                        ?: devices.firstOrNull { it.contains("192.168.") }
+                        // 3. 再退回到原来的逻辑：非 tls 连接设备
+                        ?: devices.firstOrNull { !it.contains("_adb-tls-connect") }
+                        // 4. 最后任意一个
+                        ?: devices.firstOrNull()
                 }
+
+        if (serial == null) throw GradleException("launchDebugApp: 未找到任何已连接的设备")
+
         val args = mutableListOf(adb.absolutePath)
-        serial?.let { args.addAll(listOf("-s", it)) }
+        args.addAll(listOf("-s", serial))
         args.addAll(listOf("shell", "am", "start", "-n", component))
+
+        println("launchDebugApp: 使用设备 $serial")
         val exitCode = ProcessBuilder(args).inheritIO().start().waitFor()
         if (exitCode != 0) throw GradleException("launchDebugApp failed with exit code $exitCode")
     }

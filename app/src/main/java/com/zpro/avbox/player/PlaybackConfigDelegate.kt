@@ -2,10 +2,12 @@ package com.zpro.avbox.player
 
 import com.zpro.avbox.bean.SourceBean
 import com.zpro.avbox.bean.VodInfo
+import com.zpro.avbox.player.state.PlaybackSettingsState
 import com.zpro.avbox.player.thirdparty.PlayerCatalog
 import com.zpro.avbox.util.KVKeys
 import com.zpro.avbox.util.KV
 import com.zpro.avbox.util.AppLog
+import com.zpro.avbox.util.PlaybackSpeed
 import com.zpro.avbox.util.PlaybackTimeMarks
 import org.json.JSONObject
 
@@ -52,9 +54,6 @@ class PlaybackConfigDelegate(private val host: Host) {
             if (!cfg.has("sc")) {
                 cfg.put("sc", KV.get(KVKeys.PLAY_SCALE, 0))
             }
-            if (!cfg.has("sp")) {
-                cfg.put("sp", 1.0f)
-            }
             if (!cfg.has("st")) {
                 cfg.put("st", 0)
             }
@@ -62,6 +61,7 @@ class PlaybackConfigDelegate(private val host: Host) {
                 cfg.put("et", 0)
             }
             applySharedTimeMarks(cfg)
+            applySharedSpeed(cfg)
         } catch (th: Throwable) {
             AppLog.d("PlaybackController", "initPlayerCfg fill-up failed, keep parsed part")
         }
@@ -86,6 +86,33 @@ class PlaybackConfigDelegate(private val host: Host) {
         if (start != 0 || end != 0) {
             PlaybackTimeMarks.writeIfChanged(sourceKey, vodId, start, end)
         }
+    }
+
+    /**
+     * 倍速以共享存储为准：在线播放与离线缓存播放的同一部剧共用一份。
+     *
+     * 优先级：共享存储（用户单独调过）→ 历史行带 `spSet=1` 的单独设置 → 设置页「默认倍速」。
+     * 套用默认值时写入 `spSet=0`，它不会被当成这部剧的单独设置落盘，之后改全局默认仍然生效。
+     * `spSet` 缺失且 sp≠1.0 属于本次升级前的老数据：迁移一次到共享存储。
+     */
+    private fun applySharedSpeed(cfg: JSONObject) {
+        val sourceKey = host.sourceKey()
+        val vodId = host.vod()?.id
+        val shared = PlaybackSpeed.read(sourceKey, vodId)
+        if (shared != null) {
+            cfg.put("sp", shared.toDouble())
+            cfg.put("spSet", 1)
+            return
+        }
+        val migrated = !cfg.has("spSet") && cfg.optDouble("sp", 1.0).toFloat() != 1.0f
+        if (cfg.optInt("spSet", 0) == 1 || migrated) {
+            // 单独设置过：补种到共享存储，保持用户原值。
+            PlaybackSpeed.writeIfChanged(sourceKey, vodId, cfg.optDouble("sp", 1.0).toFloat())
+            cfg.put("spSet", 1)
+            return
+        }
+        cfg.put("sp", PlaybackSettingsState.defaultSpeed.toDouble())
+        cfg.put("spSet", 0)
     }
 
     fun setAllowSwitchPlayer(allow: Boolean) {

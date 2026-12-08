@@ -166,26 +166,41 @@ private fun CastSheetContent(sheet: CastSheetState, onDismiss: () -> Unit, opaqu
         }
     }
 
-    PlayerDialog(onDismiss = onDismiss, opaque = opaque) {
+    val refresh: () -> Unit = {
+        tvboxDevices = emptyList()
+        if (PermissionHelper.isLocalNetworkGranted(context)) {
+            applyGranted(true)
+        } else {
+            val act = activity
+            if (act != null) {
+                PermissionHelper.requestLocalNetwork(act) { granted, _ ->
+                    applyGranted(!granted.isNullOrEmpty())
+                }
+            }
+        }
+    }
+
+    PlayerDialog(
+        onDismiss = onDismiss,
+        title = stringResource(R.string.cast_title),
+        opaque = opaque,
+        actionText = stringResource(R.string.common_refresh),
+        onAction = refresh,
+        cancelEnabled = true,
+    ) {
         val dismiss = LocalPlayerSheetDismiss.current
         SheetPanel() {
-                Spacer(Modifier.height(playerDim(R.dimen.vs_24)))
-                SheetTitle(stringResource(R.string.cast_title))
-                Spacer(Modifier.height(playerDim(R.dimen.vs_15)))
                 Text(
                     text = stringResource(R.string.cast_hint),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = playerTextSize(R.dimen.ts_18),
                     fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = playerDim(R.dimen.vs_30)),
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(playerDim(R.dimen.vs_20)))
                 Box(
                     Modifier
-                        .padding(horizontal = playerDim(R.dimen.vs_30))
                         .fillMaxWidth()
                         .height(playerDim(R.dimen.vs_200)),
                 ) {
@@ -195,6 +210,7 @@ private fun CastSheetContent(sheet: CastSheetState, onDismiss: () -> Unit, opaqu
                                 text = "${device.name}  ${if (device.type == CastDevice.TYPE_DLNA) "DLNA  " else "TVBox  "}${device.id}",
                                 onClick = { castToDevice(device, dismiss) },
                                 modifier = Modifier.fillMaxWidth(),
+                                contentPadding = playerDim(R.dimen.vs_10),
                             )
                         }
                     }
@@ -230,29 +246,6 @@ private fun CastSheetContent(sheet: CastSheetState, onDismiss: () -> Unit, opaqu
                             modifier = Modifier.align(Alignment.Center),
                         )
                     }
-                }
-                Spacer(Modifier.height(playerDim(R.dimen.vs_20)))
-                Row(
-                    Modifier
-                        .padding(horizontal = playerDim(R.dimen.vs_30))
-                        .fillMaxWidth()
-                        .height(playerDim(R.dimen.vs_50)),
-                    horizontalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_20)),
-                ) {
-                    SheetButton(text = stringResource(R.string.common_refresh), onClick = {
-                        tvboxDevices = emptyList()
-                        if (PermissionHelper.isLocalNetworkGranted(context)) {
-                            applyGranted(true)
-                        } else {
-                            val act = activity
-                            if (act != null) {
-                                PermissionHelper.requestLocalNetwork(act) { granted, _ ->
-                                    applyGranted(!granted.isNullOrEmpty())
-                                }
-                            }
-                        }
-                    }, modifier = Modifier.weight(1f))
-                    SheetButton(text = stringResource(R.string.common_cancel), onClick = dismiss, modifier = Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(playerDim(R.dimen.vs_24)))
             }

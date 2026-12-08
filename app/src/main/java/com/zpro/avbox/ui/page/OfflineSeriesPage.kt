@@ -10,6 +10,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -165,6 +166,7 @@ fun OfflineSeriesScreen(
     fallbackTitle: String,
     onNavigateBack: () -> Unit,
     onPlay: (String, Int) -> Unit,
+    onOpenDetail: (sourceKey: String?, vodId: String?, title: String?, picture: String?) -> Unit,
 ) {
     val vm: OfflineSeriesViewModel = viewModel()
     LaunchedEffect(groupKey) { vm.bind(groupKey, fallbackTitle) }
@@ -325,6 +327,11 @@ fun OfflineSeriesScreen(
                             }?.episode?.episodeIndex
                             if (index != null) onPlay(groupKey, index)
                         },
+                        onCoverClick = {
+                            // 头部卡片本身带全量标识：sourceKey / vodId / 片名 / 封面。
+                            val header = rows.first().episode
+                            onOpenDetail(header.sourceKey, header.vodId, title, header.vodPic)
+                        },
                         onResumeAll = { vm.resumeAll() },
                         onPauseAll = { vm.pauseAll() },
                     )
@@ -475,6 +482,7 @@ private fun SeriesHeader(
     showPauseAll: Boolean,
     allDone: Boolean,
     onPlayAll: () -> Unit,
+    onCoverClick: () -> Unit,
     onResumeAll: () -> Unit,
     onPauseAll: () -> Unit,
 ) {
@@ -487,7 +495,10 @@ private fun SeriesHeader(
             Box(
                 modifier = Modifier
                     .width(72.dp)
-                    .aspectRatio(2f / 3f),
+                    .aspectRatio(2f / 3f)
+                    // 点封面进详情页（不拦整张卡片：右侧还有全部播放/暂停等按钮）。
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onCoverClick),
             ) {
                 VodPoster(
                     name = title,
@@ -496,9 +507,7 @@ private fun SeriesHeader(
                     sourceKey = row.episode.sourceKey,
                     tmdbCacheOnly = true,
                     altName = null,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(12.dp)),
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))

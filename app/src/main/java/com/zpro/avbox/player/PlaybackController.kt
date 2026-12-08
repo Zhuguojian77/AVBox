@@ -18,6 +18,7 @@ import com.zpro.avbox.sourcedata.SourceHelper
 import com.zpro.avbox.sourcedata.SourceViewModel
 import com.zpro.avbox.util.AppLog
 import com.zpro.avbox.util.LanguageManager
+import com.zpro.avbox.util.PlaybackSpeed
 import com.zpro.avbox.util.PlaybackTimeMarks
 import com.zpro.avbox.player.state.NearEndRules
 import com.zpro.avbox.player.core.PlayState
@@ -173,8 +174,13 @@ class PlaybackController {
             return false
         }
         playerCfg = next
-        // 片头/片尾按「剧集」跨端共享：在线与离线播放写同一份，重进任一端都能回显
+        // 片头/片尾、倍速按「剧集」跨端共享：在线与离线播放写同一份，重进任一端都能回显
         PlaybackTimeMarks.writeIfChanged(sourceKey, vod?.id, next.optInt("st", 0), next.optInt("et", 0))
+        // 倍速只在用户真正改动时落共享表：否则起播时套用的「默认倍速」会被当成这部剧的
+        // 单独设置存下来，之后改全局默认就对它失效了。
+        if (next.optDouble("sp", 1.0) != current.optDouble("sp", 1.0)) {
+            PlaybackSpeed.writeIfChanged(sourceKey, vod?.id, next.optDouble("sp", 1.0).toFloat())
+        }
         val bridge = view
         if (bridge != null) {
             if (Looper.myLooper() == Looper.getMainLooper()) {

@@ -354,6 +354,8 @@ private fun AboutSheet(versionName: String, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = stringResource(R.string.settings_about),
         modifier = Modifier.fillMaxHeight(AboutSheetHeightFraction),
+        cancelEnabled = false,
+        confirmEnabled = false,
     ) {
         Column(
             modifier = Modifier

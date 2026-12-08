@@ -86,11 +86,6 @@ internal fun detailChipBorder(selected: Boolean) = if (selected) {
 
 internal val DetailItemHeight = 70.dp
 internal val DetailItemMinWidth = 160.dp
-
-/** 线路卡片专用（比通用条目更紧凑）：高度、最小宽度都收一档 */
-internal val DetailLineCardHeight = 54.dp
-internal val DetailLineCardMinWidth = 112.dp
-internal val DetailLineCardWidth = 132.dp
 internal val DetailItemWidth = 160.dp
 
 private const val DetailGlassGlossAlpha = 0.06f

@@ -171,7 +171,7 @@ fun PlayerLoadingLayer(state: PlayerUiState) {
             fontSize = playerTextSize(R.dimen.ts_20),
             modifier = Modifier
                 .align(Alignment.Center)
-                .offset(y = playerDim(R.dimen.vs_50) / 2 + playerDim(R.dimen.vs_10)),
+                .offset(y = playerDim(R.dimen.vs_50) / 2 + playerDim(R.dimen.vs_20)),
         )
     }
 }

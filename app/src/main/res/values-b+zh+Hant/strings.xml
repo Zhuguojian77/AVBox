@@ -708,10 +708,10 @@
     <string name="offline_notify_resume">繼續下載</string>
     <string name="offline_notify_done_title">緩存完成</string>
     <string name="offline_notify_done_text">有劇集已完成緩存，可離線觀看</string>
-    <string name="offline_notify_group_text">已緩存 %1$d/%2$d 集 · %3$s</string>
     <string name="offline_notify_group_summary">%1$d 部 · 已緩存 %2$d/%3$d 集</string>
     <string name="offline_notify_done_group">《%1$s》%2$s 緩存完成</string>
     <string name="offline_fail_source_missing">數據源不存在或未啟用</string>
+    <string name="offline_fail_config_not_ready">設定尚未載入完成，稍後自動重試</string>
     <string name="offline_fail_spider">數據源外掛載入失敗</string>
     <string name="offline_fail_raw_url_empty">集數位址為空</string>
     <string name="offline_fail_play_info_empty">數據源未回傳播放資訊</string>

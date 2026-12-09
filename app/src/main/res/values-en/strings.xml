@@ -708,10 +708,10 @@
     <string name="offline_notify_resume">Resume</string>
     <string name="offline_notify_done_title">Cache finished</string>
     <string name="offline_notify_done_text">Episodes are cached and ready for offline playback</string>
-    <string name="offline_notify_group_text">Cached %1$d/%2$d · %3$s</string>
     <string name="offline_notify_group_summary">%1$d shows · cached %2$d/%3$d</string>
     <string name="offline_notify_done_group">%1$s %2$s cached</string>
     <string name="offline_fail_source_missing">Source missing or disabled</string>
+    <string name="offline_fail_config_not_ready">Configuration is still loading, will retry shortly</string>
     <string name="offline_fail_spider">Failed to load source plugin</string>
     <string name="offline_fail_raw_url_empty">Episode URL is empty</string>
     <string name="offline_fail_play_info_empty">Source returned no play info</string>

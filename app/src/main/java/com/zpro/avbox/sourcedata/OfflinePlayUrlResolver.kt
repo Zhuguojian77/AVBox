@@ -61,9 +61,23 @@ object OfflinePlayUrlResolver {
     private val parsePool: ExecutorService = Executors.newFixedThreadPool(2) { runnable ->
         Thread(runnable, "offline-resolve").apply { isDaemon = true }
     }
+    /**
+     * 点播配置是否已解析完成。
+     *
+     * 离线缓存调度用它在起任务前把关：配置没就绪时 `getSource()` 必为 null，
+     * 这时候解析只会得到假失败（热启动那 1 秒里能连烧 3 次自动重试）。
+     * 由本对象代转，避免 `offline` 包直接依赖 `api`。
+     */
+    @JvmStatic
+    fun isConfigReady(): Boolean = ApiConfig.get().isVodConfigReady()
+
     fun resolve(sourceKey: String?, flag: String?, rawUrl: String?): Resolved {
         if (TextUtils.isEmpty(rawUrl)) return Resolved.fail(OfflineFailure.RAW_URL_EMPTY)
-        val sourceBean = ApiConfig.get().getSource(sourceKey)
+        // 配置还没解析完（热启动/切源瞬间）时 getSource 必然返回 null，
+        // 必须与「源真的被删了」区分开：前者不是任务失败，不能消耗自动重试额度。
+        val config = ApiConfig.get()
+        if (!config.isVodConfigReady()) return Resolved.fail(OfflineFailure.CONFIG_NOT_READY)
+        val sourceBean = config.getSource(sourceKey)
             ?: return Resolved.fail(OfflineFailure.SOURCE_MISSING)
         val requestUrl = rawUrl.orEmpty()
         return try {

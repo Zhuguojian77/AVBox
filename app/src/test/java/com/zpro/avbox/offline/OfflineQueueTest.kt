@@ -100,4 +100,37 @@ class OfflineQueueTest {
         assertEquals(77L, OfflineQueue.queueAtOf(episode(1, createTime = 77), emptyMap()))
         assertEquals(5L, OfflineQueue.queueAtOf(episode(1, createTime = 77), mapOf(1 to 5L)))
     }
+
+    @Test
+    fun pickNext_skipsGroupThatIsAlreadyRunningOneEpisode() {
+        // 同组同源同时只跑一集：组内已有任务在跑时，本组其余集不能领槽
+        val groupKey = "src|vid|flag"
+        val list = listOf(episode(1, createTime = 100), episode(2, createTime = 200))
+        assertNull(
+            OfflineQueue.pickNext(list, emptySet(), emptyMap(), emptyMap(), 1_000, setOf(groupKey)),
+        )
+    }
+
+    @Test
+    fun pickNext_otherGroupStillGetsSlotWhileOneGroupIsBusy() {
+        // 串行化只按组生效：别的剧不该被这一部拖住
+        val busyGroup = "src|vid|flag"
+        val other = episode(9, createTime = 100, index = 0).also { it.vodId = "other" }
+        val next = OfflineQueue.pickNext(
+            listOf(other),
+            emptySet(),
+            emptyMap(),
+            emptyMap(),
+            1_000,
+            setOf(busyGroup),
+        )
+        assertEquals(9, next?.id)
+    }
+
+    @Test
+    fun claimableByGroup_isBlockedOnlyForTheSameGroupKey() {
+        assertEquals(false, OfflineQueue.claimableByGroup("a|b|c", setOf("a|b|c")))
+        assertEquals(true, OfflineQueue.claimableByGroup("a|b|c", setOf("a|b|d")))
+        assertEquals(true, OfflineQueue.claimableByGroup("a|b|c", emptySet()))
+    }
 }

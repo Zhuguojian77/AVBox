@@ -286,6 +286,7 @@ fun OfflineSeriesScreen(
                 order = current
                 haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
             }
+            Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
                 state = listState,
                 // clipToBounds：拖动中的行一旦越过列表上下边界就被裁掉，
@@ -393,6 +394,22 @@ fun OfflineSeriesScreen(
                         )
                     }
                 }
+            }
+            // 顶栏底衬：盖住列表滚到顶栏下方的那一段。
+            //
+            // 为什么画在这里而不是给 AppTopBarScaffold 加参数 —— 改共享组件签名会让
+            // 该页的 Compose 合成类结构变化，真机上曾直接 NoClassDefFoundError 闪退；
+            // 页面内自己盖一层，既不影响其他页面，也没有跨模块的类结构风险。
+            //
+            // 用**纯色实心**而不是渐变：这一页的列表行是整块卡片，渐变到任何程度的
+            // 半透明都会让卡片文字透上来；实心块边界就是清晰的顶栏下沿。
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(topPad)
+                    .align(Alignment.TopCenter)
+                    .background(MaterialTheme.colorScheme.surfaceContainer),
+            )
             }
             }
         }
@@ -831,6 +848,7 @@ private fun statusText(row: OfflineEpisodeRow): String {
 internal fun offlineFailureText(name: String): String {
     val res = when (name) {
         "SOURCE_MISSING" -> R.string.offline_fail_source_missing
+        "CONFIG_NOT_READY" -> R.string.offline_fail_config_not_ready
         "SPIDER_UNAVAILABLE" -> R.string.offline_fail_spider
         "RAW_URL_EMPTY" -> R.string.offline_fail_raw_url_empty
         "PLAY_INFO_EMPTY" -> R.string.offline_fail_play_info_empty

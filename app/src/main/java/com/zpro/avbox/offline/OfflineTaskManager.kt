@@ -61,20 +61,28 @@ sealed interface OfflineEvent {
 /**
  * 应用内缓存（离线下载）总调度。
  *
- * - 队列：**全局最多 3 集并发**（[MAX_CONCURRENT_SLOTS]），集内 HLS 分片再并发；
+ * - 队列：**全局同时只跑 1 集**（[MAX_CONCURRENT_SLOTS]）。原因见 [OfflineProxyGate]：
+ *   部分爬虫 jar 在进程内自起的代理服务只有一份「当前资源」游标，并发请求会互相串流，
+ *   表现为「下 3 集得到 3 份相同内容」。这个串行是**正确性要求**，不是性能取舍；
  * - 状态机：等待 → 解析中 → 下载中 → 完成 / 暂停 / 失败；
  * - 支持暂停 / 继续 / 取消 / 重试，断点续传精确到分片；
  * - **暂停/恢复按剧集（[pauseGroup]/[resumeGroup]）**：A 剧暂停不影响 B 剧，且被暂停的
  *   剧会让出槽位给别的剧；恢复的任务重新排队（排到现有等待之后）；
  * - 进度以 [StateFlow] 广播、结构变化以 [SharedFlow] 广播（**不用 EventBus**）。
  *
- * 线程模型：调度走固定 3 线程池 [scheduler]；[pump] 负责「补满槽位」，可被任意线程重入
+ * 线程模型：调度走 [scheduler]；[pump] 负责「补满槽位」，可被任意线程重入
  * （[pumping] 兜底）。数据库访问在调度线程内用 `runBlocking` 同步完成（DB 单线程队列，顺序确定）。
  */
 object OfflineTaskManager {
 
-    /** 全局同时下载的集数上限（需求 9） */
-    private const val MAX_CONCURRENT_SLOTS = 3
+    /**
+     * 全局同时下载的集数上限。
+     *
+     * **必须是 1**：目标源走的是爬虫 jar 在进程内自起的代理，那条链路多请求并发会串流
+     * （设备实测：三个并发请求返回的首 2MB 与 `Content-Range` 完全一致，串行则各不相同）。
+     * 调大只会让「多集下载成同一份内容」复现。
+     */
+    private const val MAX_CONCURRENT_SLOTS = 1
 
     private const val MAX_AUTO_RETRY = 3
 
@@ -85,6 +93,30 @@ object OfflineTaskManager {
     private val sanitizeStrikes = ConcurrentHashMap<Int, Int>()
 
     private const val RETRY_DELAY_MS = 5_000L
+
+    /**
+     * 配置未就绪时的重排间隔。
+     *
+     * 比普通重试略长：配置加载通常 1~3 秒完成，这段空转不能把 CPU 和 DB 打满，
+     * 但也不能太长（用户热启动后盯着列表等数字动）。
+     */
+    private const val CONFIG_NOT_READY_DELAY_MS = 1_500L
+
+    /**
+     * 闸门占用超过这个时长就视为「下载线程卡死」，强制回收。
+     *
+     * 单集单片段的读超时是 30s（见 OfflineHttp），这里留足余量：正常任务不会碰到，
+     * 只有 finally 没跑到的异常路径才会触发。
+     */
+    private const val GATE_STUCK_MS = 10 * 60 * 1000L
+
+    /**
+     * 产物字节数与服务端声明总长允许的偏差。
+     *
+     * 取 1MB：正常的 CDN 充其量差末尾几十字节，而「游标被改走」造成的偏差是
+     * 两集体积之差（通常几十到几百 MB），两者数量级完全不同，不会误判。
+     */
+    private const val SIZE_TOLERANCE_BYTES = 1024L * 1024L
 
     /** 下载途中把实时字节写库的最小间隔（进度条走 live，列表数字靠这个跟上） */
     private const val LIVE_PERSIST_INTERVAL_MS = 3_000L
@@ -110,6 +142,12 @@ object OfflineTaskManager {
 
     /** 泵重入保护：任意线程（UI / 网络回调 / 下载线程收尾）都可能触发补槽 */
     private val pumping = AtomicBoolean(false)
+
+    /** 「等配置就绪再补槽」的排程去重标志，避免同时堆出多个延时协程 */
+    private val configRetryPending = AtomicBoolean(false)
+
+    /** 闸门巡检的排程去重标志 */
+    private val gateWatchdogPending = AtomicBoolean(false)
 
     /** 已占用下载槽位的集（内存态：避免刚 claim 还没落库时被重复取走） */
     private val activeIds: MutableSet<Int> = ConcurrentHashMap.newKeySet()
@@ -166,6 +204,18 @@ object OfflineTaskManager {
             if (activeIds.remove(id)) _runningIds.value = activeIds.toSet()
         }
     }
+
+    /**
+     * 正在跑的集的 groupKey（episodeId -> groupKey）。
+     *
+     * 用来推导「哪些组已经占着名额」：同一组同时只允许跑一集（见 [OfflineQueue.claimableByGroup]），
+     * 否则同组的多个任务会并发打同一个有状态中转地址，互相串流。
+     * 在 claim / 收尾两处配对维护，[markRunning] 之外单独记是为了不改它的既有语义。
+     */
+    private val runningGroups = ConcurrentHashMap<Int, String>()
+
+    private fun busyGroupKeys(): Set<String> =
+        if (runningGroups.isEmpty()) emptySet() else HashSet(runningGroups.values)
 
     val live: StateFlow<Map<Int, OfflineLive>> = _live.asStateFlow()
 
@@ -683,6 +733,7 @@ object OfflineTaskManager {
                     pauseIds.remove(episode.id)
                     networkPausedIds.remove(episode.id)
                     activeIds.remove(episode.id)
+                    runningGroups.remove(episode.id)
                 }
                 queueAt.keys.removeAll { id -> all.any { it.id == id } }
                 OfflineHttp.cancelGroup(groupKey)
@@ -704,9 +755,13 @@ object OfflineTaskManager {
                     networkPausedIds.remove(episode.id)
                 }
                 activeIds.clear()
+                runningGroups.clear()
                 _runningIds.value = emptySet()
                 queueAt.clear()
                 OfflineHttp.cancelAll()
+                // 全部取消后闸门必须归位：被取消的任务会在 finally 里也还一次，
+                // release() 幂等，多还一次不会放大许可数。
+                OfflineProxyGate.release()
                 for (episode in all) removeEpisodeRow(episode)
                 postChanged()
             } catch (th: Throwable) {
@@ -758,11 +813,26 @@ object OfflineTaskManager {
      */
     private fun pump() {
         if (!pumping.compareAndSet(false, true)) return
+        var blockedByConfig = false
+        var blockedByGate = false
         try {
             while (activeIds.size < MAX_CONCURRENT_SLOTS) {
+                if (!OfflinePlayUrlResolver.isConfigReady()) {
+                    // 配置未就绪时 task 还没起，这里退避重排；不能走 canStartNow 的 break，
+                    // 否则 finally 的 120ms 补偿会变成高频空转，而配置要好几百毫秒才装好。
+                    blockedByConfig = true
+                    break
+                }
                 if (!canStartNow()) break
+                // 进程内代理只有一份游标：必须独占访问，否则并发请求会串流（见 OfflineProxyGate）。
+                // 先挑任务再抢闸：抢不到就直接退出本轮，由持有者收尾时再补槽。
                 val next = nextWaiting() ?: break
+                if (!OfflineProxyGate.tryAcquire(next.id)) {
+                    blockedByGate = true
+                    break
+                }
                 markRunning(next.id, true)
+                runningGroups[next.id] = next.groupKey()
                 scheduler.execute {
                     try {
                         processTask(next)
@@ -771,7 +841,10 @@ object OfflineTaskManager {
                         failTask(next, OfflineFailure.UNKNOWN)
                     } finally {
                         markRunning(next.id, false)
+                        runningGroups.remove(next.id)
                         queueAt.remove(next.id)
+                        // 先放闸再补槽：pump 里会重新 tryAcquire，顺序反了会把自己挡在门外
+                        OfflineProxyGate.release()
                         pump()
                         maybeStopService()
                     }
@@ -781,9 +854,16 @@ object OfflineTaskManager {
             AppLog.e("echo-offline-task", th)
         } finally {
             pumping.set(false)
-            // 释放后再复核一次：若刚才「槽位已满 / 无任务」判断的瞬间有任务收尾，
-            // 它的 pump() 会被 CAS 挡回去 ⇒ 这里延时补一次，避免槽位长期空着。
-            if (activeIds.size < MAX_CONCURRENT_SLOTS) {
+            if (blockedByConfig) {
+                scheduleConfigRetryPump()
+            } else if (blockedByGate) {
+                // 闸门被占用：持有者收尾时会自己 pump 一次，正常情况下不必再安排。
+                // 但下载线程若因异常挂住（连接卡死、finally 没跑到），队列会永久停摆，
+                // 所以这里补一个低频巡检：只在占用过久时才真正介入。
+                scheduleGateWatchdog()
+            } else if (activeIds.size < MAX_CONCURRENT_SLOTS) {
+                // 释放后再复核一次：若刚才「槽位已满 / 无任务」判断的瞬间有任务收尾，
+                // 它的 pump() 会被 CAS 挡回去 ⇒ 这里延时补一次，避免槽位长期空着。
                 ioScope.launch {
                     delay(RETRY_PUMP_DELAY_MS)
                     pump()
@@ -792,9 +872,57 @@ object OfflineTaskManager {
         }
     }
 
-    /** 仅 Wi-Fi 模式下当前是流量 ⇒ 暂不启动新任务（已在跑的由网络回调去暂停）。 */
-    private fun canStartNow(): Boolean =
-        !OfflineNotice.wifiOnly() || OfflineNetwork.isWifiConnected(AppContextHolder.context())
+    /** 配置未就绪时按 [CONFIG_NOT_READY_DELAY_MS] 重排；用独立标志位去重，避免堆积多个协程。 */
+    private fun scheduleConfigRetryPump() {
+        if (!configRetryPending.compareAndSet(false, true)) return
+        ioScope.launch {
+            try {
+                delay(CONFIG_NOT_READY_DELAY_MS)
+                configRetryPending.set(false)
+                pump()
+            } catch (th: Throwable) {
+                configRetryPending.set(false)
+            }
+        }
+    }
+
+    /**
+     * 闸门巡检：占用超过 [GATE_STUCK_MS] 就回收并记一条日志。
+     *
+     * 正常下载不会触发（单集收尾无论如何都会先 release）。存在的意义是兜住
+     * 「下载线程卡死 / finally 没跑到」这类异常，否则整个离线队列会永久停在原地，
+     * 用户看到的就是「一直等待中，怎么点都不动」。
+     */
+    private fun scheduleGateWatchdog() {
+        if (!gateWatchdogPending.compareAndSet(false, true)) return
+        ioScope.launch {
+            try {
+                delay(GATE_STUCK_MS)
+                val busy = OfflineProxyGate.busyMillis()
+                if (busy >= GATE_STUCK_MS) {
+                    AppLog.i("echo-offline-task: gate stuck " + busy + "ms holder=" +
+                        OfflineProxyGate.currentHolder())
+                    OfflineProxyGate.release()
+                    pump()
+                }
+            } catch (th: Throwable) {
+                AppLog.e("echo-offline-task", th)
+            } finally {
+                gateWatchdogPending.set(false)
+            }
+        }
+    }
+
+    /**
+     * 仅 Wi-Fi 模式下当前是流量 ⇒ 暂不启动新任务（已在跑的由网络回调去暂停）。
+     *
+     * 配置未就绪（进程刚起 / 正在切源）同样不开新任务：此时 `getSource()` 必为空，
+     * 解析只会拿到一堆假失败。
+     */
+    private fun canStartNow(): Boolean {
+        if (!OfflinePlayUrlResolver.isConfigReady()) return false
+        return !OfflineNotice.wifiOnly() || OfflineNetwork.isWifiConnected(AppContextHolder.context())
+    }
 
     /** 没有可跑的任务、也没有退避中的重试时让前台服务自停。 */
     private fun maybeStopService() {
@@ -844,6 +972,7 @@ object OfflineTaskManager {
             queueAt = queueAt,
             retryAt = retryAt,
             now = System.currentTimeMillis(),
+            busyGroups = busyGroupKeys(),
         )
     }
 
@@ -938,9 +1067,29 @@ object OfflineTaskManager {
                 running = running,
                 waiting = waiting,
                 activeEpisodeName = runningEpisode?.episodeName.orEmpty(),
+                // 通知的进度条只反映「当前这一集」：全局串行下同一时刻只有一集在跑，
+                // 用整组聚合会让进度条与用户看到的当前集完全对不上。
+                episodeDownloadedBytes = episodeProgressOf(runningEpisode, live),
+                episodeTotalBytes = episodeTotalOf(runningEpisode, live),
             )
         }
         .sortedBy { it.title }
+
+    /** 当前集的已下载字节：优先取 live（实时），没有则退回库里最后一次落库值。 */
+    private fun episodeProgressOf(episode: OfflineEpisode?, live: Map<Int, OfflineLive>): Long {
+        if (episode == null) return 0L
+        val item = live[episode.id]
+        if (item != null && item.downloadedBytes > 0) return item.downloadedBytes
+        return if (episode.downloadedBytes > 0) episode.downloadedBytes else 0L
+    }
+
+    /** 当前集的声明总长；0 表示未知（通知里用不确定进度条）。 */
+    private fun episodeTotalOf(episode: OfflineEpisode?, live: Map<Int, OfflineLive>): Long {
+        if (episode == null) return 0L
+        val item = live[episode.id]
+        if (item != null && item.totalBytes > 0) return item.totalBytes
+        return if (episode.totalBytes > 0) episode.totalBytes else 0L
+    }
 
     private fun processTask(task: OfflineEpisode) {
         val id = task.id
@@ -964,9 +1113,13 @@ object OfflineTaskManager {
         postChanged()
         AppLog.i("echo-offline-task: resolve start id=" + id + " " + task.episodeName)
 
-        // 1. 解析真实地址（本地代理地址依赖 spider 内存态，进程重启后必失效 → 每次重解析）
+        // 1. 解析真实地址。
+        //    本地代理地址（127.0.0.1/localhost）**每次都必须重解析**，不能复用历史结果：
+        //    进程内 jar 起的那个代理只有一份「当前资源」游标，别的任务/播放可能已经把它切走，
+        //    拿着旧地址去下载会静默拿到**别的内容**（真机症状：多集体积相同、前几集打不开）。
         val cachedUrl = task.resolvedUrl
         if (cachedUrl.isNullOrEmpty() || isSessionProxyUrl(cachedUrl)) {
+            if (!cachedUrl.isNullOrEmpty()) task.resolvedUrl = null
             val resolved = OfflinePlayUrlResolver.resolve(task.sourceKey, task.flag, task.rawUrl)
             if (cancelIds.contains(id)) {
                 runBlocking { removeEpisodeRow(task) }
@@ -1047,6 +1200,38 @@ object OfflineTaskManager {
         val abort = OfflineProgressiveDownloader.AbortChecker {
             pauseIds.contains(id) || cancelIds.contains(id)
         }
+        // 先试分段并发：同集内多 Range 并发是安全的（跨集才串流），实测拼接后与
+        // 串行逐字节一致。拿不到总长 / 资源太小 / 进度文件不可用时返回 null，
+        // 回退到原有的单流路径。
+        val segmented = OfflineSegmentedDownloader.download(
+            task.resolvedUrl.orEmpty(),
+            headers,
+            target,
+            abort,
+            { bytes, total ->
+                publishLive(id, OfflineLive(downloadedBytes = bytes, totalBytes = total))
+            },
+            OfflineHttp.Owner(task.groupKey(), id),
+        )
+        if (segmented != null && segmented.success) {
+            val result = OfflineProgressiveDownloader.Result()
+            result.success = true
+            result.totalBytes = segmented.totalBytes
+            result.localFilePath = target.absolutePath
+            finishProgressive(task, dir, target, result)
+            return
+        }
+        if (segmented != null && segmented.paused) {
+            handleProgressivePause(task, target, segmented.totalBytes)
+            return
+        }
+        if (segmented != null && segmented.failure != null) {
+            // 分段路径自己判定失败：交给统一失败处理（会自动重试）
+            target.delete()
+            runBlocking { File(dir, "segment-state").delete() }
+            failTask(task, segmented.failure ?: OfflineFailure.HTTP_FAILED)
+            return
+        }
         val result = OfflineProgressiveDownloader.download(
             task.resolvedUrl.orEmpty(),
             headers,
@@ -1063,24 +1248,7 @@ object OfflineTaskManager {
             return
         }
         if (result.paused || pauseIds.contains(id)) {
-            pauseIds.remove(id)
-            task.status = OfflineEpisode.STATUS_PAUSED
-            task.downloadedBytes = if (target.exists()) target.length() else 0
-            // 总量未知（0）时保留库里原值：清成 0 会让「已下载 x / 总量」退化成「已下载 x」
-            if (result.totalBytes > 0) task.totalBytes = result.totalBytes
-            task.updateTime = System.currentTimeMillis()
-            persist(task)
-            // 暂停后速度归零并丢掉采样点：继续时从头采样，不会算出跨暂停的假速度
-            clearSpeed(id)
-            _live.update { current ->
-                val previous = current[id]
-                if (previous == null) {
-                    current
-                } else {
-                    current + (id to previous.copy(bytesPerSecond = 0))
-                }
-            }
-            postChanged()
+            handleProgressivePause(task, target, result.totalBytes)
             return
         }
         if (result.playlistContent) {
@@ -1094,6 +1262,58 @@ object OfflineTaskManager {
         if (!result.success) {
             failTask(task, result.failure ?: OfflineFailure.HTTP_FAILED)
             return
+        }
+        finishProgressive(task, dir, target, result)
+    }
+
+    /** 单流 / 分段共用的暂停收尾。 */
+    private fun handleProgressivePause(task: OfflineEpisode, target: File, totalBytes: Long) {
+        val id = task.id
+        pauseIds.remove(id)
+        task.status = OfflineEpisode.STATUS_PAUSED
+        task.downloadedBytes = if (target.exists()) target.length() else 0
+        // 总量未知（0）时保留库里原值：清成 0 会让「已下载 x / 总量」退化成「已下载 x」
+        if (totalBytes > 0) task.totalBytes = totalBytes
+        task.updateTime = System.currentTimeMillis()
+        persist(task)
+        // 暂停后速度归零并丢掉采样点：继续时从头采样，不会算出跨暂停的假速度
+        clearSpeed(id)
+        _live.update { current ->
+            val previous = current[id]
+            if (previous == null) {
+                current
+            } else {
+                current + (id to previous.copy(bytesPerSecond = 0))
+            }
+        }
+        postChanged()
+    }
+
+    /**
+     * 单流 / 分段共用的产物收尾：体积校验 → 去伪装 → 认容器 → 改名 → 串流检测 → 落库。
+     */
+    private fun finishProgressive(
+        task: OfflineEpisode,
+        dir: File,
+        target: File,
+        result: OfflineProgressiveDownloader.Result,
+    ) {
+        val id = task.id
+        // 完整性校验：服务端声明了多少就必须落多少。
+        // 实测那条进程内代理会回「Content-Range 声明 661MB，实际只发当前游标那一段」，
+        // 若把这种半截产物当成功交出去，用户点开就是黑屏。这层校验挡的是「下载期间游标
+        // 被播放/预加载改走」的场景 —— 那时落盘字节一定对不上声明。
+        // 允许极小容差：部分 CDN 的末尾分片会有几十字节出入，但绝不会差出兆级。
+        if (result.totalBytes > 0) {
+            val actual = target.length()
+            val drift = kotlin.math.abs(actual - result.totalBytes)
+            if (drift > SIZE_TOLERANCE_BYTES) {
+                AppLog.i("echo-offline-task: size mismatch id=" + id +
+                    " declared=" + result.totalBytes + " actual=" + actual)
+                target.delete()
+                failTask(task, OfflineFailure.CONTENT_INVALID)
+                return
+            }
         }
         // 先剥防盗链伪装（部分源把真视频包成「占位图头 + 视频负载」）
         if (OfflineContentSniff.stripImageWrapper(target) < 0) {
@@ -1130,10 +1350,117 @@ object OfflineTaskManager {
         // 扩展名不可信（源站常把 TS/fMP4 伪装成 .mp4）：按真实容器改名后再落库，
         // 否则用户在文件管理器里看到「mp4」却放不了
         val product = renameToContainer(target, dir, container)
+        // 串流检测：上游代理只有一份「当前资源」游标，下载途中被播放/预加载改走时，
+        // 这一集落下的其实是**别的集**的内容。这类文件容器合法、体积也自洽，
+        // 只能靠「与另一已完成的集内容相同」来识别。
+        val duplicate = findDuplicateProduct(task, product)
+        if (duplicate != null) {
+            AppLog.i("echo-offline-task: duplicate content id=" + id +
+                " size=" + product.length() +
+                " headHash=" + headHash(product) +
+                " sameAs=" + duplicate.id + " ep=" + duplicate.episodeIndex)
+            product.delete()
+            failTask(task, OfflineFailure.CONTENT_INVALID)
+            return
+        }
+        AppLog.i("echo-offline-task: product id=" + id +
+            " ep=" + task.episodeIndex +
+            " size=" + product.length() +
+            " container=" + container)
         task.localFilePath = product.absolutePath
         task.totalBytes = product.length()
         task.downloadedBytes = task.totalBytes
+        // 分段下载的进度文件随产物一起作废：留着会让下次下载误用旧偏移
+        File(dir, SEGMENT_STATE_FILE).delete()
         finishTask(task)
+    }
+
+    /**
+     * 产物首段（前 64KB）的弱指纹，用于识别「两个集被喂了同一份内容」。
+     *
+     * 不用全长哈希：整集动辄几百 MB，为了比对读一遍太贵。
+     * 首 64KB 足以区分不同剧集（视频首帧数据各不相同），也足以看出串流（完全相同）。
+     */
+    private fun headHash(file: File): String {
+        return try {
+            java.io.FileInputStream(file).use { input ->
+                val buffer = ByteArray(64 * 1024)
+                var read = 0
+                while (read < buffer.size) {
+                    val step = input.read(buffer, read, buffer.size - read)
+                    if (step <= 0) break
+                    read += step
+                }
+                if (read <= 0) return "empty"
+                val digest = java.security.MessageDigest.getInstance("MD5")
+                digest.update(buffer, 0, read)
+                val bytes = digest.digest()
+                val builder = StringBuilder(bytes.size * 2)
+                for (byte in bytes) {
+                    val value = byte.toInt() and 0xFF
+                    if (value < 0x10) builder.append('0')
+                    builder.append(Integer.toHexString(value))
+                }
+                builder.toString()
+            }
+        } catch (th: Throwable) {
+            "err"
+        }
+    }
+
+    /**
+     * 本集产物是否与**任何已完成的一集**下成了同一份内容。
+     *
+     * 判据与取舍见 [OfflineDuplicateGuard]：字节数完全相等即认定为串流，
+     * 保留先完成的那一集，后到的判无效（宁可牺牲一份，也不让用户拿两个坏文件去试）。
+     *
+     * ⚠️ 比较范围是**全库**而不只是同组：实测证明那条进程内代理的「当前资源」游标是
+     * 进程级的，跨剧同样会互相污染（并发打不同剧的不同集，返回的 `Content-Range` 也一样）。
+     * 只比同组会漏掉「A 剧第 3 集和 B 剧第 1 集落成同一份」这种跨组串流。
+     */
+    private fun findDuplicateProduct(task: OfflineEpisode, product: File): OfflineDuplicateGuard.Entry? {
+        val size = product.length()
+        if (size <= 0) return null
+        val others = try {
+            runBlocking { AppGraph.offlineRepository.allEpisodes() }
+        } catch (th: Throwable) {
+            AppLog.e("echo-offline-task", th)
+            return null
+        }
+        val entries = ArrayList<OfflineDuplicateGuard.Entry>(others.size)
+        val ownHash = headHash(product)
+        for (episode in others) {
+            if (episode.status != OfflineEpisode.STATUS_DONE) continue
+            if (episode.id == task.id) continue
+            val bytes = episode.totalBytes
+            if (bytes <= 0) continue
+            // 体积不同直接跳过，避免为无关条目做磁盘读取
+            if (bytes != size) continue
+            val path = episode.localFilePath
+            val otherHash = if (path.isNullOrEmpty()) "" else headHash(File(path))
+            entries.add(
+                OfflineDuplicateGuard.Entry(
+                    id = episode.id,
+                    groupKey = episode.groupKey(),
+                    episodeIndex = episode.episodeIndex,
+                    sizeBytes = bytes,
+                    filePath = path,
+                    finishedAt = episode.updateTime,
+                    headHash = otherHash,
+                )
+            )
+        }
+        if (entries.isEmpty()) return null
+        val current = OfflineDuplicateGuard.Entry(
+            id = task.id,
+            groupKey = task.groupKey(),
+            episodeIndex = task.episodeIndex,
+            sizeBytes = size,
+            filePath = product.absolutePath,
+            finishedAt = System.currentTimeMillis(),
+            headHash = ownHash,
+        )
+        return OfflineDuplicateGuard.findEarlierDuplicate(current, entries)
     }
 
     /** 前 32 字节的十六进制，仅在容器认不出时打印，用来定位「下完了却认不出」的源。 */
@@ -1309,6 +1636,23 @@ object OfflineTaskManager {
     }
 
     private fun failTask(task: OfflineEpisode, failure: OfflineFailure) {
+        // 环境未就绪（配置还没解析完）不算失败：直接退回等待并退避重排，不消耗自动重试额度。
+        // 否则热启动那 1 秒内的几次「源不存在」会把 MAX_AUTO_RETRY 烧光，任务永久停在 FAILED。
+        if (failure == OfflineFailure.CONFIG_NOT_READY) {
+            val until = System.currentTimeMillis() + CONFIG_NOT_READY_DELAY_MS
+            retryAt[task.id] = until
+            task.status = OfflineEpisode.STATUS_WAITING
+            task.errMsg = failure.name
+            task.updateTime = System.currentTimeMillis()
+            persist(task)
+            postChanged()
+            AppLog.i("echo-offline-task: wait config id=" + task.id)
+            ioScope.launch {
+                delay((until - System.currentTimeMillis()).coerceAtLeast(0L) + 200L)
+                pump()
+            }
+            return
+        }
         val retry = retryCounts[task.id] ?: 0
         if (retry < MAX_AUTO_RETRY) {
             retryCounts[task.id] = retry + 1
@@ -1481,6 +1825,9 @@ object OfflineTaskManager {
 
     // i18n: keep —— 落盘文件名前缀
     private const val SOURCE_FILE_PREFIX = "source."
+
+    /** 分段下载的进度旁路文件名（与 [OfflineSegmentedDownloader] 保持一致）。 */
+    private const val SEGMENT_STATE_FILE = "segment-state"
 
     // i18n: keep —— 下载中的临时扩展名（完成后按真实容器改名）
     private const val DOWNLOADING_EXT = "bin"

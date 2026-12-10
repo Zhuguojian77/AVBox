@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -32,6 +33,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.zpro.avbox.R
 import com.zpro.avbox.bean.VodInfo
@@ -40,6 +42,24 @@ import com.zpro.avbox.ui.components.VodPoster
 
 /** 小屏播放区宽高比（16:9）。 */
 private const val SmallPlayerAspect = 16f / 9f
+
+/**
+ * 信息块海报高度：原来固定 84dp 宽（2:3 → 126dp 高），现改为以高度驱动，+10dp 到 136dp，
+ * 宽度由 2:3 比例自动推导（约 90.7dp），整体等比放大、不拉扁。
+ */
+private val SmallInfoPosterHeight = 140.dp
+
+/** 简介行数。 */
+private const val SmallInfoDescriptionLines = 3
+
+/** 简介行高：比 bodyMedium 默认 20sp 更松一点。 */
+private val SmallInfoDescriptionLineHeight = 22.sp
+
+/** 简介透明度：正文字色再淡一档，弱化视觉重量。 */
+private const val SmallInfoDescriptionAlpha = 0.70f
+
+/** 封面右侧辅助文字（属性/分类/简介）字号：比 bodySmall 的 12sp 略大一点。 */
+private val SmallInfoSecondaryFontSize = 13.sp
 
 /**
  * 详情页顶部的小屏播放区。
@@ -81,8 +101,8 @@ internal fun DetailSmallPlayer(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 // 父容器已含状态栏偏移，这里只补视频区内的边距，
-                // 与播放器底栏同一水平基线（底栏 previewMode 下内边距约 8dp）。
-                .padding(end = 16.dp, bottom = 8.dp),
+                // 与播放器底栏同一水平基线（底栏 previewMode 下内边距约 2dp）。
+                .padding(end = 16.dp, bottom = 2.dp),
         )
     }
 }
@@ -137,7 +157,7 @@ internal fun DetailInfoBlockBelowPlayer(
                 year = info.year,
                 altName = info.en,
                 modifier = Modifier
-                    .width(84.dp)
+                    .height(SmallInfoPosterHeight)
                     .aspectRatio(2f / 3f)
                     .clip(RoundedCornerShape(10.dp)),
             )
@@ -158,7 +178,7 @@ internal fun DetailInfoBlockBelowPlayer(
                 if (meta.isNotEmpty()) {
                     Text(
                         text = meta,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = SmallInfoSecondaryFontSize),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -173,7 +193,7 @@ internal fun DetailInfoBlockBelowPlayer(
                 if (types.isNotEmpty()) {
                     Text(
                         text = types,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = SmallInfoSecondaryFontSize),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -185,9 +205,12 @@ internal fun DetailInfoBlockBelowPlayer(
                 if (description.isNotEmpty()) {
                     Text(
                         text = description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 4,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = SmallInfoSecondaryFontSize,
+                            lineHeight = SmallInfoDescriptionLineHeight,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = SmallInfoDescriptionAlpha),
+                        maxLines = SmallInfoDescriptionLines,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 8.dp),
                     )

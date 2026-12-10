@@ -23,7 +23,7 @@ class PlaybackPathTakeoverTest {
             PlaybackPath.Local,
             PlaybackPathPrompt.next(
                 current = PlaybackPath.Local,
-                lastNotified = null,
+                lastEvaluated = null,
                 firstPlay = true,
                 entry = PlaybackEntryKind.History,
             ),

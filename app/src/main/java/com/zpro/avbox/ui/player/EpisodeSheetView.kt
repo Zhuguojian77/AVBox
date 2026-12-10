@@ -28,7 +28,6 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -42,7 +41,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import com.zpro.avbox.R
 import com.zpro.avbox.bean.EpisodePlaylist
 import com.zpro.avbox.ui.components.AVBoxBottomSheet
+import com.zpro.avbox.ui.components.CacheCornerBadge
 import com.zpro.avbox.ui.components.LocalSheetDismiss
 import com.zpro.avbox.ui.theme.filterChipColors
 import kotlinx.coroutines.launch
@@ -253,32 +252,19 @@ internal fun EpisodeSheetView(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     gridItemsIndexed(episodes, key = { _, item -> item.number }) { _, item ->
-                        FilterChip(
-                            selected = item.number == (list?.currentNumber ?: -1),
-                            onClick = {
-                                onSelect(item.number)
-                                dismissAnimated()
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(40.dp),
-                            label = {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    // 缓存标识：同一集在「全部剧集」视图里也要能看出已缓存。
-                                    if (item.cached) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_play_cache),
-                                            contentDescription = stringResource(R.string.history_cached_badge),
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier
-                                                .size(12.dp)
-                                                .padding(end = 0.dp),
-                                        )
-                                    }
+                        // 缓存标识用**实底角标**压在芯片左上角：走 Box 叠层而不是塞进 label，
+                        // 这样它不占文字宽度（以前内联图标会挤掉集名，长集名更容易被截断）。
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            FilterChip(
+                                selected = item.number == (list?.currentNumber ?: -1),
+                                onClick = {
+                                    onSelect(item.number)
+                                    dismissAnimated()
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(40.dp),
+                                label = {
                                     Text(
                                         text = item.name?.takeIf { it.isNotEmpty() }
                                             ?: (item.number + 1).toString(),
@@ -287,15 +273,20 @@ internal fun EpisodeSheetView(
                                         textAlign = TextAlign.Center,
                                         fontSize = 13.sp,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .padding(start = if (item.cached) 4.dp else 0.dp),
+                                        modifier = Modifier.fillMaxWidth(),
                                     )
-                                }
-                            },
-                            contentPadding = PaddingValues(horizontal = 6.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = MaterialTheme.colorScheme.filterChipColors(),
-                        )
+                                },
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = MaterialTheme.colorScheme.filterChipColors(),
+                            )
+                            if (item.cached) {
+                                // 贴边角标：与芯片左上圆角重合，不内缩、不占文字宽度。
+                                CacheCornerBadge(
+                                    modifier = Modifier.align(Alignment.TopStart),
+                                )
+                            }
+                        }
                     }
                     }
                 }

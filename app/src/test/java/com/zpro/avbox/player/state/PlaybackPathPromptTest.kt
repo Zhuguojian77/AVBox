@@ -19,7 +19,7 @@ class PlaybackPathPromptTest {
         assertNull(
             PlaybackPathPrompt.next(
                 current = PlaybackPath.Online,
-                lastNotified = null,
+                lastEvaluated = null,
                 firstPlay = true,
                 entry = PlaybackEntryKind.Online,
             ),
@@ -32,7 +32,7 @@ class PlaybackPathPromptTest {
             PlaybackPath.Local,
             PlaybackPathPrompt.next(
                 current = PlaybackPath.Local,
-                lastNotified = null,
+                lastEvaluated = null,
                 firstPlay = true,
                 entry = PlaybackEntryKind.Online,
             ),
@@ -45,7 +45,7 @@ class PlaybackPathPromptTest {
         assertNull(
             PlaybackPathPrompt.next(
                 current = PlaybackPath.Local,
-                lastNotified = null,
+                lastEvaluated = null,
                 firstPlay = true,
                 entry = PlaybackEntryKind.Cache,
             ),
@@ -59,7 +59,7 @@ class PlaybackPathPromptTest {
             PlaybackPath.Local,
             PlaybackPathPrompt.next(
                 current = PlaybackPath.Local,
-                lastNotified = null,
+                lastEvaluated = null,
                 firstPlay = true,
                 entry = PlaybackEntryKind.History,
             ),
@@ -68,7 +68,7 @@ class PlaybackPathPromptTest {
             PlaybackPath.Online,
             PlaybackPathPrompt.next(
                 current = PlaybackPath.Online,
-                lastNotified = null,
+                lastEvaluated = null,
                 firstPlay = true,
                 entry = PlaybackEntryKind.History,
             ),
@@ -81,7 +81,7 @@ class PlaybackPathPromptTest {
         assertNull(
             PlaybackPathPrompt.next(
                 current = PlaybackPath.Local,
-                lastNotified = PlaybackPath.Local,
+                lastEvaluated = PlaybackPath.Local,
                 firstPlay = false,
                 entry = PlaybackEntryKind.Cache,
             ),
@@ -89,7 +89,7 @@ class PlaybackPathPromptTest {
         assertNull(
             PlaybackPathPrompt.next(
                 current = PlaybackPath.Online,
-                lastNotified = PlaybackPath.Online,
+                lastEvaluated = PlaybackPath.Online,
                 firstPlay = false,
                 entry = PlaybackEntryKind.Online,
             ),
@@ -103,7 +103,7 @@ class PlaybackPathPromptTest {
             PlaybackPath.Online,
             PlaybackPathPrompt.next(
                 current = PlaybackPath.Online,
-                lastNotified = PlaybackPath.Local,
+                lastEvaluated = PlaybackPath.Local,
                 firstPlay = false,
                 entry = PlaybackEntryKind.Cache,
             ),
@@ -112,7 +112,7 @@ class PlaybackPathPromptTest {
             PlaybackPath.Local,
             PlaybackPathPrompt.next(
                 current = PlaybackPath.Local,
-                lastNotified = PlaybackPath.Online,
+                lastEvaluated = PlaybackPath.Online,
                 firstPlay = false,
                 entry = PlaybackEntryKind.Online,
             ),
@@ -126,10 +126,50 @@ class PlaybackPathPromptTest {
             PlaybackPath.Online,
             PlaybackPathPrompt.next(
                 current = PlaybackPath.Online,
-                lastNotified = null,
+                lastEvaluated = null,
                 firstPlay = false,
                 entry = PlaybackEntryKind.Cache,
             ),
+        )
+    }
+
+    /**
+     * 回归：三条入口路线必须彼此独立，每次重新启播都从「首次」重新判断。
+     *
+     * 真机缺陷：缓存入口播过一次缓存后，控制器里残留「当前是离线播放」的标记，
+     * 之后从任何入口播缓存都不再提示（在线入口本应提示「正在播放缓存」）。
+     * 修复要点：每次进入播放页都会重置，且首次被静默时也要记下当时的路径。
+     */
+    @Test
+    fun entriesAreIndependent_perSessionReset() {
+        // 第 1 次：缓存入口首次 → 静默（入口规则），但归属路线应当各自独立。
+        assertNull(
+            PlaybackPathPrompt.next(PlaybackPath.Local, null, firstPlay = true, PlaybackEntryKind.Cache),
+        )
+        // 第 2 次（重新启播，状态已重置）：在线入口首次且命中缓存 → 必须提示。
+        assertEquals(
+            PlaybackPath.Local,
+            PlaybackPathPrompt.next(PlaybackPath.Local, null, firstPlay = true, PlaybackEntryKind.Online),
+        )
+        // 第 3 次（再次重置）：历史入口首次 → 必然提示。
+        assertEquals(
+            PlaybackPath.Local,
+            PlaybackPathPrompt.next(PlaybackPath.Local, null, firstPlay = true, PlaybackEntryKind.History),
+        )
+    }
+
+    /**
+     * 首次被入口规则静默后，同路径的「后续切集」不能被当成路径变化而误提示。
+     *
+     * 这要求调用方把**评估过的路径**（而非仅提示过的路径）回填给下一次判断。
+     */
+    @Test
+    fun silentFirstPlay_thenSamePathSubsequent_silent() {
+        assertNull(
+            PlaybackPathPrompt.next(PlaybackPath.Local, lastEvaluated = PlaybackPath.Local, firstPlay = false, PlaybackEntryKind.Cache),
+        )
+        assertNull(
+            PlaybackPathPrompt.next(PlaybackPath.Online, lastEvaluated = PlaybackPath.Online, firstPlay = false, PlaybackEntryKind.Online),
         )
     }
 }

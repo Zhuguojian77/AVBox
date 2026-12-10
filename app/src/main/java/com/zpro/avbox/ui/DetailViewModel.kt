@@ -712,6 +712,18 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     }
 
     /**
+     * 静默清掉兜底面板的打开标记（**不发命令**）。
+     *
+     * 未起播时面板由详情页本地渲染（见 `DetailEpisodeSheetFallback`），起播后渲染点
+     * 换成容器里的 `PlayerOverlay`。若不清位，等容器被释放（离开播放页等）会突然
+     * 冒出一个没人点过的面板；而发 `SetEpisodeSheetOpen(false)` 又会把容器里刚打开的
+     * 面板误关，所以这里只清状态。
+     */
+    fun clearEpisodeSheetFlag() {
+        _episodeSheet.value = false
+    }
+
+    /**
      * 构造选集面板状态（供 `PlayContainer` 打开面板时拉取）。
      *
      * 面板由 `PlayerOverlay` 统一渲染，只认 `PlayerUiState`，所以这里把数据与回调一起交出去。
@@ -737,8 +749,13 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         )
     }
 
-    /** 当前线路是否存在可播放的缓存集（不依赖当前展示的视图）。 */
-    private fun hasAnyCachedEpisode(): Boolean {
+    /**
+     * 当前线路是否存在可播放的缓存集（不依赖当前展示的视图）。
+     *
+     * 详情页未起播时的兜底面板（`DetailEpisodeSheetFallback`）要在组合期调用它，
+     * 所以放宽到模块内可见：调用方需订阅 [cacheEpoch]，缓存完成/删除后才会重算。
+     */
+    internal fun hasAnyCachedEpisode(): Boolean {
         val flag = vodInfo?.playFlag ?: return false
         return offlineEpisodes.value.any {
             it.sourceKey == sourceKey && it.vodId == vodId && it.flag == flag &&
@@ -1171,12 +1188,17 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
                 }
                 if (detailToken != detailBuildToken || sourceKey != recordKey || vodId != recordId) return@launch
                 info = if (record != null) {
-                    // 历史入口：把上次那一集的集名记下来，后面跨线路/跨下标折算时用。
+                    // 把上次那一集的集名记下来，后面跨线路/跨下标折算时用。
                     //
-                    // ⚠️ 历史记录的 seriesMap / seriesFlags 是被**序列化排除**的，
+                    // ⚠️ 历史记录的 seriesMap / seriesFlags 是**序列化排除**的，
                     // 所以这里能拿到的只有 playNote（播放时写入的集名）。
+                    //
+                    // ⚠️ 不再只在「历史入口」采集：缓存入口的 `playIndex` 是**压缩下标**
+                    // （只算已缓存集），从在线入口读回来时直接索引全量列表会落到别的集上
+                    // （真机：缓存页播第 3 集，在线详情选中第 17 集）。集名是唯一稳定的对齐依据，
+                    // 所以任何入口都按集名再校准一次。
+                    historyResumeEpisode = record.playNote.takeIf { it.isNotEmpty() }
                     if (resumeFromHistory) {
-                        historyResumeEpisode = record.playNote.takeIf { it.isNotEmpty() }
                         AppLog.i(
                             "echo-detail resume-record flag=${record.playFlag} index=${record.playIndex}" +
                                 " note='${record.playNote}'",
@@ -1206,14 +1228,15 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
                 info = info.copy(playFlag = restored.first, playIndex = restored.second)
                 resetEngineState(keepChips = true)
                 val playingList = info.seriesMap?.get(info.playFlag)
-                // 历史入口：按「上次那一集的集名」把集号折算到当前线路。
+                // 按「上次那一集的集名」把集号折算到当前线路。
                 //
                 // ⚠️ 必须放在**所有**下标改写之后（reverse / keepFlag / restoredSelection），
                 // 否则前面任何一步都会把折算结果覆盖掉 —— 这就是「偶现不恢复到上次那一集」的原因。
                 // 列表可能是倒序的，但集名匹配与顺序无关，所以折算本身不受 reverse 影响。
-                if (resumeFromHistory) {
-                    info = resolveHistoryResume(info)
-                }
+                //
+                // ⚠️ 对所有入口都做：缓存入口写进历史的是**压缩下标**，直接拿它索引全量列表
+                // 会指到别的集（真机：缓存页播第 3 集，在线详情选中第 17 集）。
+                info = resolveHistoryResume(info, allowLineSwitch = resumeFromHistory)
                 if (!playingList.isNullOrEmpty()) {
                     info = info.copy(playIndex = info.playIndex.coerceIn(0, playingList.size - 1))
                 }
@@ -1519,8 +1542,11 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
      *
      * 集名匹配必须走「集号优先 + 归一化包含」：历史里存的常是 `第12集`，
      * 而源站集名是 `[825.87MB] 斗破第3季 第12集_4K.mp4`，精确相等永远命中不了。
+     *
+     * @param allowLineSwitch 是否允许为了匹配集名而**换线路**。只有历史入口可以；
+     * 在线/缓存入口只做同线路内的下标校准，避免默认线路被悄悄换掉。
      */
-    private fun resolveHistoryResume(info: VodInfo): VodInfo {
+    private fun resolveHistoryResume(info: VodInfo, allowLineSwitch: Boolean): VodInfo {
         val episodeName = historyResumeEpisode?.takeIf { it.isNotEmpty() } ?: return info
         val target = EpisodeMatcher.extractEpisodeNumber(episodeName)
         val flag = info.playFlag
@@ -1552,6 +1578,9 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         }
         for ((candidateFlag, candidateList) in info.seriesMap.orEmpty()) {
             if (candidateFlag == flag) continue
+            // 非历史入口只做「同线路内的下标校准」：用户从在线入口进详情页，
+            // 默认线路不该被历史里的另一条线路悄悄替换掉。
+            if (!allowLineSwitch) break
             val index = matchIndex(candidateList)
             if (index >= 0) {
                 AppLog.i("echo-detail resume switch line=$candidateFlag index=$index episode=$episodeName")

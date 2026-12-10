@@ -54,6 +54,9 @@ class PlaybackActivity : BaseActivity(), PageHost {
         private const val EXTRA_GROUP_KEY = "groupKey"
         private const val EXTRA_EPISODE_INDEX = "episodeIndex"
 
+        /** 由详情页小窗**交接**过来（同一段播放接着放），不是一次新的起播。 */
+        private const val EXTRA_HANDOVER = "handover"
+
         const val ENTRY_ONLINE = "online"
         const val ENTRY_CACHE = "cache"
         const val ENTRY_HISTORY = "history"
@@ -61,6 +64,7 @@ class PlaybackActivity : BaseActivity(), PageHost {
         /**
          * @param entry 入口类型，决定首次起播的路径提示（见 `PlaybackPathPrompt`）
          * @param cacheMode 选集列表默认视图：true = 仅缓存
+         * @param handover true = 从详情页小窗交接过来的同一段播放（不重置路径提示）
          */
         fun start(
             context: Context,
@@ -68,12 +72,14 @@ class PlaybackActivity : BaseActivity(), PageHost {
             sourceKey: String?,
             entry: String,
             cacheMode: Boolean,
+            handover: Boolean = false,
         ) {
             val intent = Intent(context, PlaybackActivity::class.java)
                 .putExtra(EXTRA_VOD, vod)
                 .putExtra(EXTRA_SOURCE_KEY, sourceKey.orEmpty())
                 .putExtra(EXTRA_ENTRY, entry)
                 .putExtra(EXTRA_CACHE_MODE, cacheMode)
+                .putExtra(EXTRA_HANDOVER, handover)
             context.startActivity(intent)
         }
 
@@ -112,6 +118,18 @@ class PlaybackActivity : BaseActivity(), PageHost {
     /** 缓存入口：起播时只有本地已缓存集，选集列表是「压缩排列」。 */
     private var cacheOnlyMode = false
 
+    /** 从详情页小窗交接过来的同一段播放：不重置路径提示（否则会重复提示一次）。 */
+    private var handoverFromDetail = false
+
+    /**
+     * 缓存入口的「压缩下标 → 源站集号」映射（`playIndex` 是已缓存集里的位置）。
+     *
+     * 历史记录一律写**源站集号**：详情页从在线入口进来时直接拿 `playIndex` 索引全量列表，
+     * 写压缩下标会落到别的集上（真机：缓存页播第 3 集，在线详情定位到第 17 集）。
+     * 切到「全部剧集」后列表已换成源站全量，这里置空。
+     */
+    private var cacheSourceIndexes: List<Int>? = null
+
     /** 「全部剧集」详情是否已经请求过（懒加载，只请求一次）。 */
     private var detailRequested = false
 
@@ -133,6 +151,7 @@ class PlaybackActivity : BaseActivity(), PageHost {
         startVod = intent.getSerializableExtraCompat(EXTRA_VOD)
         startSourceKey = intent.getStringExtra(EXTRA_SOURCE_KEY).orEmpty()
         val groupKey = intent.getStringExtra(EXTRA_GROUP_KEY).orEmpty()
+        handoverFromDetail = intent.getBooleanExtra(EXTRA_HANDOVER, false)
         entryKind = when (intent.getStringExtra(EXTRA_ENTRY)) {
             ENTRY_CACHE -> PlaybackEntryKind.Cache
             ENTRY_HISTORY -> PlaybackEntryKind.History
@@ -218,7 +237,11 @@ class PlaybackActivity : BaseActivity(), PageHost {
     private fun adoptOnlineContent(info: VodInfo) {
         val scheduler = playContainer?.scheduler ?: return
         val playing = scheduler.vod() ?: return
-        if (playing.seriesMap == info.seriesMap) return
+        if (playing.seriesMap == info.seriesMap) {
+            // 已经是源站全量列表：压缩下标映射不再适用，避免把源站集号又折算一次。
+            cacheSourceIndexes = null
+            return
+        }
         val flag = info.playFlag
         val list = info.seriesMap?.get(flag).orEmpty()
         if (list.isEmpty()) return
@@ -232,6 +255,8 @@ class PlaybackActivity : BaseActivity(), PageHost {
         } ?: playing.playIndex.coerceIn(0, list.size - 1)
         val updated = info.copy(playIndex = targetIndex)
         scheduler.adoptContent(updated)
+        // 列表已换成源站全量：压缩下标映射失效，后续写历史直接存 playIndex 即可。
+        cacheSourceIndexes = null
         AppLog.i("echo-playback adopt online: $flag/$targetIndex name='${currentName}'")
     }
 
@@ -280,6 +305,10 @@ class PlaybackActivity : BaseActivity(), PageHost {
         val seriesMap = LinkedHashMap<String?, MutableList<VodInfo.VodSeries>>()
         seriesMap[flag] = series
         val flags = arrayListOf(VodInfo.VodSeriesFlag(flag))
+        // 缓存列表是「压缩排列」：下标 = 已缓存集里的位置，而 episodeIndex 才是源站集号。
+        // 历史记录必须写**源站集号** —— 详情页从在线入口进来时拿 `playIndex` 直接索引
+        // 全量 `seriesMap`，压缩下标会落在别的集上（真机：第 3 集被定位到第 17 集）。
+        cacheSourceIndexes = done.map { it.episodeIndex }
         return VodInfo(
             id = first.vodId,
             name = first.vodName,
@@ -296,6 +325,19 @@ class PlaybackActivity : BaseActivity(), PageHost {
         )
     }
 
+    /**
+     * 写历史前把缓存入口的**压缩下标**折算成**源站集号**。
+     *
+     * 缓存入口的 `seriesMap` 只有已缓存集（可能是自定义顺序），`playIndex` 是压缩后的位置；
+     * 详情页从在线入口进来时拿 `playIndex` 直接索引全量列表，写压缩下标会落到别的集上
+     * （真机：缓存页播第 3 集，在线详情选中第 17 集）。
+     */
+    private fun historyInfo(vod: VodInfo): VodInfo {
+        val indexes = cacheSourceIndexes ?: return vod
+        val sourceIndex = indexes.getOrNull(vod.playIndex) ?: return vod
+        return vod.copy(playIndex = sourceIndex)
+    }
+
     private fun startPlayback() {
         val vod = startVod ?: return
         startJob?.cancel()
@@ -304,10 +346,20 @@ class PlaybackActivity : BaseActivity(), PageHost {
             val container = ensurePlayContainer()
             val sourceKey = startSourceKey.ifEmpty { vod.sourceKey.orEmpty() }
             EpisodeTotals.putFromVod(vod)
-            HistoryWriter.writeEntry(sourceKey, vod, cacheEntry = entryKind == PlaybackEntryKind.Cache)
+            HistoryWriter.writeEntry(
+                sourceKey,
+                historyInfo(vod),
+                cacheEntry = entryKind == PlaybackEntryKind.Cache,
+            )
             // ⚠️ 入口类型与选集顺序必须在 setData **之前**声明：
             // 复用已有内核时 setData 可能同步走到 goPlayUrl，那里就会触发路径提示；
             // 晚一步设置会让首次提示被判定成「非首集」而静默跳过（真机表现：在线入口播缓存不提示）。
+            //
+            // 本页是一次**新的播放入口判断**：控制器是进程级单例，必须先清掉上一次播放
+            // （可能是别的入口 / 别的页面）留下的「当前是离线播放」标记，否则三条入口
+            // 路线互相污染 —— 真机表现就是「缓存入口播过一次缓存后，从在线入口播缓存不提示」。
+            // 由详情页小窗交接过来的是同一段播放（提示已经在详情页给过），不重置。
+            if (!handoverFromDetail) container.scheduler.resetPlaybackPathPrompt()
             container.scheduler.setPlaybackEntry(
                 entryKind,
                 vod.sourceKey + "|" + vod.id + "|" + vod.playFlag,
@@ -375,7 +427,11 @@ class PlaybackActivity : BaseActivity(), PageHost {
                 val playing = playContainer?.scheduler?.vod() ?: return@collect
                 if (cfg.isNullOrEmpty() || cfg == playing.playerCfg) return@collect
                 val updated = playing.copy(playerCfg = cfg)
-                HistoryWriter.writeEntry(updated.sourceKey.orEmpty(), updated, cacheEntry = updated.offlineRecord)
+                HistoryWriter.writeEntry(
+                    updated.sourceKey.orEmpty(),
+                    historyInfo(updated),
+                    cacheEntry = updated.offlineRecord,
+                )
             }
         }
         watchSelection()
@@ -390,7 +446,11 @@ class PlaybackActivity : BaseActivity(), PageHost {
                     playNote = playing.seriesMap?.get(playing.playFlag)
                         ?.getOrNull(playing.playIndex)?.name.orEmpty(),
                 )
-                HistoryWriter.writeEntry(updated.sourceKey.orEmpty(), updated, cacheEntry = updated.offlineRecord)
+                HistoryWriter.writeEntry(
+                    updated.sourceKey.orEmpty(),
+                    historyInfo(updated),
+                    cacheEntry = updated.offlineRecord,
+                )
                 // 切集后的路径提示同样等「真正起播」那一刻（PlaybackController.goPlayUrl），
                 // 这里只同步历史，避免在地址解析完成前把在线误判成最终路径。
             }

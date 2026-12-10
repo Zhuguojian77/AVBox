@@ -27,14 +27,16 @@ internal object PlaybackPathPrompt {
      * 算出这次要不要提示。
      *
      * @param current 当前这集的实际路径
-     * @param lastNotified 上一次提示过的路径（null = 还没提示过）
+     * @param lastEvaluated 上一次**评估过**的路径（null = 本次播放还没评估过）。
+     *        注意不是「提示过的路径」——首次被入口规则静默时也要记下，否则下一次同路径
+     *        会被当成「路径变化」而误提示。
      * @param firstPlay 是不是本次播放的第一集
      * @param entry 入口类型
      * @return 需要提示的路径；null = 不提示
      */
     fun next(
         current: PlaybackPath,
-        lastNotified: PlaybackPath?,
+        lastEvaluated: PlaybackPath?,
         firstPlay: Boolean,
         entry: PlaybackEntryKind,
     ): PlaybackPath? {
@@ -49,6 +51,6 @@ internal object PlaybackPathPrompt {
             }
         }
         // 后续切集：只有路径真的变了才提示，连续同路径不重复。
-        return current.takeIf { it != lastNotified }
+        return current.takeIf { it != lastEvaluated }
     }
 }

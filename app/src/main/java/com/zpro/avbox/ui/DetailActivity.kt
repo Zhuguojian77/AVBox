@@ -52,6 +52,9 @@ class DetailActivity : BaseActivity(), PageHost {
     private var pendingEpisodeSync = false
     private var videoSizeWatchArmed = false
 
+    /** 本页已声明过路径提示的内容键（`sourceKey|vodId|flag`）：换片 / 换线路时重置一次。 */
+    private var pathPromptContentKey: String? = null
+
     private val localSubtitlePicker = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -211,7 +214,28 @@ class DetailActivity : BaseActivity(), PageHost {
         }
     }
 
-    override fun episodeSheetState(): EpisodeSheetState? = vm.buildEpisodeSheetState()
+    override fun episodeSheetState(): EpisodeSheetState? {
+        val sheet = vm.buildEpisodeSheetState() ?: return null
+        // ⚠️ 切「全部 / 缓存」只调 `vm.toggleEpisodeCacheMode()` 的话，重建出来的列表
+        // 只落在 VM 的 flow 上；小窗面板的数据是**打开时快照**进 `PlayerUiState` 的，
+        // 不重新拉一次就一直是旧列表 —— 真机表现为「切了没反应，取消再弹一次才对」。
+        // 与 `PlaybackActivity.episodeSheetState()` 的 `refreshSheetAfterModeChange` 同一处理。
+        return EpisodeSheetState(
+            playlist = sheet.playlist,
+            title = sheet.title,
+            canSwitchToCache = sheet.canSwitchToCache,
+            qualityOptions = sheet.qualityOptions,
+            qualitySelected = sheet.qualitySelected,
+            onSelectQuality = sheet.onSelectQuality,
+            onToggleCacheMode = {
+                vm.toggleEpisodeCacheMode()
+                playContainer?.refreshEpisodeSheet()
+            },
+            loading = sheet.loading,
+            opaque = sheet.opaque,
+            onSelect = sheet.onSelect,
+        )
+    }
     fun playCurrent() {
         val container = ensurePlayContainer()
         container.cancelCastWait()
@@ -224,10 +248,18 @@ class DetailActivity : BaseActivity(), PageHost {
         }
         // 起播前声明入口类型：历史入口（小屏形态）首次必须提示一次播放路径。
         // 传内容键让它幂等 —— 小窗切集也会走到这里，重复设置不能把「首次」状态重置。
-        container.scheduler.setPlaybackEntry(
-            vm.playbackEntryKind(),
-            vm.vodInfo?.let { it.sourceKey + "|" + it.id + "|" + it.playFlag },
-        )
+        //
+        // ⚠️ 换了影片 / 换了线路（= 本页的一次全新播放）之前先重置路径提示状态：
+        // 控制器是进程级单例，上一次播放（可能是别的入口 / 别的页面）留下的
+        // 「当前是离线播放」标记必须清掉，否则三条入口路线会互相污染 ——
+        // 真机表现就是「缓存入口播过一次缓存后，从在线入口播缓存再也不提示」。
+        // 页内同一部片的切集不重置，仍走「路径变化才提示」的既有逻辑。
+        val contentKey = vm.vodInfo?.let { it.sourceKey + "|" + it.id + "|" + it.playFlag }
+        if (contentKey != pathPromptContentKey) {
+            pathPromptContentKey = contentKey
+            container.scheduler.resetPlaybackPathPrompt()
+        }
+        container.scheduler.setPlaybackEntry(vm.playbackEntryKind(), contentKey)
         // 起播前注入选集顺序：小屏里的「下一集 / 自动连播」要靠它决定方向
         // （倒序、缓存自定义顺序都体现在这份列表里）。
         container.scheduler.updateEpisodePlaylist(vm.playlist.value)
@@ -267,6 +299,8 @@ class DetailActivity : BaseActivity(), PageHost {
                 else -> PlaybackActivity.ENTRY_ONLINE
             },
             cacheEntry,
+            // 本页已起播（小窗在播）：这是同一段播放的交接，播放页不该再提示一次路径。
+            handover = container != null && vm.playingVod.value != null,
         )
     }
 

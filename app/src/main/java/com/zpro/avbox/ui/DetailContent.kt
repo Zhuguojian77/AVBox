@@ -49,11 +49,14 @@ internal fun DetailContent(
 
     // 「已起播」以引擎真的装上了本片为准：只看 playSignal 不够（历史入口会自动起播，
     // 而从播放页返回时引擎里已经是同一部片）。
-    val playingVod by vm.playingVod.collectAsState()
     val smallPlayerEnabled by vm.smallPlayerEnabled.collectAsState()
     // 小屏只在「历史入口」这类需要页内续播的场景出现；在线入口点播放是直接进播放页，
     // 回到详情页应保持大海报 Hero。
-    val started = smallPlayerEnabled && playingVod != null
+    //
+    // ⚠️ 历史入口从**第一帧**就按小窗形态排版，不等 `playingVod`（那是起播后才回填的）：
+    // 以前等 `playingVod != null` 才切，loading 结束到起播之间会先画大海报，
+    // 真机表现为「进去闪一下海报再变成小窗」。Ready 态必有可播集，小窗先铺黑等容器即可。
+    val started = smallPlayerEnabled && episodes.isNotEmpty()
 
     LazyColumn(
         state = listState,

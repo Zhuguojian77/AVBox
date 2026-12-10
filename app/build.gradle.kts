@@ -246,5 +246,5 @@ val launchDebugApp = tasks.register("launchDebugApp") {
 }
 
 tasks.matching { it.name == "installDebug" }.configureEach {
-    finalizedBy(launchDebugApp)
+    // finalizedBy(launchDebugApp)
 }

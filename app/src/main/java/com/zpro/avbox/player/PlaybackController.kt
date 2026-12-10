@@ -79,10 +79,15 @@ class PlaybackController {
 
     private var playbackEntry: PlaybackEntryKind = PlaybackEntryKind.Online
 
-    /** 上一次提示过的路径：连续同路径只提示一次，只有路径切换才再提示。 */
-    private var pathNotified: PlaybackPath? = null
+    /**
+     * 上一次**评估过**的路径（不一定提示过）：连续同路径只提示一次，只有路径切换才再提示。
+     *
+     * ⚠️ 首次被入口规则静默时也必须记下当时路径（缓存入口 → 缓存），否则第二次同路径
+     * 会被当成「路径变化」而误提示。
+     */
+    private var lastEvaluatedPath: PlaybackPath? = null
 
-    /** 本次播放的第一集还没提示过（入口策略只作用于第一集）。 */
+    /** 本次播放的第一集还没评估过（入口策略只作用于第一集）。 */
     private var firstPlayPending = false
 
     /** 上一次设置入口时的内容键（`sourceKey|vodId|flag`），用于让 [setPlaybackEntry] 幂等。 */
@@ -199,14 +204,35 @@ class PlaybackController {
      * 前都调 —— 小窗切集也会走起播链路，**重复调用会把 `firstPlayPending` 又置回 true**，
      * 于是每次切集都被当成「首次起播」，后续的「路径变化才提示」规则完全失效。
      * 这里按「内容是否变化」幂等：同一部片同一线路重复设置不重置状态。
+     *
+     * ⚠️ 跨页面的一次性重置由 [resetPlaybackPathPrompt] 负责（每个播放页容器创建时调用），
+     * 不能靠这里的幂等 —— 同一个内容键从不同入口进来时 `sameContent` 为 true，
+     * 会把上一次入口的判定结果（`lastEvaluatedPath` / `firstPlayPending`）带到这一次，
+     * 真机表现就是「缓存入口播过一次缓存，之后任何入口播缓存都不提示」。
      */
     fun setPlaybackEntry(entry: PlaybackEntryKind, contentKey: String? = null) {
         val sameContent = contentKey != null && contentKey == entryContentKey
+        // 入口变了也要重置：同一个内容键从不同入口进来（先缓存入口、后在线入口）
+        // 必须重新判一次，否则会把上一次入口的结论当成这一次的。
+        val sameEntry = entry == playbackEntry
         playbackEntry = entry
-        if (sameContent) return
+        if (sameContent && sameEntry) return
         entryContentKey = contentKey
-        pathNotified = null
+        lastEvaluatedPath = null
         firstPlayPending = true
+    }
+
+    /**
+     * 重置路径提示状态 —— 每次**进入一个播放页**（容器创建）时调用一次。
+     *
+     * 三条入口路线（在线 / 缓存 / 历史）的首次判断必须彼此独立：退出页面重进播放，
+     * 上一次的「当前是离线播放」标记不能留到这一次。
+     */
+    fun resetPlaybackPathPrompt() {
+        playbackEntry = PlaybackEntryKind.Online
+        lastEvaluatedPath = null
+        firstPlayPending = false
+        entryContentKey = null
     }
 
     /**
@@ -236,13 +262,17 @@ class PlaybackController {
             ) != null
         val path = if (local) PlaybackPath.Local else PlaybackPath.Online
         val first = firstPlayPending
-        val target = PlaybackPathPrompt.next(path, pathNotified, first, playbackEntry) ?: return
+        // ⚠️ 首次即使被入口规则静默也要「消费」掉并记下当时的路径：
+        // 否则 `firstPlayPending` 永远为 true（入口规则持续生效），或 `lastEvaluatedPath`
+        // 一直为 null（下一次同路径被误判成「路径变化」而重复提示）。
+        val target = PlaybackPathPrompt.next(path, lastEvaluatedPath, first, playbackEntry)
+        lastEvaluatedPath = path
+        firstPlayPending = false
+        if (target == null) return
         AppLog.i(
             "echo-path-hint path=" + path + " first=" + first +
                 " entry=" + playbackEntry + " name=" + vs?.name,
         )
-        pathNotified = target
-        firstPlayPending = false
         bridge.showPathHint(target)
     }
 

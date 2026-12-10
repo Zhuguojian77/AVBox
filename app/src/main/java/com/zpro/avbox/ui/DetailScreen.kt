@@ -203,6 +203,12 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
         }
     }
 
+    // 容器一出现，面板渲染点就换成容器里的 `PlayerOverlay`：先清掉本地兜底标记，
+    // 否则容器释放（离开播放页等）时这份面板会「自己冒出来」。
+    LaunchedEffect(container) {
+        if (container != null) vm.clearEpisodeSheetFlag()
+    }
+
     LaunchedEffect(vm) {
         vm.playbackCommands.collect { command ->
             // ⚠️ 只有容器真的存在时才能转发；未起播时容器为 null，
@@ -474,6 +480,14 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
 
             container?.uiState()?.let { PlayerCastOverlay(it, opaque = false) }
 
+            // 未起播（没有播放容器）时的选集面板兜底。
+            // 面板的唯一渲染点是 `PlayerOverlay`，而它只在容器/内核起来之后才存在 ——
+            // 默认态点「全部」根本没有渲染点，于是「点了没反应」。这里只在**容器不存在**
+            // 时补画一份，与播放器内那份互斥，不会出现「取消后重弹」。
+            if (container == null) {
+                DetailEpisodeSheetFallback(vm = vm)
+            }
+
             if (inTransition) {
                 Box(
                     modifier = Modifier
@@ -489,13 +503,51 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
             }
         }
 
-        // 选集面板统一由 `PlayerOverlay` 渲染（唯一渲染点）：
-        // 这里不再自己画一份 —— 两套同时存在会导致「取消后重弹」「偶发打不开」，
-        // 而且本地这份走不到 `SheetHost` 的磨砂通道。
-        // 小窗形态下由容器把 `opaque = false` 传下去，从而拿到磨砂底。
+        // 选集面板由 `PlayerOverlay` 渲染（唯一渲染点），但那只在**容器存在时**才有；
+        // 未起播的默认态没有渲染点，由上面的 `DetailEpisodeSheetFallback` 补画，
+        // 两者以「容器是否为 null」互斥，不会出现两份面板打架（取消后重弹）。
 
         VodCardMenu(vodMenu) { menuContext.jumpToSearch(it) }
     }
+}
+
+/**
+ * 未起播（没有播放容器）时的选集面板。
+ *
+ * 只在 `playContainer == null` 时渲染：此时面板叠在页面内容上而不是视频上，
+ * 所以用磨砂底（`opaque = false`），并走 `SheetHostScaffold` 的采样通道。
+ *
+ * 数据完全复用 `DetailViewModel.buildEpisodeSheetState()`，与播放器内那份同源；
+ * 「全部 / 缓存」切换只要重建 VM 数据即可，本处是直接订阅 flow 重组的，
+ * 不存在快照滞留问题。
+ */
+@Composable
+private fun DetailEpisodeSheetFallback(vm: DetailViewModel) {
+    val open by vm.episodeSheet.collectAsState()
+    if (!open) return
+    val playlist by vm.playlist.collectAsState()
+    val qualityOptions by vm.qualityOptions.collectAsState()
+    val qualitySelected by vm.qualitySelected.collectAsState()
+    // 缓存完成后「缓存」入口与每集的缓存标识要跟着变，所以订阅版本号。
+    val epoch by vm.cacheEpoch.collectAsState()
+    val canSwitchToCache = remember(epoch, vm) { vm.hasAnyCachedEpisode() }
+    val loading by vm.playlistLoading.collectAsState()
+    val configuration = LocalConfiguration.current
+    EpisodeSheetView(
+        open = true,
+        playlist = playlist,
+        title = vm.episodeSheetTitle(),
+        canSwitchToCache = canSwitchToCache,
+        slideFromEnd = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE,
+        qualityOptions = qualityOptions,
+        qualitySelected = qualitySelected,
+        onSelectQuality = { vm.switchQuality(it) },
+        onToggleCacheMode = { vm.toggleEpisodeCacheMode() },
+        loading = loading,
+        opaque = false,
+        onDismiss = { vm.dismissEpisodeSheet() },
+        onSelect = { number -> vm.onEpisodeClick(number) },
+    )
 }
 
 @Composable

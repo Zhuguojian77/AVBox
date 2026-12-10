@@ -674,6 +674,7 @@
     <string name="offline_clear">清空緩存</string>
     <string name="offline_clear_message">將刪除全部緩存項目與本機檔案，此操作無法復原。</string>
     <string name="offline_delete_selected_message">確定刪除選取的 %1$d 部緩存嗎？本機檔案會一併刪除。</string>
+    <string name="offline_delete_selected_episodes_message">確定刪除選取的 %1$d 集緩存嗎？本機檔案會一併刪除。</string>
     <string name="offline_delete_title">刪除緩存</string>
     <string name="offline_delete_message">確定刪除《%1$s》的全部緩存檔案嗎？</string>
     <string name="offline_delete_episode_message">確定刪除 %1$s 的緩存檔案嗎？</string>

@@ -32,10 +32,6 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,8 +71,10 @@ internal fun SearchIdleContent(
     onRemoveHistory: (String) -> Unit,
 ) {
     val incognito = UiSettingsState.config.incognito
+    // 热搜隐藏状态持久化到本地设置：以前用 rememberSaveable，退出页面/杀进程就复位成「显示」。
+    val hotListHidden = UiSettingsState.config.searchHotHidden
+    val hotListVisible = !hotListHidden
     val focusManager = LocalFocusManager.current
-    var hotListVisible by rememberSaveable { mutableStateOf(true) }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -187,7 +185,7 @@ internal fun SearchIdleContent(
                         contentDescription = stringResource(
                             if (hotListVisible) R.string.search_hot_hide else R.string.search_hot_show,
                         ),
-                        onClick = { hotListVisible = !hotListVisible },
+                        onClick = { UiSettingsState.searchHotHidden = !hotListHidden },
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.offset(x = IconActionIconEdgeOffset),
                     )

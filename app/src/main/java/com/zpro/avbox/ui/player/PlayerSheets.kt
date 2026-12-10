@@ -397,12 +397,9 @@ internal fun SheetSearchField(
 @Composable
 internal fun SheetLoading(size: Dp, modifier: Modifier = Modifier) {
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        ContainedLoadingIndicator(
-            modifier = Modifier.size(size),
-            // 深色图标配浅色底：播放器面板是深色实色，默认容器色会把图标吞掉。
-            containerColor = MaterialTheme.colorScheme.surfaceBright,
-            indicatorColor = MaterialTheme.colorScheme.primary,
-        )
+        // 取色对齐「演员弹窗」的 loading：直接用 ContainedLoadingIndicator 的默认取色
+        // （容器 primaryContainer、指示器 onPrimaryContainer），与 TmdbCastSheet 保持一致。
+        ContainedLoadingIndicator(modifier = Modifier.size(size))
     }
 }
 

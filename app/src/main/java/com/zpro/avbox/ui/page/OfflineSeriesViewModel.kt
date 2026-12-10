@@ -155,11 +155,52 @@ class OfflineSeriesViewModel : ViewModel(), TmdbPosterCache {
     private var customOrder: List<Int>? = null
 
     fun enterReorder() {
+        _selectedMode.value = false
+        _selected.value = emptySet()
         _reorderMode.value = true
     }
 
     fun exitReorder() {
         _reorderMode.value = false
+    }
+
+    /** 多选删除模式（右上角按钮开启），交互逻辑与记录页一致。 */
+    private val _selectedMode = MutableStateFlow(false)
+    val selectedMode: StateFlow<Boolean> = _selectedMode.asStateFlow()
+
+    /** 选中的集（按 `OfflineEpisode.id`）。 */
+    private val _selected = MutableStateFlow<Set<Int>>(emptySet())
+    val selected: StateFlow<Set<Int>> = _selected.asStateFlow()
+
+    fun enterSelect() {
+        _reorderMode.value = false
+        _selectedMode.value = true
+    }
+
+    fun exitSelect() {
+        _selectedMode.value = false
+        _selected.value = emptySet()
+    }
+
+    fun toggleSelected(episodeId: Int) {
+        _selected.value = if (episodeId in _selected.value) {
+            _selected.value - episodeId
+        } else {
+            _selected.value + episodeId
+        }
+    }
+
+    fun pruneSelection(ids: Set<Int>) {
+        val pruned = _selected.value.intersect(ids)
+        if (pruned.size != _selected.value.size) _selected.value = pruned
+        if (ids.isEmpty()) _selectedMode.value = false
+    }
+
+    /** 批量删除选中的集（与单集删除同一条链路），完成后退出多选。 */
+    fun deleteSelected(ids: Collection<Int>) {
+        if (ids.isEmpty()) return
+        for (id in ids.toList()) OfflineTaskManager.deleteEpisode(id)
+        exitSelect()
     }
 
     /** 提交一次拖拽结果并落盘。 */

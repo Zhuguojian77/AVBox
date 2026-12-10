@@ -134,6 +134,8 @@ internal fun DetailDownloadSheet(vm: DetailViewModel) {
             stringResource(R.string.offline_download_confirm_count, selected.size)
         },
         confirmEnabled = selected.isNotEmpty(),
+        // 未选择剧集时不再隐藏按钮，而是显示为禁用态（需求：也显示下载按钮为禁用）。
+        confirmDisabled = selected.isEmpty(),
         onConfirm = { vm.enqueueOfflineDownload(selected.toList()) },
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {

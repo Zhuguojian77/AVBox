@@ -674,6 +674,7 @@
     <string name="offline_clear">Clear cache</string>
     <string name="offline_clear_message">All cached entries and local files will be deleted. This cannot be undone.</string>
     <string name="offline_delete_selected_message">Delete the %1$d selected cached shows? Local files will be deleted too.</string>
+    <string name="offline_delete_selected_episodes_message">Delete the %1$d selected cached episodes? Local files will be deleted too.</string>
     <string name="offline_delete_title">Delete cache</string>
     <string name="offline_delete_message">Delete all cached files of %1$s?</string>
     <string name="offline_delete_episode_message">Delete the cached file of %1$s?</string>

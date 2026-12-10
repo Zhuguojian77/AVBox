@@ -14,6 +14,8 @@ data class UiSettingsConfig(
     val hideStatusBar: Boolean,
     val gestureControlDisabled: Boolean,
     val incognito: Boolean,
+    /** 搜索页热搜榜是否隐藏：持久化，跨进页面/重启都保持。 */
+    val searchHotHidden: Boolean,
     val longPressSpeed: Int,
     val musicAutoOpenPage: Boolean,
     val dohIndex: Int,
@@ -33,6 +35,7 @@ object UiSettingsState {
         hideStatusBar = KV.get(KVKeys.HIDE_STATUS_BAR, false),
         gestureControlDisabled = KV.get(KVKeys.GESTURE_CONTROL_DISABLED, false),
         incognito = KV.get(KVKeys.INCOGNITO, false),
+        searchHotHidden = KV.get(KVKeys.SEARCH_HOT_HIDDEN, false),
         longPressSpeed = KV.get(KVKeys.LONG_PRESS_SPEED, KVKeys.LONG_PRESS_SPEED_DEFAULT),
         musicAutoOpenPage = KV.get(KVKeys.MUSIC_AUTO_OPEN_PAGE, true),
         dohIndex = KV.get(KVKeys.DOH_URL, 0),
@@ -89,6 +92,13 @@ object UiSettingsState {
         set(value) {
             KV.put(KVKeys.INCOGNITO, value)
             current = current.copy(incognito = value)
+        }
+
+    var searchHotHidden: Boolean
+        get() = current.searchHotHidden
+        set(value) {
+            KV.put(KVKeys.SEARCH_HOT_HIDDEN, value)
+            current = current.copy(searchHotHidden = value)
         }
 
     var longPressSpeed: Int

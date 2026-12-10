@@ -5,6 +5,7 @@
 
 package com.zpro.avbox.ui.page
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -177,8 +178,19 @@ fun OfflineSeriesScreen(
     val doneCount by vm.doneCount.collectAsStateWithLifecycle()
     val totalBytes by vm.totalBytes.collectAsStateWithLifecycle()
     val reorderMode by vm.reorderMode.collectAsStateWithLifecycle()
-    var confirmDeleteAll by remember { mutableStateOf(false) }
+    val selectMode by vm.selectedMode.collectAsStateWithLifecycle()
+    val selectedIds by vm.selected.collectAsStateWithLifecycle()
     var confirmDeleteEpisode by remember { mutableStateOf<OfflineEpisodeRow?>(null) }
+    var confirmDeleteSelected by remember { mutableStateOf(false) }
+
+    // 多选集合随列表收缩：某集被删掉后自动剔除，选空则退出多选（同记录页）。
+    LaunchedEffect(rows) {
+        vm.pruneSelection(rows.map { it.episode.id }.toSet())
+    }
+    // 返回键优先退出「多选 / 拖拽」，而不是直接关页面。
+    BackHandler(enabled = selectMode || reorderMode) {
+        if (selectMode) vm.exitSelect() else vm.exitReorder()
+    }
 
     AppTopBarScaffold(
         // 顶栏固定不折叠：列表滚动时标题栏保持原位
@@ -205,27 +217,45 @@ fun OfflineSeriesScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-            if (rows.isNotEmpty()) {
-                if (reorderMode) {
-                    // 拖拽模式下只留「完成」：删除按钮收起来，避免拖拽时误触
-                    TopBarActionBox(
-                        R.drawable.ic_check,
-                        stringResource(R.string.common_done),
-                        onClick = { vm.exitReorder() },
-                    )
-                } else {
-                    TopBarActionBox(
-                        R.drawable.ic_drag_handle,
-                        stringResource(R.string.offline_reorder_enter),
-                        onClick = { vm.enterReorder() },
-                    )
-                    TopBarActionBox(
-                        R.drawable.ic_delete,
-                        stringResource(R.string.offline_delete_title),
-                        onClick = { confirmDeleteAll = true },
-                    )
+                if (rows.isNotEmpty()) {
+                    when {
+                        reorderMode -> {
+                            // 拖拽模式下只留「完成」：删除收起来，避免拖拽时误触
+                            ManageActionIcon(
+                                iconRes = R.drawable.ic_check,
+                                contentDescription = stringResource(R.string.common_done),
+                                onClick = { vm.exitReorder() },
+                            )
+                        }
+                        selectMode -> {
+                            // 多选模式：完成 + 删除选中（逻辑与记录页一致）
+                            ManageActionIcon(
+                                iconRes = R.drawable.ic_check,
+                                contentDescription = stringResource(R.string.common_done),
+                                onClick = { vm.exitSelect() },
+                            )
+                            ManageActionIcon(
+                                iconRes = R.drawable.ic_delete,
+                                contentDescription = stringResource(R.string.common_delete_selected),
+                                enabled = selectedIds.isNotEmpty(),
+                                onClick = { confirmDeleteSelected = true },
+                            )
+                        }
+                        else -> {
+                            // 多选在前、拖拽在后；不再提供「全部删除」
+                            ManageActionIcon(
+                                iconRes = R.drawable.ic_edit,
+                                contentDescription = stringResource(R.string.common_edit),
+                                onClick = { vm.enterSelect() },
+                            )
+                            TopBarActionBox(
+                                R.drawable.ic_drag_handle,
+                                stringResource(R.string.offline_reorder_enter),
+                                onClick = { vm.enterReorder() },
+                            )
+                        }
+                    }
                 }
-            }
             }
         },
     ) { topPad, navBottom ->
@@ -354,6 +384,8 @@ fun OfflineSeriesScreen(
                         EpisodeCacheRow(
                             row = row,
                             reorderMode = reorderMode,
+                            editMode = selectMode,
+                            selected = row.episode.id in selectedIds,
                             dragging = isDragging,
                             // 拖拽手势交给库；这里传自定义 DragGestureDetector，
                             // 用来把「累计位移」夹在列表可视区高度内 —— 库本身不限制位移，
@@ -381,15 +413,24 @@ fun OfflineSeriesScreen(
                                 Modifier
                             },
                             onClick = {
-                                if (!reorderMode && !isDragging) {
-                                    if (row.episode.status == OfflineEpisode.STATUS_DONE) {
-                                        onPlay(groupKey, row.episode.episodeIndex)
-                                    } else {
-                                        handleAction(vm, row)
+                                when {
+                                    selectMode -> vm.toggleSelected(row.episode.id)
+                                    !reorderMode && !isDragging -> {
+                                        if (row.episode.status == OfflineEpisode.STATUS_DONE) {
+                                            onPlay(groupKey, row.episode.episodeIndex)
+                                        } else {
+                                            handleAction(vm, row)
+                                        }
                                     }
                                 }
                             },
-                            onLongClick = { if (!reorderMode) confirmDeleteEpisode = row },
+                            onLongClick = {
+                                when {
+                                    selectMode -> vm.toggleSelected(row.episode.id)
+                                    !reorderMode -> confirmDeleteEpisode = row
+                                    else -> Unit
+                                }
+                            },
                             onAction = { handleAction(vm, row) },
                         )
                     }
@@ -415,25 +456,25 @@ fun OfflineSeriesScreen(
         }
     }
 
-    if (confirmDeleteAll) {
+    if (confirmDeleteSelected) {
         AVBoxAlertDialog(
-            onDismissRequest = { confirmDeleteAll = false },
-            title = { Text(stringResource(R.string.offline_delete_title)) },
-            text = { Text(stringResource(R.string.offline_delete_message, title)) },
+            onDismissRequest = { confirmDeleteSelected = false },
+            title = { Text(stringResource(R.string.common_delete_selected)) },
+            text = { Text(stringResource(R.string.offline_delete_selected_episodes_message, selectedIds.size)) },
             confirmButton = {
                 val dismissThen = LocalSheetDismissThen.current
                 TextButton(onClick = {
+                    val targets = selectedIds
                     dismissThen {
-                        vm.deleteGroup()
-                        confirmDeleteAll = false
-                        onNavigateBack()
+                        vm.deleteSelected(targets)
+                        confirmDeleteSelected = false
                     }
                 }) {
                     Text(stringResource(R.string.common_delete))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDeleteAll = false }) {
+                TextButton(onClick = { confirmDeleteSelected = false }) {
                     Text(stringResource(R.string.common_cancel))
                 }
             },
@@ -617,6 +658,8 @@ private fun EpisodeCacheRow(
     onAction: () -> Unit,
     modifier: Modifier = Modifier,
     reorderMode: Boolean = false,
+    editMode: Boolean = false,
+    selected: Boolean = false,
     dragging: Boolean = false,
     /** 由拖拽库提供的长按拖拽手柄修饰符（只在拖拽模式下非空） */
     dragModifier: Modifier = Modifier,
@@ -649,8 +692,12 @@ private fun EpisodeCacheRow(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (editMode) {
+                // 多选态：左侧选择圈，点按整行即可切换（与记录页一致）
+                SelectCircle(selected = selected)
+                Spacer(modifier = Modifier.width(10.dp))
+            }
             if (reorderMode) {
-                // 手柄只作视觉提示（手势已挂在整行上）。
                 // 尺寸必须与不开拖拽时的内容高度一致 —— 早先用 40dp 反而比右侧 34dp
                 // 徽章更高，导致开启拖拽模式后每行都被撑高（列表整体变高）。
                 Box(
@@ -730,8 +777,8 @@ private fun EpisodeCacheRow(
                     }
                 }
             }
-            // 拖拽模式下不显示右侧操作徽章：避免拖动时误触暂停/播放
-            if (!reorderMode) {
+            // 拖拽 / 多选模式下不显示右侧操作徽章：避免误触暂停/播放
+            if (!reorderMode && !editMode) {
             Spacer(modifier = Modifier.width(8.dp))
             when (row.displayStatus) {
                 // 下载中 / 解析中 / 等待中**统一同一个图标与配色**，只用文案区分。

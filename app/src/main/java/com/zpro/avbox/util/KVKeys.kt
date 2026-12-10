@@ -63,6 +63,7 @@ object KVKeys {
     const val SEARCH_HISTORY = "search_history"
     const val HOME_HOT = "home_hot"
     const val HOME_HOT_DAY = "home_hot_day"
+    const val SEARCH_HOT_HIDDEN = "search_hot_hidden"
     const val INCOGNITO = "incognito"
     const val HIDE_STATUS_BAR = "hide_status_bar"
     const val GESTURE_CONTROL_DISABLED = "gesture_control_disabled"

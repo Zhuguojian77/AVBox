@@ -49,6 +49,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -97,6 +98,8 @@ fun AVBoxBottomSheet(
     cancelEnabled: Boolean = true,
     /** false ⇒ 不渲染确认按钮；默认显示 */
     confirmEnabled: Boolean = true,
+    /** true ⇒ 确认按钮仍渲染但置灰不可点（用于「未选择时显示禁用态」） */
+    confirmDisabled: Boolean = false,
     /** 点击取消后是否由标题行自己关掉弹窗；false 时只回调 [onCancel] */
     dismissOnCancel: Boolean = true,
     /** 点击确认后是否由标题行自己关掉弹窗；false 时只回调 [onConfirm] */
@@ -117,6 +120,7 @@ fun AVBoxBottomSheet(
     confirmText = confirmText,
     cancelEnabled = cancelEnabled,
     confirmEnabled = confirmEnabled,
+    confirmDisabled = confirmDisabled,
     dismissOnCancel = dismissOnCancel,
     dismissOnConfirm = dismissOnConfirm,
     onCancel = onCancel,
@@ -139,6 +143,7 @@ internal fun OverlayRequest(
     confirmText: String = stringResource(R.string.common_confirm),
     cancelEnabled: Boolean = true,
     confirmEnabled: Boolean = true,
+    confirmDisabled: Boolean = false,
     dismissOnCancel: Boolean = true,
     dismissOnConfirm: Boolean = true,
     onCancel: () -> Unit = {},
@@ -161,6 +166,7 @@ internal fun OverlayRequest(
             confirmText = confirmText,
             cancelEnabled = cancelEnabled,
             confirmEnabled = confirmEnabled,
+            confirmDisabled = confirmDisabled,
             dismissOnCancel = dismissOnCancel,
             dismissOnConfirm = dismissOnConfirm,
             onCancel = onCancel,
@@ -186,6 +192,7 @@ internal fun OverlayRequest(
                     confirmText = confirmText,
                     cancelEnabled = cancelEnabled,
                     confirmEnabled = confirmEnabled,
+                    confirmDisabled = confirmDisabled,
                     dismissOnCancel = dismissOnCancel,
                     dismissOnConfirm = dismissOnConfirm,
                     onCancel = onCancel,
@@ -290,6 +297,7 @@ internal class SheetRequest(
     val confirmText: String,
     val cancelEnabled: Boolean,
     val confirmEnabled: Boolean,
+    val confirmDisabled: Boolean,
     val dismissOnCancel: Boolean,
     val dismissOnConfirm: Boolean,
     val onCancel: () -> Unit,
@@ -358,6 +366,7 @@ fun SheetHost(state: SheetHostState) {
                 confirmText = req.confirmText,
                 cancelEnabled = req.cancelEnabled,
                 confirmEnabled = req.confirmEnabled,
+                confirmDisabled = req.confirmDisabled,
                 dismissOnCancel = req.dismissOnCancel,
                 dismissOnConfirm = req.dismissOnConfirm,
                 onCancel = req.onCancel,
@@ -408,6 +417,7 @@ private fun SheetOverlay(
     confirmText: String = stringResource(R.string.common_confirm),
     cancelEnabled: Boolean = true,
     confirmEnabled: Boolean = true,
+    confirmDisabled: Boolean = false,
     dismissOnCancel: Boolean = true,
     dismissOnConfirm: Boolean = true,
     onCancel: () -> Unit = {},
@@ -481,6 +491,7 @@ private fun SheetOverlay(
         confirmText = confirmText,
         cancelEnabled = cancelEnabled,
         confirmEnabled = confirmEnabled,
+        confirmDisabled = confirmDisabled,
         dismissOnCancel = dismissOnCancel,
         dismissOnConfirm = dismissOnConfirm,
         onCancel = onCancel,
@@ -510,6 +521,7 @@ private fun SheetSurface(
     confirmText: String = stringResource(R.string.common_confirm),
     cancelEnabled: Boolean = true,
     confirmEnabled: Boolean = true,
+    confirmDisabled: Boolean = false,
     dismissOnCancel: Boolean = true,
     dismissOnConfirm: Boolean = true,
     onCancel: () -> Unit = {},
@@ -698,13 +710,14 @@ private fun SheetSurface(
                                         )
                                     }
                                 }
-                                if (title != null || cancelEnabled || confirmEnabled) {
+                                if (title != null || cancelEnabled || confirmEnabled || confirmDisabled) {
                                     SheetTitleRow(
                                         title = title,
                                         cancelText = cancelText,
                                         confirmText = confirmText,
                                         cancelEnabled = cancelEnabled,
                                         confirmEnabled = confirmEnabled,
+                                        confirmDisabled = confirmDisabled,
                                         fromEnd = fromEnd,
                                         onCancel = {
                                             if (dismissOnCancel) dismissThen { onCancel() } else onCancel()
@@ -741,6 +754,7 @@ private fun SheetTitleRow(
     confirmText: String,
     cancelEnabled: Boolean,
     confirmEnabled: Boolean,
+    confirmDisabled: Boolean,
     fromEnd: Boolean,
     onCancel: () -> Unit,
     onConfirm: () -> Unit,
@@ -776,9 +790,14 @@ private fun SheetTitleRow(
                 SheetHeaderButton(text = cancelText, onClick = onCancel)
             }
         }
-        if (confirmEnabled) {
+        if (confirmEnabled || confirmDisabled) {
             Box(modifier = Modifier.align(Alignment.CenterEnd)) {
-                SheetHeaderButton(text = confirmText, onClick = onConfirm, emphasized = true)
+                SheetHeaderButton(
+                    text = confirmText,
+                    onClick = onConfirm,
+                    emphasized = true,
+                    disabled = confirmDisabled,
+                )
             }
         }
     }
@@ -789,6 +808,9 @@ private val SheetTitleSideInset = 96.dp
 
 /** 标题行按钮高度（行高本身自动，由标题或按钮撑开）。 */
 private val SheetHeaderButtonHeight = 38.dp
+
+/** 确认按钮禁用态的不透明度（与 ManageActionIcon 的 0.4 保持一致）。 */
+private const val SheetHeaderButtonDisabledAlpha = 0.4f
 
 /** 侧滑面板没有拖拽把手，标题行自己留出与圆角匹配的上间距。 */
 private val SheetTitleRowTopEnd = 20.dp
@@ -816,6 +838,7 @@ private fun SheetHeaderButton(
     text: String,
     onClick: () -> Unit,
     emphasized: Boolean = false,
+    disabled: Boolean = false,
 ) {
     val fallbackColor = if (emphasized) {
         MaterialTheme.colorScheme.primaryContainer
@@ -825,9 +848,10 @@ private fun SheetHeaderButton(
     Box(
         modifier = Modifier
             .height(SheetHeaderButtonHeight)
+            .alpha(if (disabled) SheetHeaderButtonDisabledAlpha else 1f)
             .dialogGlassButtonSurface(ContinuousCapsule, fallbackColor)
             .clip(ContinuousCapsule)
-            .clickable(onClick = onClick)
+            .clickable(enabled = !disabled, onClick = onClick)
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {

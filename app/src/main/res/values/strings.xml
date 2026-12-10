@@ -674,6 +674,7 @@
     <string name="offline_clear">清空缓存</string>
     <string name="offline_clear_message">将删除全部缓存条目与本地文件，此操作不可恢复。</string>
     <string name="offline_delete_selected_message">确定删除选中的 %1$d 部缓存吗？本地文件会一并删除。</string>
+    <string name="offline_delete_selected_episodes_message">确定删除选中的 %1$d 集缓存吗？本地文件会一并删除。</string>
     <string name="offline_delete_title">删除缓存</string>
     <string name="offline_delete_message">确定删除《%1$s》的全部缓存文件吗？</string>
     <string name="offline_delete_episode_message">确定删除 %1$s 的缓存文件吗？</string>

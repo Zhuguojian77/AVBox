@@ -70,8 +70,12 @@ fun PlayerOverlay(
     ) {
         val iconBox = playerIconBox(maxWidth - playerEdgePadding() * 2)
         PlayerTipLayer(state)
+        PlayerPathHintLayer(state)
         PlayerSlideVisibility(
-            visible = state.topLeftVisible || (state.topRightVisible && !state.previewMode),
+            // 小窗（previewMode）不显示顶栏：返回/标题/清晰度/电池时间这一排在详情页顶部
+            // 的小窗里既多余又挤（用户明确要求隐藏「返回」与「站点切换」）。
+            visible = !state.previewMode &&
+                (state.topLeftVisible || state.topRightVisible),
             fromTop = true,
         ) {
             PlayerTopBar(state, actions)
@@ -134,6 +138,32 @@ fun PlayerOverlay(
         }
         state.subtitleSearchSheet?.let { sheet ->
             SubtitleSearchSheet(sheet) { state.dismissSubtitleSearchSheet() }
+        }
+
+        // 选集面板：三个页面（详情页小屏 / 统一播放页 / 音乐页）共用这一处渲染。
+        // 数据与回调随状态一起传，所以这里不需要认识任何 ViewModel。
+        state.episodeSheet?.let { sheet ->
+            EpisodeSheetView(
+                open = state.episodeSheetOpen,
+                playlist = sheet.playlist,
+                title = sheet.title,
+                canSwitchToCache = sheet.canSwitchToCache,
+                slideFromEnd = LocalConfiguration.current.orientation ==
+                    Configuration.ORIENTATION_LANDSCAPE,
+                qualityOptions = sheet.qualityOptions,
+                qualitySelected = sheet.qualitySelected,
+                onSelectQuality = sheet.onSelectQuality,
+                onToggleCacheMode = sheet.onToggleCacheMode,
+                loading = sheet.loading,
+                opaque = sheet.opaque,
+                onDismiss = { state.dismissEpisodeSheet() },
+                onSelect = sheet.onSelect,
+            )
+        }
+
+        // 投屏面板：同样只有这一处渲染（离线页原先自己补了一份，已删除）。
+        state.castSheet?.let { sheet ->
+            CastSheet(sheet, onDismiss = { state.dismissCastSheet() })
         }
     }
 

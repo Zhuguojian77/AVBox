@@ -87,6 +87,13 @@ class HistoryViewModel(
         observeCachedTitles()
         observeUiEvents()
         viewModelScope.launch(Dispatchers.IO) {
+            // 升级后首次进入历史页：把「同一部剧的在线 + 离线双行」并成一行。
+            // 放这里而不是迁移里 —— 数据库文件按版本号命名（`tvbox.v4.db`），
+            // 升 version 会打开一个全新的空库，老用户历史会整体丢失。
+            runCatching { history.collapseDuplicates() }
+                .onFailure { AppLog.e("HistoryViewModel", "collapseDuplicates failed", it) }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
             combine(
                 AppBootstrap.subscriptionCid.flatMapLatest { cid ->
                     snapshotFlow { HistoryHelper.getHisNum(SearchSettingsState.config.historyNumIndex) }
@@ -225,16 +232,11 @@ class HistoryViewModel(
 
     companion object {
         /**
-         * 列表项稳定键：**必须带来源**。
+         * 列表项稳定键：**一部剧一个键**（不含入口维度）。
          *
-         * 同一部剧在线看过又从缓存页看过时会有两条记录（origin 0/1）。若键不含来源，
-         * 两条 key 相同 ⇒ LazyColumn 复用同一个 item 槽位，点击回调会串到另一条，
-         * 表现为「明明点的是离线记录，却进了在线详情页」。
+         * 历史已按剧集维度一条化，同一部剧不会再出现两张卡片；
+         * 键里若残留入口维度，反而会让「同一部剧」在数据合并的瞬间被当成两个 item。
          */
-        fun key(item: VodInfo): String =
-            item.sourceKey + "|" + item.id + "|" + if (item.offlineRecord) "offline" else "online"
-
-        /** 缓存角标用的键：只看片子，不分在线/离线来源。 */
-        fun cacheKey(item: VodInfo): String = item.sourceKey.orEmpty() + "|" + item.id.orEmpty()
+        fun key(item: VodInfo): String = item.sourceKey.orEmpty() + "|" + item.id.orEmpty()
     }
 }

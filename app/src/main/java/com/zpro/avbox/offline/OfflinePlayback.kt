@@ -23,6 +23,8 @@ object OfflinePlayback {
 
     private data class Snapshot(
         val byEpisode: Map<String, String> = emptyMap(),
+        /** 按「集名」索引：倒序 / 跨线路时下标不可信，只有集名能唯一对齐。 */
+        val byName: Map<String, String> = emptyMap(),
     )
 
     private val snapshot = AtomicReference(Snapshot())
@@ -36,6 +38,9 @@ object OfflinePlayback {
 
     private fun episodeKey(sourceKey: String?, vodId: String?, flag: String?, episodeIndex: Int): String =
         (sourceKey ?: "") + "|" + (vodId ?: "") + "|" + (flag ?: "") + "|" + episodeIndex
+
+    private fun nameKey(sourceKey: String?, vodId: String?, flag: String?, name: String?): String =
+        (sourceKey ?: "") + "|" + (vodId ?: "") + "|" + (flag ?: "") + "|" + (name ?: "").trim()
 
     /** 开始观察（幂等，App 启动时调一次即可）。 */
     fun startObserving() {
@@ -56,13 +61,18 @@ object OfflinePlayback {
         refreshJob = scope.launch {
             try {
                 val map = HashMap<String, String>()
+                val byName = HashMap<String, String>()
                 for (episode in AppGraph.offlineRepository.completedEpisodes()) {
                     val path = episode.localFilePath
                     if (path.isNullOrEmpty()) continue
                     if (!File(path).exists()) continue
                     map[episodeKey(episode.sourceKey, episode.vodId, episode.flag, episode.episodeIndex)] = path
+                    val name = episode.episodeName
+                    if (!name.isNullOrEmpty()) {
+                        byName[nameKey(episode.sourceKey, episode.vodId, episode.flag, name)] = path
+                    }
                 }
-                snapshot.set(Snapshot(map))
+                snapshot.set(Snapshot(map, byName))
             } catch (th: Throwable) {
                 AppLog.e("echo-offline-play", th)
             }
@@ -73,6 +83,17 @@ object OfflinePlayback {
     fun cachedFileFor(sourceKey: String?, vodId: String?, flag: String?, episodeIndex: Int): String? {
         if (TextUtils.isEmpty(vodId)) return null
         return snapshot.get().byEpisode[episodeKey(sourceKey, vodId, flag, episodeIndex)]
+    }
+
+    /**
+     * 按**集名**查缓存文件。
+     *
+     * 用户开「倒序」时 `playIndex` 是倒序后的下标，而缓存条目的 `episodeIndex` 是源站顺序；
+     * 只按下标查会漏掉本集、退回在线播放。集名是两边唯一稳定的对齐依据。
+     */
+    fun cachedFileForName(sourceKey: String?, vodId: String?, flag: String?, name: String?): String? {
+        if (TextUtils.isEmpty(vodId) || name.isNullOrEmpty()) return null
+        return snapshot.get().byName[nameKey(sourceKey, vodId, flag, name)]
     }
 
     /** 是否本地路径（绝对路径 / `file://`），用于跳过 M3U8 净化与代理。 */

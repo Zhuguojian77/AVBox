@@ -1,0 +1,135 @@
+package com.zpro.avbox.player.state
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/**
+ * 「正在播放缓存 / 正向在线播放」的提示矩阵（需求 4 / 5 / 6 / 7）。
+ *
+ * - 在线入口：首次**仅当真的播了缓存**才提示；
+ * - 缓存入口：首次不提示（天然是缓存）；
+ * - 历史入口：首次必然提示一次路径；
+ * - 后续切集：只在路径变化时提示，连续同路径只提示一次。
+ */
+class PlaybackPathPromptTest {
+
+    @Test
+    fun onlineEntry_firstPlayOnline_silent() {
+        assertNull(
+            PlaybackPathPrompt.next(
+                current = PlaybackPath.Online,
+                lastNotified = null,
+                firstPlay = true,
+                entry = PlaybackEntryKind.Online,
+            ),
+        )
+    }
+
+    @Test
+    fun onlineEntry_firstPlayFromCache_promptsCache() {
+        assertEquals(
+            PlaybackPath.Local,
+            PlaybackPathPrompt.next(
+                current = PlaybackPath.Local,
+                lastNotified = null,
+                firstPlay = true,
+                entry = PlaybackEntryKind.Online,
+            ),
+        )
+    }
+
+    @Test
+    fun cacheEntry_firstPlay_silent() {
+        // 缓存入口首次天然是缓存，再提示一遍是噪音（需求 5）。
+        assertNull(
+            PlaybackPathPrompt.next(
+                current = PlaybackPath.Local,
+                lastNotified = null,
+                firstPlay = true,
+                entry = PlaybackEntryKind.Cache,
+            ),
+        )
+    }
+
+    @Test
+    fun historyEntry_firstPlayAlwaysPrompts() {
+        // 需求 6：历史入口首次必然提示一次播放路径，两种路径都要提示。
+        assertEquals(
+            PlaybackPath.Local,
+            PlaybackPathPrompt.next(
+                current = PlaybackPath.Local,
+                lastNotified = null,
+                firstPlay = true,
+                entry = PlaybackEntryKind.History,
+            ),
+        )
+        assertEquals(
+            PlaybackPath.Online,
+            PlaybackPathPrompt.next(
+                current = PlaybackPath.Online,
+                lastNotified = null,
+                firstPlay = true,
+                entry = PlaybackEntryKind.History,
+            ),
+        )
+    }
+
+    @Test
+    fun subsequentEpisode_samePath_silent() {
+        // 需求 7：连续的路径只提示一次。
+        assertNull(
+            PlaybackPathPrompt.next(
+                current = PlaybackPath.Local,
+                lastNotified = PlaybackPath.Local,
+                firstPlay = false,
+                entry = PlaybackEntryKind.Cache,
+            ),
+        )
+        assertNull(
+            PlaybackPathPrompt.next(
+                current = PlaybackPath.Online,
+                lastNotified = PlaybackPath.Online,
+                firstPlay = false,
+                entry = PlaybackEntryKind.Online,
+            ),
+        )
+    }
+
+    @Test
+    fun subsequentEpisode_pathChanged_promptsOnce() {
+        // 需求 7：只有路径切换时提示一次。
+        assertEquals(
+            PlaybackPath.Online,
+            PlaybackPathPrompt.next(
+                current = PlaybackPath.Online,
+                lastNotified = PlaybackPath.Local,
+                firstPlay = false,
+                entry = PlaybackEntryKind.Cache,
+            ),
+        )
+        assertEquals(
+            PlaybackPath.Local,
+            PlaybackPathPrompt.next(
+                current = PlaybackPath.Local,
+                lastNotified = PlaybackPath.Online,
+                firstPlay = false,
+                entry = PlaybackEntryKind.Online,
+            ),
+        )
+    }
+
+    @Test
+    fun subsequentEpisode_withoutPriorNotification_prompts() {
+        // 首次因入口策略静默（如缓存入口），第二次切到另一条路径仍要提示。
+        assertEquals(
+            PlaybackPath.Online,
+            PlaybackPathPrompt.next(
+                current = PlaybackPath.Online,
+                lastNotified = null,
+                firstPlay = false,
+                entry = PlaybackEntryKind.Cache,
+            ),
+        )
+    }
+}

@@ -47,42 +47,76 @@ internal fun DetailContent(
 
     val heroRollPaused by vm.fullScreen.collectAsState()
 
+    // 「已起播」以引擎真的装上了本片为准：只看 playSignal 不够（历史入口会自动起播，
+    // 而从播放页返回时引擎里已经是同一部片）。
+    val playingVod by vm.playingVod.collectAsState()
+    val smallPlayerEnabled by vm.smallPlayerEnabled.collectAsState()
+    // 小屏只在「历史入口」这类需要页内续播的场景出现；在线入口点播放是直接进播放页，
+    // 回到详情页应保持大海报 Hero。
+    val started = smallPlayerEnabled && playingVod != null
+
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 32.dp),
     ) {
-        item(key = "hero") {
-            DetailHero(
-                title = info.name ?: "TVBox",
-                altTitle = info.en,
-                picture = info.pic,
-                year = info.year,
-                area = info.area,
-                type = info.type,
-                note = info.note,
-                description = description,
-                collected = collected,
-                followed = followRecord != null,
-                onPosterPic = onPosterPic,
-                onSeed = onSeed,
-                onPlay = { vm.onPlayRequested(DetailPlaybackEntry.PlayCapsule) },
-                onMusic = { activity.openMusicPlayer() },
-                onCast = { activity.openCast() },
-                onDownload = {
-                    PermissionHelper.requestNotificationIfNeeded(activity)
-                    vm.openOfflineSheet()
-                },
-                onCollect = { vm.toggleCollect() },
-                onFollow = { followScheduleOpen = true },
-                vm = vm,
-                rollPaused = heroRollPaused,
-            )
+        // 已起播：顶部是「小屏播放区 + 信息块」（视频在上、信息在下）。
+        // 未起播：仍是原来的大海报 Hero —— 两者互斥，同屏只出现一个。
+        if (started) {
+            item(key = "player") {
+                DetailSmallPlayer(activity = activity)
+            }
+            item(key = "info") {
+                DetailInfoBlockBelowPlayer(
+                    activity = activity,
+                    vm = vm,
+                    info = info,
+                    description = description,
+                    onFollow = { followScheduleOpen = true },
+                )
+            }
+        } else {
+            item(key = "hero") {
+                DetailHero(
+                    title = info.name ?: "TVBox",
+                    altTitle = info.en,
+                    picture = info.pic,
+                    year = info.year,
+                    area = info.area,
+                    type = info.type,
+                    note = info.note,
+                    description = description,
+                    collected = collected,
+                    followed = followRecord != null,
+                    onPosterPic = onPosterPic,
+                    onSeed = onSeed,
+                    onPlay = { vm.onPlayRequested(DetailPlaybackEntry.PlayCapsule) },
+                    onMusic = { activity.openMusicPlayer() },
+                    onCast = { activity.openCast() },
+                    onDownload = {
+                        PermissionHelper.requestNotificationIfNeeded(activity)
+                        vm.openOfflineSheet()
+                    },
+                    onCollect = { vm.toggleCollect() },
+                    onFollow = { followScheduleOpen = true },
+                    vm = vm,
+                    rollPaused = heroRollPaused,
+                )
+            }
         }
 
         if (episodes.isNotEmpty()) {
             item(key = "episodes") {
-                EpisodeRow(vm, info, episodes, playIndex, currentFlag)
+                // 缓存标识按集名判断（与选集面板同一口径），避免倒序后下标错位。
+                // 订阅 cacheEpoch 让下载完成/删除后角标能刷新。
+                val epoch by vm.cacheEpoch.collectAsState()
+                val cachedNames = remember(info.playFlag, info.id, epoch) {
+                    vm.cachedEpisodeNames()
+                }
+                EpisodeRow(
+                    vm, info, episodes, playIndex, currentFlag, cachedNames,
+                    onOpenAll = { activity.showEpisodeSheet() },
+                )
             }
         }
 

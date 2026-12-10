@@ -339,6 +339,7 @@
     <string name="detail_line">线路</string>
     <string name="detail_line_video_count">共 %1$d 个视频</string>
     <string name="detail_episodes">选集</string>
+    <string name="detail_episodes_loading">正在获取全部剧集…</string>
     <string name="detail_episodes_of">%1$s 选集</string>
     <string name="detail_order_asc">正序</string>
     <string name="detail_order_desc">倒序</string>
@@ -541,6 +542,9 @@
     <string name="player_play_timeout">播放超时</string>
     <string name="player_get_info_error">获取播放信息错误</string>
     <string name="player_getting_info">正在获取播放信息</string>
+    <string name="player_playing_cache">正在播放缓存</string>
+    <string name="player_playing_online">正在在线播放</string>
+    <string name="player_fullscreen">全屏播放</string>
     <string name="player_play_url_empty">获取播放地址为空</string>
     <string name="player_iso_unsupported">ISO 格式的蓝光原盘无法播放</string>
     <string name="player_iso_music_unsupported">ISO 蓝光原盘不支持音乐模式</string>

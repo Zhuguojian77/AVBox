@@ -40,6 +40,9 @@
     <string name="player_site_failed">%1$s：%2$s</string>
     <string name="player_get_info_error">獲取播放資訊錯誤</string>
     <string name="player_getting_info">正在獲取播放資訊</string>
+    <string name="player_playing_cache">正在播放快取</string>
+    <string name="player_playing_online">正在線上播放</string>
+    <string name="player_fullscreen">全螢幕播放</string>
     <string name="player_play_url_empty">獲取播放地址為空</string>
     <string name="thunder_error_timeout">解析下載超時</string>
     <string name="thunder_parsing">磁力解析中，請稍候</string>

@@ -3,9 +3,10 @@ package com.zpro.avbox.player.state
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.zpro.avbox.bean.CastVideo
+import com.zpro.avbox.bean.EpisodePlaylist
 import com.zpro.avbox.bean.SourceSubtitle
 import com.zpro.avbox.bean.VodInfo
-import com.zpro.avbox.bean.CastVideo
 import com.zpro.avbox.player.core.PlayState
 import com.zpro.avbox.player.effect.PictureEffectUnavailableReason
 import com.zpro.avbox.player.effect.PicturePreset
@@ -174,6 +175,28 @@ class PlayerUiState {
 
     val tipVisible: Boolean get() = tipLoading || tipErr
 
+    /**
+     * 「正在播放缓存 / 正在在线播放」的轻提示。
+     *
+     * **不能**复用 [tipMsg] / [tipLoading]：`PlayerTipLayer` 是全屏黑底 + loading 遮罩，
+     * 用来显示路径提示会把画面整个盖住。这里单独存一份，由独立药丸层渲染。
+     */
+    var pathHint: PlaybackPath? by mutableStateOf(null)
+        private set
+
+    /** 提示的自增序号：同一路径连续提示时驱动 UI 重新计时（否则第二次会立刻消失）。 */
+    var pathHintSeq: Int by mutableStateOf(0)
+        private set
+
+    fun showPathHint(path: PlaybackPath) {
+        pathHint = path
+        pathHintSeq++
+    }
+
+    fun hidePathHint() {
+        pathHint = null
+    }
+
     fun applyTip(msg: String, loading: Boolean, err: Boolean) {
         tipMsg = msg
         tipLoading = loading
@@ -191,6 +214,20 @@ class PlayerUiState {
     var castSheet: CastSheetState? by mutableStateOf(null)
         private set
     var episodeSheetOpen: Boolean by mutableStateOf(false)
+
+    /** 选集面板的数据与回调；`episodeSheetOpen` 只是开关。 */
+    var episodeSheet: EpisodeSheetState? by mutableStateOf(null)
+        private set
+
+    fun openEpisodeSheet(sheet: EpisodeSheetState) {
+        episodeSheet = sheet
+        episodeSheetOpen = true
+    }
+
+    fun dismissEpisodeSheet() {
+        episodeSheetOpen = false
+        episodeSheet = null
+    }
 
     fun openDanmuSettingSheet(sheet: DanmuSettingSheetState) {
         danmuSettingSheet = sheet
@@ -241,6 +278,9 @@ class PlayerUiState {
         subtitleSearchSheet = null
         castSheet = null
         episodeSheetOpen = false
+        episodeSheet = null
+        // ⚠️ 不要清 pathHint：它是「播放路径」的瞬时提示（自带 2s 后自动消失），
+        // 不是浮层面板。清掉它会让提示在起播前后被生命周期事件抹掉，表现为「提示从没出现过」。
     }
 
     val overlayPanelOpen: Boolean
@@ -608,6 +648,29 @@ class SubtitleSearchSheetState(
 class CastSheetState(
     val video: CastVideo,
     val onCastSuccess: () -> Unit,
+)
+
+/**
+ * 选集面板状态。
+ *
+ * 面板由 `PlayerOverlay` 统一渲染（详情页小屏 / 统一播放页 / 音乐页共用），
+ * 所以数据与回调都随状态一起传，渲染点不需要认识任何 ViewModel。
+ *
+ * @param onSelect 选中的**源站集号**
+ */
+class EpisodeSheetState(
+    val playlist: EpisodePlaylist,
+    val title: String,
+    val canSwitchToCache: Boolean,
+    val qualityOptions: List<String> = emptyList(),
+    val qualitySelected: Int = 0,
+    val onSelectQuality: ((Int) -> Unit)? = null,
+    val onToggleCacheMode: (() -> Unit)? = null,
+    /** 「全部剧集」正在联网拉取：缓存入口首次切全部有几秒空窗，必须有反馈。 */
+    val loading: Boolean = false,
+    /** true = 不透明（叠在视频上）；false = 磨砂（叠在页面内容上）。 */
+    val opaque: Boolean = true,
+    val onSelect: (Int) -> Unit,
 )
 
 interface PlayerActions {

@@ -33,6 +33,28 @@ import kotlinx.coroutines.launch
 
 class PlaybackStarter(private val host: Host) {
 
+    companion object {
+        /**
+         * 一集的进度键：`sourceKey + vodId + flag + 集名`。
+         *
+         * **刻意不含 `playIndex`** —— 用户开「倒序」时同一集的下标会变，
+         * 含下标会为同一集生成两个进度键，导致「同一集从不同入口播放，进度不一致」。
+         *
+         * @see legacyProgressKey 升级前的口径，仅用于兼容读取旧进度。
+         */
+        fun episodeProgressKey(sourceKey: String?, vodId: String?, flag: String?, episodeName: String?): String =
+            (sourceKey ?: "") + (vodId ?: "") + (flag ?: "") + (episodeName ?: "")
+
+        /** 旧口径（含下标）：只读不写，避免升级后已有进度全部作废。 */
+        fun legacyProgressKey(
+            sourceKey: String?,
+            vodId: String?,
+            flag: String?,
+            playIndex: Int,
+            episodeName: String?,
+        ): String = (sourceKey ?: "") + (vodId ?: "") + (flag ?: "") + playIndex + (episodeName ?: "")
+    }
+
     interface Host {
         fun attemptState(): PlaybackAttemptState
 
@@ -184,10 +206,13 @@ class PlaybackStarter(private val host: Host) {
             ImgUtil.clearMemoryCache()
         }
         host.setSubtitleCacheKey(
-            vod.sourceKey + "-" + vod.id + "-" + vod.playFlag + "-"
-                + vod.playIndex + "-" + vs.name + "-subt"
+            episodeProgressKey(vod.sourceKey, vod.id, vod.playFlag, vs.name) + "-subt"
         )
-        host.setProgressKey(vod.sourceKey + vod.id + vod.playFlag + vod.playIndex + vs.name)
+        // ⚠️ 进度键**不能**含 `playIndex`：
+        // 用户开「倒序」时同一集的 `playIndex` 会变（第22集可能是 2 也可能是 22），
+        // 含下标就会为同一集生成两个进度键 ⇒「同一集在不同入口的进度不一致」。
+        // 集名（`vs.name`）+ 线路是唯一稳定的身份。
+        host.setProgressKey(episodeProgressKey(vod.sourceKey, vod.id, vod.playFlag, vs.name))
         if (!prepareOnly) {
             PlaybackProgress.onEpisodeStart(host.vod())
         }
@@ -217,12 +242,16 @@ class PlaybackStarter(private val host: Host) {
         val localFile = if (OfflinePlayback.isLocalPath(seriesUrl)) {
             seriesUrl
         } else {
-            OfflinePlayback.cachedFileFor(
-                host.sourceKey(),
-                vod.id,
-                vod.playFlag,
-                vod.playIndex,
-            )
+            // ⚠️ 先按集名查、再按下标兜底：用户开了「倒序」时 `playIndex` 是倒序后的下标，
+            // 而缓存条目里的 `episodeIndex` 是源站顺序 —— 只按下标查会查不到本集，
+            // 于是明明缓存过却走了在线（真机上表现为「缓存入口播放却播的是在线内容」）。
+            OfflinePlayback.cachedFileForName(host.sourceKey(), vod.id, vod.playFlag, vs.name)
+                ?: OfflinePlayback.cachedFileFor(
+                    host.sourceKey(),
+                    vod.id,
+                    vod.playFlag,
+                    vod.playIndex,
+                )
         }
         if (!localFile.isNullOrEmpty()) {
             AppLog.i("echo-offline-play: " + localFile)

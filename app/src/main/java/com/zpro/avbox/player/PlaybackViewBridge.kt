@@ -6,6 +6,7 @@ import com.zpro.avbox.bean.VodInfo
 import com.zpro.avbox.player.core.KernelPlayer
 import com.zpro.avbox.player.core.VideoCodecInfo
 import com.zpro.avbox.player.core.PlayState
+import com.zpro.avbox.player.state.PlaybackPath
 import org.json.JSONObject
 import java.util.HashMap
 
@@ -22,6 +23,14 @@ interface PlaybackViewBridge {
     fun toast(text: CharSequence)
 
     fun showTip(msg: String, loading: Boolean, error: Boolean)
+
+    /**
+     * 轻提示：顶部药丸，约 2 秒自动消失。
+     *
+     * 与 [showTip] 区分：后者是全屏黑底 + loading 遮罩，「正在播放缓存」这类
+     * 不该盖住画面的信息必须走这条。
+     */
+    fun showPathHint(path: PlaybackPath) {}
 
     fun hideTipOnUiThread()
 

@@ -2,7 +2,6 @@ package com.zpro.avbox.data
 
 import com.zpro.avbox.bean.VodInfo
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class HistoryWriterTest {
@@ -14,20 +13,21 @@ class HistoryWriterTest {
     }
 
     @Test
-    fun historyKey_differsByOrigin() {
-        // 同一部剧的在线 / 离线记录必须得到不同的列表键，否则 LazyColumn 复用同一槽位，
-        // 点击会串到另一条（症状：点离线记录却进了在线详情页）。
+    fun historyKey_sameForSameContent() {
+        // 「一部剧一条历史」：同一部剧无论从在线入口还是缓存入口播，列表键都必须相同，
+        // 否则 LazyColumn 会把它当成两条，用户又会看到两张卡片。
         val online = VodInfo(id = "42", sourceKey = "src", name = "剧")
         val offline = online.copy(offlineRecord = true)
-        assertNotEquals(HistoryKey.of(online), HistoryKey.of(offline))
+        assertEquals(HistoryKey.of(online), HistoryKey.of(offline))
     }
 
     @Test
-    fun originOf_separatesOnlineAndOffline() {
-        assertEquals(VodRecord.ORIGIN_ONLINE, HistoryWriter.originOf(VodInfo(name = "在线")))
+    fun entryOf_separatesOnlineAndCacheEntry() {
+        // origin 已不是唯一键的一部分，只表达「最近一次从哪个入口播的」。
+        assertEquals(VodRecord.ORIGIN_ONLINE, HistoryWriter.originOf(VodInfo(name = "在线入口")))
         assertEquals(
             VodRecord.ORIGIN_OFFLINE,
-            HistoryWriter.originOf(VodInfo(name = "离线", offlineRecord = true)),
+            HistoryWriter.originOf(VodInfo(name = "缓存入口", offlineRecord = true)),
         )
     }
 
@@ -42,6 +42,5 @@ class HistoryWriterTest {
 
 /** 历史列表键的口径（与 `HistoryViewModel.key` 一致，独立一份便于单测）。 */
 private object HistoryKey {
-    fun of(item: VodInfo): String =
-        item.sourceKey + "|" + item.id + "|" + if (item.offlineRecord) "offline" else "online"
+    fun of(item: VodInfo): String = item.sourceKey.orEmpty() + "|" + item.id.orEmpty()
 }

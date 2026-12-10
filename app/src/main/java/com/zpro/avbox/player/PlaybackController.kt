@@ -5,6 +5,7 @@ import android.text.TextUtils
 import com.zpro.avbox.R
 import com.zpro.avbox.api.ApiConfig
 import com.zpro.avbox.base.App
+import com.zpro.avbox.bean.EpisodePlaylist
 import com.zpro.avbox.bean.ParseBean
 import com.zpro.avbox.bean.SourceBean
 import com.zpro.avbox.bean.VodInfo
@@ -21,6 +22,9 @@ import com.zpro.avbox.util.LanguageManager
 import com.zpro.avbox.util.PlaybackSpeed
 import com.zpro.avbox.util.PlaybackTimeMarks
 import com.zpro.avbox.player.state.NearEndRules
+import com.zpro.avbox.player.state.PlaybackEntryKind
+import com.zpro.avbox.player.state.PlaybackPath
+import com.zpro.avbox.player.state.PlaybackPathPrompt
 import com.zpro.avbox.player.core.PlayState
 import com.zpro.avbox.player.engine.SourcePolicy
 import com.zpro.avbox.player.engine.iso.IsoSessionSignal
@@ -62,6 +66,27 @@ class PlaybackController {
     private val _persistedPlayerCfg = MutableStateFlow<String?>(null)
 
     val persistedPlayerCfg: StateFlow<String?> = _persistedPlayerCfg.asStateFlow()
+
+    /**
+     * 当前选集列表的**展示顺序**（全部剧集 / 仅缓存）。
+     *
+     * `vod.playIndex` 始终是源站集号，这里只表达「列表怎么排」与「上一集/下一集是谁」。
+     * 从缓存入口进来时由外部注入缓存视图（含用户拖拽的自定义顺序），按「全部剧集」播放时为 null。
+     */
+    private val _episodePlaylist = MutableStateFlow<EpisodePlaylist?>(null)
+
+    val episodePlaylist: StateFlow<EpisodePlaylist?> = _episodePlaylist.asStateFlow()
+
+    private var playbackEntry: PlaybackEntryKind = PlaybackEntryKind.Online
+
+    /** 上一次提示过的路径：连续同路径只提示一次，只有路径切换才再提示。 */
+    private var pathNotified: PlaybackPath? = null
+
+    /** 本次播放的第一集还没提示过（入口策略只作用于第一集）。 */
+    private var firstPlayPending = false
+
+    /** 上一次设置入口时的内容键（`sourceKey|vodId|flag`），用于让 [setPlaybackEntry] 幂等。 */
+    private var entryContentKey: String? = null
 
     private val progress: PlaybackProgressTracker = PlaybackProgressTracker(object : PlaybackProgressTracker.Host {
         override fun playerCfg(): JSONObject? = this@PlaybackController.playerCfg
@@ -133,6 +158,98 @@ class PlaybackController {
         currentSession?.adoptVod(updated)
         view?.onSessionVodUpdated(updated)
         _selection.value = PlaybackSelection(flag, index)
+        syncPlaylistSelection()
+    }
+
+    /**
+     * 换掉控制器持有的内容（剧集列表），**不打断**当前正在播放的流。
+     *
+     * 用途：缓存入口起播时播放器的 `seriesMap` 只有已缓存集，切到「全部剧集」后
+     * 需要换成源站全量列表，否则在全集里点选集会因下标越界而「点了没反应」。
+     *
+     * ⚠️ 只改内容与选集，不触碰内核：地址已经在播，不需要重新解析。
+     */
+    fun adoptContent(info: VodInfo) {
+        val previous = vod ?: return
+        vod = info
+        currentSession?.adoptVod(info)
+        view?.onSessionVodUpdated(info)
+        _selection.value = PlaybackSelection(info.playFlag, info.playIndex)
+        syncPlaylistSelection()
+        AppLog.i(
+            "echo-p2 adoptContent: " + info.playFlag + "/" + info.playIndex +
+                " (was " + previous.playFlag + "/" + previous.playIndex + ")",
+        )
+    }
+
+    /**
+     * 更新选集面板的展示顺序（全部剧集 / 仅缓存）。
+     *
+     * 只影响面板排序与「上一集/下一集」的目标，不改 `seriesMap`、也不改 `playIndex` ——
+     * 同一集的源站集号在两种视图下必须一致，否则续播点/字幕/弹幕缓存键会分裂。
+     */
+    fun updateEpisodePlaylist(playlist: EpisodePlaylist?) {
+        _episodePlaylist.value = playlist
+    }
+
+    /**
+     * 播放入口：决定**首次**起播是否需要提示路径（在线 / 缓存 / 历史）。
+     *
+     * ⚠️ 只在「真正进入一次播放」时调用，不要在每次 [com.zpro.avbox.player.PlaybackStarter.play]
+     * 前都调 —— 小窗切集也会走起播链路，**重复调用会把 `firstPlayPending` 又置回 true**，
+     * 于是每次切集都被当成「首次起播」，后续的「路径变化才提示」规则完全失效。
+     * 这里按「内容是否变化」幂等：同一部片同一线路重复设置不重置状态。
+     */
+    fun setPlaybackEntry(entry: PlaybackEntryKind, contentKey: String? = null) {
+        val sameContent = contentKey != null && contentKey == entryContentKey
+        playbackEntry = entry
+        if (sameContent) return
+        entryContentKey = contentKey
+        pathNotified = null
+        firstPlayPending = true
+    }
+
+    /**
+     * 按当前这一集的实际路径决定要不要给「正在播放缓存 / 在线播放」提示。
+     *
+     * 判据必须与 [com.zpro.avbox.player.PlaybackStarter.play] 完全一致 ——
+     * 那里是**先按集名查、再按集号兜底**（倒序时下标不可信）。
+     * 以前这里只按下标查，于是「明明播的是缓存」也会被判成在线，
+     * 提示自然不会出现。
+     */
+    fun notifyPlaybackPathIfNeeded() {
+        val current = vod() ?: return
+        val bridge = view ?: return
+        val vs = current.seriesMap?.get(current.playFlag)?.getOrNull(current.playIndex)
+        val local = OfflinePlayback.isLocalPath(vs?.url)
+            || OfflinePlayback.cachedFileForName(
+                sourceKey(),
+                current.id,
+                current.playFlag,
+                vs?.name,
+            ) != null
+            || OfflinePlayback.cachedFileFor(
+                sourceKey(),
+                current.id,
+                current.playFlag,
+                current.playIndex,
+            ) != null
+        val path = if (local) PlaybackPath.Local else PlaybackPath.Online
+        val first = firstPlayPending
+        val target = PlaybackPathPrompt.next(path, pathNotified, first, playbackEntry) ?: return
+        AppLog.i(
+            "echo-path-hint path=" + path + " first=" + first +
+                " entry=" + playbackEntry + " name=" + vs?.name,
+        )
+        pathNotified = target
+        firstPlayPending = false
+        bridge.showPathHint(target)
+    }
+
+    private fun syncPlaylistSelection() {
+        val current = _episodePlaylist.value ?: return
+        val index = vod?.playIndex ?: return
+        if (current.currentNumber != index) _episodePlaylist.value = current.copy(currentNumber = index)
     }
 
     private fun publishPersistedPlayerCfg(cfg: String) {
@@ -713,11 +830,23 @@ class PlaybackController {
         clearTriedLines()
         val currentVod = vod()
         val episodes = currentVod?.seriesMap?.get(currentVod.playFlag)
-        if (currentVod == null || episodes == null || currentVod.playIndex + 1 >= episodes.size) {
+        if (currentVod == null || episodes == null) {
             view?.toast(str(R.string.player_last_episode))
             return
         }
-        updateSelection(currentVod.playFlag, currentVod.playIndex + 1)
+        // 连播顺序跟随**当前显示的列表**：缓存视图按用户拖拽的自定义顺序，
+        // 全部剧集视图按源站顺序。列表里已经到头就是到头，不回落源站顺序。
+        val playlist = _episodePlaylist.value
+        val target = if (playlist != null) {
+            playlist.neighbourNumber(forward = true)
+        } else {
+            (currentVod.playIndex + 1).takeIf { it in episodes.indices }
+        }
+        if (target == null) {
+            view?.toast(str(R.string.player_last_episode))
+            return
+        }
+        updateSelection(currentVod.playFlag, target)
         setUserPickedLine(false)
         setReusePlayerOnSwitch(true)
         play(false)
@@ -736,8 +865,11 @@ class PlaybackController {
             view?.toast(str(boundaryText))
             return
         }
-        val nextIndex = if (forward) currentVod.playIndex + 1 else currentVod.playIndex - 1
-        if (nextIndex < 0 || nextIndex >= episodes.size) {
+        val playlistStep = _episodePlaylist.value?.let { it.neighbourNumber(forward) }
+        val sourceStep = if (forward) currentVod.playIndex + 1 else currentVod.playIndex - 1
+        // 有列表就用列表的相邻项（走到头就是到头），否则回落源站顺序。
+        val nextIndex = if (_episodePlaylist.value != null) playlistStep else sourceStep
+        if (nextIndex == null || nextIndex < 0 || nextIndex >= episodes.size) {
             view?.toast(str(boundaryText))
             return
         }
@@ -902,6 +1034,9 @@ class PlaybackController {
         view.setProgressKey(progressKey())
         view.setTrackMemoryKey(trackMemoryKey)
         markContentStarted()
+        // 真正开始播放这一集了：此时「走本地缓存还是走网络」才确定，路径提示挂在这里。
+        // 不能在 setData 之后立刻判断 —— 那时地址还没解析，一律会被判成「在线」。
+        notifyPlaybackPathIfNeeded()
         st = st.copy(skipEndPending = true)
         if (headers != null) {
             view.setUrl(url, headers)
@@ -923,9 +1058,17 @@ class PlaybackController {
         progress.markContentStarted()
     }
 
+    /**
+     * 接管一段**已在播放**的内容（`PlayContainer.setData` 的 takeover 分支）。
+     *
+     * ⚠️ 这条路径**不经过** `startVideoPlayback`，所以不会走那里的
+     * `notifyPlaybackPathIfNeeded()`。历史页进小窗恰好走这里（内核里已经是这一集），
+     * 于是「首次必然提示一次路径」失效 —— 提示条永远不出现。这里补一次。
+     */
     fun onSessionTakenOver(userPickedLine: Boolean) {
         markContentStarted()
         setUserPickedLine(userPickedLine)
+        notifyPlaybackPathIfNeeded()
     }
 
     fun onNewPlayArmed(userPickedLine: Boolean, reusePlayerOnSwitch: Boolean) {

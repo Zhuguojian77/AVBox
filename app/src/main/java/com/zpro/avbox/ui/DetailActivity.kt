@@ -27,6 +27,7 @@ import com.zpro.avbox.player.PlaybackController
 import com.zpro.avbox.player.PlaybackService
 import com.zpro.avbox.player.engine.MediaSources
 import com.zpro.avbox.player.core.PlayState
+import com.zpro.avbox.player.state.EpisodeSheetState
 import com.zpro.avbox.ui.player.PlayContainer
 import com.zpro.avbox.ui.settings.UiSettingsState
 import com.zpro.avbox.ui.theme.AVBoxTheme
@@ -148,6 +149,7 @@ class DetailActivity : BaseActivity(), PageHost {
         if (playContainer == null) {
             playContainer = PlayContainer(this).also {
                 it.pageHostRef = this
+                // 详情页只有小屏预览形态：紧凑底栏 + 禁用手势亮度/音量
                 it.setPreviewMode(true)
                 it.qualitySelectedListener = PlayContainer.OnQualitySelectedListener { position -> vm.onQualitySelectionAccepted(position) }
             }
@@ -198,9 +200,18 @@ class DetailActivity : BaseActivity(), PageHost {
     override fun onPlaybackLinesExhausted(): Boolean = startDetailFallbackAfterLinesExhausted()
 
     override fun showEpisodeSheet() {
-        if (vm.vodInfo != null) vm.showEpisodeSheet()
+        // 直接在容器上打开：以前只调 `vm.showEpisodeSheet()` 置状态，靠命令通道转发，
+        // 而命令在「容器刚建 / 切集途中」可能被丢弃 —— 这就是「偶发点了没反应」。
+        val container = playContainer
+        if (container != null) {
+            container.showEpisodeSheetFromHost()
+        } else if (vm.vodInfo != null) {
+            // 容器还没建（未起播）：走 VM 状态，由详情页兜底渲染。
+            vm.showEpisodeSheet()
+        }
     }
 
+    override fun episodeSheetState(): EpisodeSheetState? = vm.buildEpisodeSheetState()
     fun playCurrent() {
         val container = ensurePlayContainer()
         container.cancelCastWait()
@@ -211,7 +222,52 @@ class DetailActivity : BaseActivity(), PageHost {
             container.clearSourceSwitchTip()
             return
         }
+        // 起播前声明入口类型：历史入口（小屏形态）首次必须提示一次播放路径。
+        // 传内容键让它幂等 —— 小窗切集也会走到这里，重复设置不能把「首次」状态重置。
+        container.scheduler.setPlaybackEntry(
+            vm.playbackEntryKind(),
+            vm.vodInfo?.let { it.sourceKey + "|" + it.id + "|" + it.playFlag },
+        )
+        // 起播前注入选集顺序：小屏里的「下一集 / 自动连播」要靠它决定方向
+        // （倒序、缓存自定义顺序都体现在这份列表里）。
+        container.scheduler.updateEpisodePlaylist(vm.playlist.value)
         container.setData(session)
+    }
+
+    /**
+     * 进统一播放页。
+     *
+     * 先把引擎交接出去（`handOverToNextPage`），播放页接管同一个内核实例 ——
+     * 这样不会重起解码器、不会重新解析地址，返回时还能接着播。
+     */
+    fun openPlaybackPage(cacheEntry: Boolean = false) {
+        val info = vm.snapshotForPlayback()
+        if (info == null) {
+            // 详情还没就绪（加载中 / 空结果）：沿用原来的全屏门禁提示，别静默无反应。
+            Toast.makeText(this, vm.playbackRefusalReason(), Toast.LENGTH_SHORT).show()
+            return
+        }
+        val container = playContainer
+        // 只有小屏形态（历史入口）才需要在返回后接着播；
+        // 在线入口点播放是「离开详情页」，回来就该是干净的海报页。
+        if (!vm.smallPlayerEnabled.value) {
+            container?.setPlayTitle(false)
+        }
+        container?.setExitingPreview(true)
+        container?.handOverToNextPage()
+        PlaybackActivity.start(
+            this,
+            info,
+            vm.firstsourceKey.ifEmpty { info.sourceKey.orEmpty() },
+            // 入口类型决定首次路径提示：历史入口必须提示一次（需求 6），
+            // 从历史入口进来时本页是「小屏形态」，据此传 HISTORY。
+            when {
+                cacheEntry -> PlaybackActivity.ENTRY_CACHE
+                vm.smallPlayerEnabled.value -> PlaybackActivity.ENTRY_HISTORY
+                else -> PlaybackActivity.ENTRY_ONLINE
+            },
+            cacheEntry,
+        )
     }
 
     fun ensurePlaying(): PlayContainer {
@@ -406,7 +462,9 @@ class DetailActivity : BaseActivity(), PageHost {
     }
 
     private fun syncFullBoxSideEffects() {
-        playContainer?.setPreviewMode(!isFullBox())
+        // 详情页不再有「全屏态」：播放器永远以预览形态嵌在页面顶部的小屏区里，
+        // 全屏播放交给 PlaybackActivity。这里恒置 previewMode，紧凑底栏（播放/时间/进度）才生效。
+        playContainer?.setPreviewMode(true)
     }
 
     fun startDetailFallbackAfterLinesExhausted(): Boolean = vm.startFallbackAfterLinesExhausted()
@@ -414,13 +472,23 @@ class DetailActivity : BaseActivity(), PageHost {
     override fun onResume() {
         super.onResume()
         applyStatusBarAppearance()
+        // 从小屏进播放页再返回：只有「历史入口」那种页内小屏场景才把内核收回接着播。
+        // 在线入口点播放是离开详情页，回来后不应再抓住引擎（否则会留下一个黑着的小窗）。
+        playContainer?.let { c ->
+            if (c.isHandedOver() && vm.smallPlayerEnabled.value) {
+                c.reclaimHandover()
+            }
+        }
         playContainer?.hostResume()
         syncEpisodeAfterMusicPage()
         val container = playContainer ?: return
-        vm.applyPlaybackEntry(
-            DetailPlaybackEntry.MusicReturn,
-            resumable = container.hasClaimedPlayback() && !container.ownsEngineContent() && container.isPlaybackActive(),
-        )
+        // 只有小屏形态才需要「回来继续播」；在线入口点播放后返回，详情页是干净的海报页。
+        if (!vm.smallPlayerEnabled.value) return
+        // 小屏形态：从播放页返回后必须接着播。
+        // 播放页销毁时会 detach 内核，此时 isPlaybackActive() 已是 false，
+        // 不能拿它当「要不要续播」的判据 —— 只要本页拥有（或曾拥有）这次播放就重建会话。
+        val resumable = container.isPlaybackActive() || vm.playingVod.value != null
+        vm.applyPlaybackEntry(DetailPlaybackEntry.MusicReturn, resumable = resumable)
     }
 
     override fun onPause() {

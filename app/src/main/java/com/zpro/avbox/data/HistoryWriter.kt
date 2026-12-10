@@ -19,9 +19,23 @@ object HistoryWriter {
         writer.execute { writeNow(sourceKey, info) }
     }
 
-    /** 离线缓存播放的记录：与在线记录并列存在，历史列表据此跳本地播放页。 */
+    /**
+     * 从**缓存入口**开始播放时写入。
+     *
+     * 「一部剧一条历史」之后与 [write] 落的是同一行，区别只在 `origin`（表达「最近一次从哪个入口播的」），
+     * 历史入口据此决定选集列表默认模式与首次提示。
+     */
     fun writeOffline(sourceKey: String, info: VodInfo) {
         writer.execute { writeNow(sourceKey, info.copy(offlineRecord = true)) }
+    }
+
+    /**
+     * 按入口写入：同一行，只决定 `origin`。
+     *
+     * 统一播放页没有「详情页 commitVodInfo」那一步，靠这个入口表达「这次是从哪个入口进来的」。
+     */
+    fun writeEntry(sourceKey: String, info: VodInfo, cacheEntry: Boolean) {
+        write(sourceKey, if (cacheEntry) info.copy(offlineRecord = true) else info.copy(offlineRecord = false))
     }
 
     fun touch(sourceKey: String?, info: VodInfo?) {
@@ -38,7 +52,7 @@ object HistoryWriter {
     internal fun resolveWriteKey(sourceKey: String?, info: VodInfo): String =
         sourceKey?.takeIf { it.isNotEmpty() } ?: info.sourceKey.orEmpty()
 
-    /** 记录的来源维度（在线 / 离线缓存）。 */
+    /** 记录的**入口**维度（在线入口 / 缓存入口）。不是唯一键的一部分，同一部剧始终只有一行。 */
     internal fun originOf(info: VodInfo): Int =
         if (info.offlineRecord) VodRecord.ORIGIN_OFFLINE else VodRecord.ORIGIN_ONLINE
 

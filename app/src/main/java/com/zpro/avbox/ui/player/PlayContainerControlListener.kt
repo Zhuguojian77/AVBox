@@ -33,7 +33,7 @@ class PlayContainerControlListener(private val container: PlayContainer) : VodCo
     }
 
     override fun showEpisodes() {
-        container.pageHostRef?.showEpisodeSheet()
+        container.showEpisodeSheetFromHost()
     }
 
     override fun searchDanmuUi(longClick: Boolean) {

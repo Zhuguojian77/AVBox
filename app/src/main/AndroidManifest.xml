@@ -109,7 +109,7 @@
         <activity
             android:name=".ui.OfflineSeriesActivity" />
         <activity
-            android:name=".ui.OfflinePlayerActivity"
+            android:name=".ui.PlaybackActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <service

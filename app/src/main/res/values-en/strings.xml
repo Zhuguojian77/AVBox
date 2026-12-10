@@ -339,6 +339,7 @@
     <string name="detail_line">Line</string>
     <string name="detail_line_video_count">%1$d videos</string>
     <string name="detail_episodes">Episodes</string>
+    <string name="detail_episodes_loading">Loading all episodes…</string>
     <string name="detail_episodes_of">%1$s Episodes</string>
     <string name="detail_order_asc">Ascending</string>
     <string name="detail_order_desc">Descending</string>
@@ -541,6 +542,9 @@
     <string name="player_play_timeout">Playback timed out</string>
     <string name="player_get_info_error">Failed to get playback info</string>
     <string name="player_getting_info">Getting playback info</string>
+    <string name="player_playing_cache">Playing from cache</string>
+    <string name="player_playing_online">Playing online</string>
+    <string name="player_fullscreen">Full screen</string>
     <string name="player_play_url_empty">Playback URL is empty</string>
     <string name="player_iso_unsupported">Blu-ray ISO images cannot be played</string>
     <string name="player_iso_music_unsupported">Blu-ray ISO images are not supported in music mode</string>

@@ -16,21 +16,28 @@ import java.lang.reflect.Type
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
+/**
+ * 播放历史。**一部剧只有一条记录**（键 = `sourceKey + vodId`），不区分在线 / 离线。
+ *
+ * `origin` 列保留下来只表达「最近一次是从哪个入口播的」（0 = 在线入口，1 = 缓存入口），
+ * 供历史入口决定选集列表默认模式与首次提示；它不再是唯一键的一部分。
+ */
 interface HistoryRepository {
 
-    suspend fun getVodInfo(sourceKey: String, vodId: String): VodInfo?
-
     /**
-     * 离线缓存播放记录（origin = OFFLINE）。
+     * 取某部剧的历史记录。
      *
-     * 离线播放页每次进入都会重建 VodInfo，需要靠这条记录回显片头/片尾等播放参数；
-     * 与 [getVodInfo] 分开，避免在线详情把它当成可继续播放的在线记录。
+     * 返回值的 `offlineRecord` 表示「上次是从缓存入口播的」。调用方不要用它区分在线/离线数据源
+     * —— 播放取流统一由 `OfflinePlayback.cachedFileFor` 判定（见 `PlaybackStarter.play()`）。
      */
-    suspend fun getOfflineVodInfo(sourceKey: String, vodId: String): VodInfo?
+    suspend fun getVodInfo(sourceKey: String, vodId: String): VodInfo?
 
     fun observeVodRecords(cid: String?, limit: Int): Flow<List<VodInfo>>
 
     suspend fun sweepDuplicates()
+
+    /** 存量清理：同剧多行合并为一行（升级后首次进入历史页时执行一次）。 */
+    suspend fun collapseDuplicates()
 
     suspend fun insertVodRecord(sourceKey: String, vodInfo: VodInfo, origin: Int)
 
@@ -68,38 +75,13 @@ internal class RoomHistoryRepository(
     private fun vodInfoType(): Type = object : TypeToken<VodInfo>() {}.type
 
     override suspend fun getVodInfo(sourceKey: String, vodId: String): VodInfo? {
-        // 详情页要的是可继续播放的在线信息，只取在线记录
-        val record = records().getVodRecord(
-            CurrentSubscription.cid(),
-            sourceKey,
-            vodId,
-            VodRecord.ORIGIN_ONLINE,
-        )
+        val record = records().getVodRecord(CurrentSubscription.cid(), sourceKey, vodId)
         try {
             if (record != null && record.dataJson != null && !TextUtils.isEmpty(record.dataJson)) {
                 val vodInfo = vodInfoGson().fromJson<VodInfo>(record.dataJson, vodInfoType())
                 if (vodInfo.name == null) return null
                 return vodInfo.copy(offlineRecord = record.origin == VodRecord.ORIGIN_OFFLINE)
             }
-        } catch (e: Exception) {
-            AppLog.e("RoomHistoryRepository", e)
-        }
-        return null
-    }
-
-    override suspend fun getOfflineVodInfo(sourceKey: String, vodId: String): VodInfo? {
-        val record = records().getVodRecord(
-            CurrentSubscription.cid(),
-            sourceKey,
-            vodId,
-            VodRecord.ORIGIN_OFFLINE,
-        ) ?: return null
-        try {
-            val json = record.dataJson
-            if (json.isNullOrEmpty()) return null
-            val vodInfo = vodInfoGson().fromJson<VodInfo>(json, vodInfoType()) ?: return null
-            if (vodInfo.name == null) return null
-            return vodInfo.copy(offlineRecord = true)
         } catch (e: Exception) {
             AppLog.e("RoomHistoryRepository", e)
         }
@@ -133,29 +115,40 @@ internal class RoomHistoryRepository(
         if (!HistoryMerge.isEnabled()) return
         val dao = records()
         val cid = CurrentSubscription.cid()
-        // 只在同一来源内部去重：在线与离线是同名不同记录，跨来源合并会把离线记录删掉
         val all = dao.getAll(cid, Int.MAX_VALUE).mapNotNull { parseRecord(it) }
         if (all.isEmpty()) return
-        val (_, dropped) = HistoryMerge.dedupe(all.filter { !it.offlineRecord }) { it.name }
+        val (_, dropped) = HistoryMerge.dedupe(all) { it.name }
         if (dropped.isEmpty()) return
         dropped.forEach { info ->
-            val origin = if (info.offlineRecord) VodRecord.ORIGIN_OFFLINE else VodRecord.ORIGIN_ONLINE
-            dao.getVodRecord(cid, info.sourceKey, info.id, origin)?.let { dao.delete(it) }
+            dao.getVodRecord(cid, info.sourceKey, info.id)?.let { dao.delete(it) }
         }
+    }
+
+    override suspend fun collapseDuplicates() {
+        val dao = records()
+        val all = dao.getAll(CurrentSubscription.cid(), Int.MAX_VALUE)
+        if (all.size <= 1) return
+        val obsolete = HistoryDedupePlan.pickObsolete(all)
+        if (obsolete.isEmpty()) return
+        obsolete.forEach { dao.delete(it) }
+        AppLog.i("echo-history collapse removed=" + obsolete.size)
     }
 
     override suspend fun insertVodRecord(sourceKey: String, vodInfo: VodInfo, origin: Int) {
         if (HistoryHelper.isIncognito()) return
         val cid = CurrentSubscription.cid()
         val dao = records()
-        val record = dao.getVodRecord(cid, sourceKey, vodInfo.id, origin) ?: VodRecord()
+        val record = dao.getVodRecord(cid, sourceKey, vodInfo.id) ?: VodRecord()
         record.cid = cid
         record.sourceKey = sourceKey
         record.vodId = vodInfo.id
         record.updateTime = System.currentTimeMillis()
         record.dataJson = vodInfoGson().toJson(vodInfo)
         record.origin = origin
-        dao.insert(record)
+        val rowId = dao.insert(record).toInt()
+        // 存量双行：本次只更新了其中一行，另一行（另一个 origin）还在。
+        // 顺手清掉，保证「同一部剧一条记录」不会被旧数据破功。
+        if (rowId > 0) dao.deleteByContentExcept(cid, sourceKey, vodInfo.id, rowId)
         val hisNum = HistoryHelper.getHisNum(KV.get(KVKeys.HISTORY_NUM, 0))
         if (dao.getCount(cid) > hisNum) {
             dao.reserver(cid, hisNum)
@@ -168,18 +161,12 @@ internal class RoomHistoryRepository(
             CurrentSubscription.cid(),
             sourceKey,
             vodId,
-            origin,
             System.currentTimeMillis(),
         ) > 0
     }
 
     override suspend fun deleteVodRecord(sourceKey: String?, vodInfo: VodInfo) {
-        val dao = records()
-        val origin = if (vodInfo.offlineRecord) VodRecord.ORIGIN_OFFLINE else VodRecord.ORIGIN_ONLINE
-        val record = dao.getVodRecord(CurrentSubscription.cid(), sourceKey, vodInfo.id, origin)
-        if (record != null) {
-            dao.delete(record)
-        }
+        records().deleteByContent(CurrentSubscription.cid(), sourceKey, vodInfo.id)
     }
 
     override suspend fun deleteVodRecordAll() {

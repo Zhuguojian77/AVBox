@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.zpro.avbox.R
 import com.zpro.avbox.player.state.LockVisibility
+import com.zpro.avbox.player.state.PlaybackPath
 import com.zpro.avbox.player.state.PlayerActions
 import com.zpro.avbox.player.state.PlayerUiState
 
@@ -71,6 +72,39 @@ private fun HintPillLayer(content: @Composable RowScope.() -> Unit) {
         )
     }
 }
+
+/**
+ * 「正在播放缓存 / 正在在线播放」轻提示。
+ *
+ * 独立于 [PlayerTipLayer]：那个是全屏黑底 + loading 遮罩，用在这里会把画面整个盖住。
+ * 这里只是顶部一颗药丸，约 2 秒自动消失，不打断播放。
+ */
+@Composable
+fun PlayerPathHintLayer(state: PlayerUiState) {
+    val path = state.pathHint
+    // 用 seq 而不是 path 作为 key：同一路径连续提示两次时，
+    // 只以 path 为 key 不会重启计时，第二次会「一闪就没」。
+    LaunchedEffect(state.pathHintSeq) {
+        if (path == null) return@LaunchedEffect
+        kotlinx.coroutines.delay(PATH_HINT_DURATION_MS)
+        state.hidePathHint()
+    }
+    if (path == null) return
+    HintPillLayer {
+        Text(
+            text = stringResource(
+                if (path == PlaybackPath.Local) R.string.player_playing_cache
+                else R.string.player_playing_online,
+            ),
+            color = Color.White,
+            fontSize = playerTextSize(R.dimen.ts_22),
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+private const val PATH_HINT_DURATION_MS = 4000L
 
 @Composable
 fun PlayerTipLayer(state: PlayerUiState) {

@@ -2,12 +2,18 @@ package com.zpro.avbox.ui
 
 internal class DetailNavStack {
 
+    /**
+     * @param entryOffline 上次是从缓存入口播的（`VodRecord.origin == OFFLINE`）。
+     * @param autoPlay 进页后直接起播（历史入口），以小屏播放区呈现、不弹全屏。
+     */
     internal data class Target(
         val vodId: String,
         val sourceKey: String,
         val title: String,
         val picture: String,
         val fromCollect: Boolean,
+        val entryOffline: Boolean = false,
+        val autoPlay: Boolean = false,
     )
 
     private val stack = ArrayList<Target>()

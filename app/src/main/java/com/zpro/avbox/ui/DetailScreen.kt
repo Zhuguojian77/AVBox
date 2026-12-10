@@ -63,6 +63,7 @@ import com.zpro.avbox.R
 import com.zpro.avbox.api.ApiConfig
 import com.zpro.avbox.player.state.PlayerUiState
 import com.zpro.avbox.ui.player.CastSheet
+import com.zpro.avbox.ui.player.EpisodeSheetView
 import com.zpro.avbox.ui.components.HomeBackdrop
 import com.zpro.avbox.ui.components.ImagePalette
 import com.zpro.avbox.ui.components.LoadState
@@ -193,25 +194,41 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
         }
     }
 
-    LaunchedEffect(full, playSignal) {
-        if (activity.playContainer == null && (full || playSignal > 0)) activity.ensurePlayContainer()
+    // 详情页只有在「小屏形态」下才需要自己的播放容器：
+    // 在线入口点播放是直接进统一播放页，详情页不该为它创建内核宿主（创建了就会挂出一个小窗）。
+    val smallPlayerEnabled by vm.smallPlayerEnabled.collectAsState()
+    LaunchedEffect(smallPlayerEnabled, playSignal) {
+        if (activity.playContainer == null && smallPlayerEnabled && playSignal > 0) {
+            activity.ensurePlayContainer()
+        }
     }
 
     LaunchedEffect(vm) {
         vm.playbackCommands.collect { command ->
-            val c = activity.playContainer ?: return@collect
+            // ⚠️ 只有容器真的存在时才能转发；未起播时容器为 null，
+            // 这里如果直接 `?: return@collect` 会把「打开选集」命令整条丢掉，
+            // 表现为详情页点「全部」完全没反应（面板由下面的本地渲染分支负责）。
+            val c = activity.playContainer
             when (command) {
-                is PlaybackCommand.StopForContentSwitch -> c.stopForContentSwitch()
-                is PlaybackCommand.StopForSourceSwitch -> c.stopForSourceSwitch(command.tip)
-                is PlaybackCommand.ClearSourceSwitchTip -> c.clearSourceSwitchTip()
-                is PlaybackCommand.SetEpisodeSheetOpen -> c.setEpisodeSheetOpen(command.open)
-                is PlaybackCommand.SelectQuality -> c.selectQuality(command.position)
+                is PlaybackCommand.StopForContentSwitch -> c?.stopForContentSwitch()
+                is PlaybackCommand.StopForSourceSwitch -> c?.stopForSourceSwitch(command.tip)
+                is PlaybackCommand.ClearSourceSwitchTip -> c?.clearSourceSwitchTip()
+                is PlaybackCommand.SetEpisodeSheetOpen -> {
+                    if (c == null) return@collect
+                    if (command.open) c.showEpisodeSheetFromHost() else c.dismissEpisodeSheet()
+                }
+                is PlaybackCommand.SelectQuality -> c?.selectQuality(command.position)
             }
         }
     }
 
     LaunchedEffect(playSignal) {
         if (playSignal > 0) activity.playCurrent()
+    }
+
+    val openPageSignal by vm.openPlaybackPageSignal.collectAsState()
+    LaunchedEffect(openPageSignal) {
+        if (openPageSignal > 0) activity.openPlaybackPage()
     }
 
     var musicWatch by remember { mutableStateOf(false) }
@@ -415,7 +432,14 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
             // 吸顶栏放在采样层外面：它是玻璃的「观察者」，不能落在被采集的内容里。
             // 加载态**不渲染**（而非被遮罩压住）：那时页面还没有内容可看，
             // 按钮悬在遮罩上会「透出来」，等 Ready 再出现，视觉上更干净。
-            if ((!fullBox || exitingFullscreen) && pageState !is DetailViewModel.PageState.Loading) {
+            //
+            // ⚠️ 小窗形态（smallPlayerEnabled）下也不渲染：顶部是小窗播放区，
+            // 「返回 / 站点切换」两个按钮会直接压在视频上（用户明确要求隐藏）。
+            // 返回仍可用系统返回键 / 手势。
+            val hideTopBar = smallPlayerEnabled
+            if (!hideTopBar && (!fullBox || exitingFullscreen) &&
+                pageState !is DetailViewModel.PageState.Loading
+            ) {
                 CompositionLocalProvider(LocalTopBarGlassBackdrop provides pageBackdrop) {
                     DetailStickyTopBar(
                         currentSourceName = currentSourceName,
@@ -448,23 +472,7 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                 }
             }
 
-            val playerContainer = container
-            if (playerContainer != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .offset {
-                            IntOffset(((1f - slideProgress()) * slideWidthPx).toInt(), 0)
-                        },
-                ) {
-                    AndroidView(
-                        factory = { playerContainer },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-            }
-
-            container?.uiState()?.let { PlayerCastOverlay(it, opaque = full || fullBox) }
+            container?.uiState()?.let { PlayerCastOverlay(it, opaque = false) }
 
             if (inTransition) {
                 Box(
@@ -481,12 +489,11 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
             }
         }
 
-        EpisodeSheet(
-            vm,
-            slideFromEnd = fullBox && isLandscapeNow,
-            showQuality = full,
-            opaque = full || fullBox,
-        )
+        // 选集面板统一由 `PlayerOverlay` 渲染（唯一渲染点）：
+        // 这里不再自己画一份 —— 两套同时存在会导致「取消后重弹」「偶发打不开」，
+        // 而且本地这份走不到 `SheetHost` 的磨砂通道。
+        // 小窗形态下由容器把 `opaque = false` 传下去，从而拿到磨砂底。
+
         VodCardMenu(vodMenu) { menuContext.jumpToSearch(it) }
     }
 }

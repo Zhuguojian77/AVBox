@@ -60,6 +60,9 @@ private const val SEEK_STEP_MS = 10_000L
 
 private val PreviewPlayPauseBox = 40.dp
 
+/** 小窗里给全屏按钮让出的宽度（按钮 48dp + 右侧 16dp 边距）。 */
+private val PreviewFullscreenReserve = 48.dp
+
 private val SeekTrackHeight = 5.dp
 
 private val SeekThumbRadius = 6.dp
@@ -116,21 +119,27 @@ fun PlayerBottomBar(
             }
         }
 
-        if (portraitActions) {
+        // 小窗（previewMode）只保留「播放/暂停 + 时间 + 进度条」这一行，
+        // 不画进度条上方那排图标（投屏/字幕/弹幕/音轨/视频轨）—— 小窗里既挤又用不上。
+        if (portraitActions && !state.previewMode) {
             PlayerActionIcons(
                 actions = actions,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 8.dp),
-                size = if (state.previewMode) TopBarActionSize else playerDim(R.dimen.vs_70),
-                iconSize = if (state.previewMode) TopBarActionIconSize else playerDim(R.dimen.vs_50),
+                size = playerDim(R.dimen.vs_70),
+                iconSize = playerDim(R.dimen.vs_50),
                 spread = true,
             )
         }
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(end = if (state.previewMode) 44.dp else 0.dp),
+            // 小窗：右侧让出全屏按钮的宽度，让「播放/暂停 + 时间 + 进度条」整体居中，
+            // 且右端不会压在按钮底下。全屏按钮本身是独立浮层，不在这行里。
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(end = if (state.previewMode) PreviewFullscreenReserve else 0.dp),
         ) {
             if (state.previewMode) {
                 PreviewPlayPauseButton(state, actions)

@@ -10,38 +10,27 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,25 +44,20 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.zpro.avbox.R
 import com.zpro.avbox.bean.TmdbEpisode
 import com.zpro.avbox.bean.VodInfo
 import com.zpro.avbox.data.EpisodeMatcher
-import com.zpro.avbox.ui.components.AVBoxBottomSheet
 import com.zpro.avbox.ui.components.AVBoxOptionSheet
-import com.zpro.avbox.ui.components.LocalSheetDismiss
+import com.zpro.avbox.ui.components.CacheBadge
 import com.zpro.avbox.ui.components.PosterSize
 import com.zpro.avbox.ui.components.VodPoster
-import com.zpro.avbox.ui.theme.filterChipColors
 import com.zpro.avbox.util.TmdbImages
-import kotlinx.coroutines.launch
 
 /** 剧集封面卡片宽度（已缩到 180dp）。 */
 private val EpisodeThumbWidth = 180.dp
 
-private const val EpisodeSheetHeightFraction = 0.6f
 
 @Composable
 internal fun EpisodeRow(
@@ -82,6 +66,10 @@ internal fun EpisodeRow(
     episodes: List<VodInfo.VodSeries>,
     playIndex: Int,
     currentFlag: String?,
+    /** 已缓存集的**集名**集合（倒序/跨线路都可靠，不能用下标）。 */
+    cachedNames: Set<String> = emptySet(),
+    /** 点「全部」：交给 Activity 的统一入口，容器存在时直接在容器上打开面板。 */
+    onOpenAll: () -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -139,21 +127,28 @@ internal fun EpisodeRow(
             PillAction(
                 iconRes = R.drawable.ic_episode_grid_all,
                 text = stringResource(R.string.common_all),
-                onClick = { vm.showEpisodeSheet() },
+                // 走 Activity 的统一入口（容器在就直接在容器上开），
+                // 避免只置 VM 状态靠命令通道转发导致「偶发点了没反应」。
+                onClick = onOpenAll,
             )
         }
         val seasonHint = remember(info.name, currentFlag) {
             vm.seasonHintFor(info.name, currentFlag)
         }
-        val episodeNumbers = remember(episodes, info.reverseSort) {
-            episodes.map { EpisodeMatcher.extractEpisodeNumber(it.name) }
+        // 倒序只影响展示：`episodes` 本身（= seriesMap）恒为源站顺序，
+        // 这样 playIndex 与「哪一集」的对应关系不受排序开关影响。
+        val displayEpisodes = remember(episodes, info.reverseSort) {
+            if (info.reverseSort) episodes.asReversed() else episodes
+        }
+        val episodeNumbers = remember(displayEpisodes) {
+            displayEpisodes.map { EpisodeMatcher.extractEpisodeNumber(it.name) }
         }
         val episodeMeta = rememberEpisodeMeta(
             vm,
             info.name,
             info.en,
             info.year,
-            episodes.size,
+            displayEpisodes.size,
             seasonHint,
             episodeNumbers,
             info.reverseSort,
@@ -168,14 +163,20 @@ internal fun EpisodeRow(
             listOf<Any?>(info.name, info.en, info.year, epoch)
         }
         val posterTmdbPath = posterState?.takeIf { it.key == posterKey }?.path.orEmpty()
-        LaunchedEffect(playIndex, currentFlag, episodes.size, info.reverseSort) {
-            if (episodes.isEmpty()) return@LaunchedEffect
+        LaunchedEffect(playIndex, currentFlag, displayEpisodes.size, info.reverseSort) {
+            if (displayEpisodes.isEmpty()) return@LaunchedEffect
             val reverseChanged = info.reverseSort != prevReverseSort
             prevReverseSort = info.reverseSort
             if (reverseChanged) {
                 listState.scrollToItem(0)
             } else if (playIndex >= 0) {
-                listState.scrollToItem(minOf(playIndex, episodes.size - 1))
+                // 点击用的是源站下标，滚动位置要换算到展示列表里的位置。
+                val position = if (info.reverseSort) {
+                    (displayEpisodes.size - 1) - playIndex
+                } else {
+                    playIndex
+                }
+                listState.scrollToItem(position.coerceIn(0, displayEpisodes.size - 1))
             }
         }
         LazyRow(
@@ -183,20 +184,28 @@ internal fun EpisodeRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            itemsIndexed(episodes) { index, ep ->
+            itemsIndexed(displayEpisodes) { position, ep ->
+                // 展示位置 → 源站集号：倒序时恰好是镜像关系。
+                val sourceIndex = if (info.reverseSort) {
+                    displayEpisodes.size - 1 - position
+                } else {
+                    position
+                }
                 // 统一走封面卡片：没有 TMDB 剧照时铺当前海报，
                 // 不再回落成「按钮」样式的纯文字卡片。
                 EpisodeCard(
-                    name = ep.name ?: (index + 1).toString(),
-                    episodeNumber = episodeNumbers.getOrNull(index)?.takeIf { it > 0 } ?: (index + 1),
-                    episode = episodeMeta?.getOrNull(index),
+                    name = ep.name ?: (sourceIndex + 1).toString(),
+                    episodeNumber = episodeNumbers.getOrNull(position)?.takeIf { it > 0 } ?: (sourceIndex + 1),
+                    episode = episodeMeta?.getOrNull(position),
                     posterName = info.name,
                     posterPic = info.pic,
                     posterYear = info.year,
                     posterAltName = info.en,
                     posterTmdbPath = posterTmdbPath,
-                    selected = index == playIndex,
-                    onClick = { vm.onEpisodeClick(index) },
+                    // 缓存标识按集名判断（与选集面板同一口径）。
+                    cached = ep.name != null && ep.name in cachedNames,
+                    selected = sourceIndex == playIndex,
+                    onClick = { vm.onEpisodeClick(sourceIndex) },
                 )
             }
         }
@@ -224,8 +233,9 @@ private fun rememberEpisodeMeta(
     reversed: Boolean,
 ): List<TmdbEpisode>? {
     val enabled = !name.isNullOrBlank() && episodeCount > 0
+    // `episodeNumbers` 传进来时已是**展示顺序**：TMDB 匹配需要源站顺序，所以要还原回去。
     val sourceOrder = remember(episodeNumbers, reversed) {
-        if (reversed) episodeNumbers.reversed() else episodeNumbers
+        if (reversed) episodeNumbers.asReversed() else episodeNumbers
     }
     val epoch by TmdbImages.configEpoch.collectAsState()
     LaunchedEffect(vm, name, altName, year, episodeCount, seasonHint, sourceOrder, epoch) {
@@ -233,6 +243,7 @@ private fun rememberEpisodeMeta(
     }
     val meta by vm.tmdbEpisodeMeta.collectAsState()
     if (!enabled) return null
+    // VM 返回的 meta 是源站顺序，展示时按倒序状态对齐。
     return if (reversed) meta?.asReversed() else meta
 }
 
@@ -246,6 +257,7 @@ private fun EpisodeCard(
     posterYear: Int,
     posterAltName: String?,
     posterTmdbPath: String,
+    cached: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -302,6 +314,14 @@ private fun EpisodeCard(
                     .background(Color.Black.copy(alpha = 0.55f))
                     .padding(horizontal = 7.dp, vertical = 1.dp),
             )
+            // 缓存标识：与选集面板同一份数据源，两条入口看到的信息一致。
+            if (cached) {
+                CacheBadge(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp),
+                )
+            }
         }
         Text(
             text = title,
@@ -344,167 +364,3 @@ private fun PillAction(iconRes: Int, text: String, onClick: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
-/** 芯片行统一的下边距（行内芯片不再有 48dp 热区留白）。 */
-private val SheetChipRowBottom = 8.dp
-
-@Composable
-internal fun EpisodeSheet(
-    vm: DetailViewModel,
-    slideFromEnd: Boolean,
-    showQuality: Boolean,
-    opaque: Boolean = true,
-) {
-    val vodUi by vm.vodUi.collectAsState()
-    val show by vm.episodeSheet.collectAsState()
-    if (!show) return
-    val info = vodUi?.info ?: return
-    val currentFlag = info.playFlag
-    val episodes = info.seriesMap?.get(currentFlag).orEmpty()
-    val playIndex = info.playIndex
-    val qualityOptions by vm.qualityOptions.collectAsState()
-    val qualitySelected by vm.qualitySelected.collectAsState()
-
-    val groupCount = when {
-        episodes.size > 400 -> 120
-        episodes.size > 100 -> 60
-        else -> 20
-    }
-    val groups = if (episodes.size > groupCount) {
-        val result = ArrayList<String>()
-        var i = 0
-        while (i < episodes.size) {
-            val end = minOf(i + groupCount, episodes.size)
-            result.add("${i + 1} - $end")
-            i += groupCount
-        }
-        result
-    } else {
-        emptyList()
-    }
-    val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
-    val gridScope = rememberCoroutineScope()
-    var selectedGroup by rememberSaveable { mutableStateOf(0) }
-
-    LaunchedEffect(show, currentFlag, playIndex) {
-        if (show && playIndex >= 0) {
-            selectedGroup = playIndex / groupCount
-            if (playIndex in episodes.indices) gridState.scrollToItem(playIndex)
-        }
-    }
-
-    AVBoxBottomSheet(
-        onDismissRequest = { vm.dismissEpisodeSheet() },
-        title = if (info.name.isNullOrEmpty()) {
-                stringResource(R.string.detail_episodes)
-            } else {
-                stringResource(R.string.detail_episodes_of, info.name.orEmpty())
-            },
-        isScrollable = false,
-        slideFromEnd = slideFromEnd,
-        cancelEnabled = false,
-        confirmEnabled = false,
-        // 详情页「全部」打开时没有视频在底下，走磨砂；播放器底栏打开时（full/fullBox）
-        // 面板叠在视频上，Compose 采样层拿不到视频像素，必须用不透明底色。
-        opaque = opaque,
-        modifier = if (slideFromEnd) {
-            Modifier
-        } else {
-            Modifier.fillMaxHeight(EpisodeSheetHeightFraction)
-        },
-    ) {
-        val dismissAnimated = LocalSheetDismiss.current
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // 芯片默认被撑到 48dp 触摸热区（可见只有 32/40dp），会凭空多出上下各 8dp 留白，
-            // 让「标题→第一行」「行→行」的视觉间距对不上。这里关掉热区补偿，行间距只由
-            // 每行统一的下边距 + 网格自身的 spacing 决定。
-            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                if (showQuality && qualityOptions.size > 1) {
-                    LazyRow(
-                        modifier = Modifier.padding(bottom = SheetChipRowBottom),
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        itemsIndexed(qualityOptions) { index, option ->
-                            FilterChip(
-                                selected = index == qualitySelected,
-                                onClick = { vm.switchQuality(index) },
-                                label = { Text(option) },
-                                shape = RoundedCornerShape(20.dp),
-                                colors = MaterialTheme.colorScheme.filterChipColors(),
-                            )
-                        }
-                    }
-                }
-                if (groups.isNotEmpty()) {
-                    LazyRow(
-                        modifier = Modifier.padding(bottom = SheetChipRowBottom),
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        itemsIndexed(groups) { index, label ->
-                            FilterChip(
-                                selected = index == selectedGroup,
-                                onClick = {
-                                    selectedGroup = index
-                                    gridScope.launch { gridState.scrollToItem(index * groupCount) }
-                                },
-                                label = { Text(label) },
-                                shape = RoundedCornerShape(20.dp),
-                                colors = MaterialTheme.colorScheme.filterChipColors(),
-                            )
-                        }
-                    }
-                }
-                val maxNameLength = episodes.maxOfOrNull { it.name?.length ?: 0 } ?: 0
-                val gridColumnCount = when {
-                    maxNameLength <= 4 -> if (slideFromEnd) 2 else 4
-                    maxNameLength <= 12 -> 2
-                    else -> 1
-                }
-                val gridModifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-                    state = gridState,
-                    columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(gridColumnCount),
-                    modifier = gridModifier,
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        bottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding() + 16.dp,
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    gridItemsIndexed(episodes) { index, ep ->
-                        FilterChip(
-                            selected = index == playIndex,
-                            onClick = {
-                                vm.onEpisodeClick(index)
-                                dismissAnimated()
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(40.dp),
-                            label = {
-                                Text(
-                                    text = ep.name ?: (index + 1).toString(),
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    textAlign = TextAlign.Center,
-                                    fontSize = 13.sp,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            },
-                            contentPadding = PaddingValues(horizontal = 6.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = MaterialTheme.colorScheme.filterChipColors(),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}

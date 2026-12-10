@@ -53,7 +53,7 @@ class OfflineSeriesActivity : BaseActivity() {
                         fallbackTitle = title,
                         onNavigateBack = { finish() },
                         onPlay = { key, episodeIndex ->
-                            OfflinePlayerActivity.start(activity, key, episodeIndex)
+                            PlaybackActivity.startFromCache(activity, key, episodeIndex)
                         },
                         onOpenDetail = { sourceKey, vodId, vodTitle, picture ->
                             activity.jumpToDetail(vodId, sourceKey, vodTitle, picture)

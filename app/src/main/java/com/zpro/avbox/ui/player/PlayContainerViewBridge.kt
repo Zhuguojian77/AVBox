@@ -15,6 +15,7 @@ import com.zpro.avbox.player.PlaybackViewBridge
 import com.zpro.avbox.player.core.VideoCodecInfo
 import com.zpro.avbox.player.host.EngineTextureRenderViewFactory
 import com.zpro.avbox.player.core.PlayState
+import com.zpro.avbox.player.state.PlaybackPath
 import com.zpro.avbox.player.thirdparty.ExternalPlayerLauncher
 import com.zpro.avbox.util.AppLog
 import com.zpro.avbox.util.PermissionHelper
@@ -36,6 +37,10 @@ class PlayContainerViewBridge(private val container: PlayContainer) : PlaybackVi
 
     override fun showTip(msg: String, loading: Boolean, error: Boolean) {
         container.setTip(msg, loading, error)
+    }
+
+    override fun showPathHint(path: PlaybackPath) {
+        container.showPathHint(path)
     }
 
     override fun hideTipOnUiThread() {

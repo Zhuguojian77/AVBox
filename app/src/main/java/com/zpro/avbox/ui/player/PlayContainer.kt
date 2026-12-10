@@ -33,6 +33,8 @@ import com.zpro.avbox.player.engine.MediaSources
 import com.zpro.avbox.player.controller.PlayerControlApi
 import com.zpro.avbox.player.danmu.DanmuLoadController
 import com.zpro.avbox.player.state.CastSheetState
+import com.zpro.avbox.player.state.EpisodeSheetState
+import com.zpro.avbox.player.state.PlaybackPath
 import com.zpro.avbox.player.state.PlayerUiState
 import com.zpro.avbox.player.core.PlayState
 import com.zpro.avbox.util.HistoryHelper
@@ -90,6 +92,15 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
     private var handedOver: Boolean = false
     private var hostSuspended: Boolean = false
 
+    /**
+     * 选集面板是否由**宿主页面自己**渲染。
+     *
+     * 详情页小窗形态需要磨砂底（面板叠在页面内容上，`SheetHostScaffold` 能采到像素），
+     * 而 `PlayerOverlay` 里的那份是给「叠在视频上」用的不透明面板。
+     * 两套同时存在会互相打架（取消后重弹、偶发打不开），所以二者只能留一个。
+     */
+    var hostRendersEpisodeSheet: Boolean = false
+
     var kernelView: PlayerKernelView? = null
     lateinit var playerController: PlayerControlApi
     internal var handler: Handler? = null
@@ -128,7 +139,63 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
     }
 
     fun setEpisodeSheetOpen(open: Boolean) {
-        if (playerController != null) playerController.getUiState().episodeSheetOpen = open
+        playerController.getUiState().episodeSheetOpen = open
+    }
+
+    /**
+     * 面板底色：`opaque = true` 表示不透明（叠在视频上，采样层拿不到视频像素）；
+     * `false` 表示用磨砂（叠在页面内容上，`SheetHostScaffold` 能采到像素）。
+     *
+     * 详情页小窗形态（`previewMode`）叠的是海报/页面内容 → 磨砂；
+     * 全屏播放页与统一播放页叠的是视频 → 不透明。
+     */
+    private fun episodeSheetOpaque(): Boolean = !(playerController?.getUiState()?.previewMode ?: false)
+
+    fun showEpisodeSheetFromHost() {
+        val host = pageHostRef ?: return
+        val sheet = host.episodeSheetState() ?: return
+        scheduler.updateEpisodePlaylist(sheet.playlist)
+        playerController.getUiState().openEpisodeSheet(withOpacity(sheet))
+    }
+
+    private fun withOpacity(sheet: EpisodeSheetState): EpisodeSheetState = EpisodeSheetState(
+        playlist = sheet.playlist,
+        title = sheet.title,
+        canSwitchToCache = sheet.canSwitchToCache,
+        qualityOptions = sheet.qualityOptions,
+        qualitySelected = sheet.qualitySelected,
+        onSelectQuality = sheet.onSelectQuality,
+        onToggleCacheMode = sheet.onToggleCacheMode,
+        loading = sheet.loading,
+        opaque = episodeSheetOpaque(),
+        onSelect = sheet.onSelect,
+    )
+
+    fun dismissEpisodeSheet() {
+        // ⚠️ **不要**在这里把 playlist 清空：连播顺序（下一集/自动连播）依赖它。
+        // 面板只是「视图」，关掉视图不该丢掉播放顺序 —— 否则用户开了倒序、
+        // 关一次选集面板，连播就悄悄退回源站正序。
+        playerController.getUiState().dismissEpisodeSheet()
+    }
+
+    /** 选集视图切换（全部 ↔ 缓存）后刷新面板数据。 */
+    fun refreshEpisodeSheet() {
+        val host = pageHostRef ?: return
+        val sheet = host.episodeSheetState() ?: return
+        // ⚠️ 面板没开着也要注入 playlist：连播顺序是「播放状态」，不是「面板状态」。
+        // 以前这里先判断面板打开与否，关着就直接 return，于是倒序/缓存顺序只在
+        // 用户打开过一次选集面板后才生效。
+        scheduler.updateEpisodePlaylist(sheet.playlist)
+        if (playerController.getUiState().episodeSheet != null) {
+            playerController.getUiState().openEpisodeSheet(withOpacity(sheet))
+        }
+    }
+
+    /** 点播放区：只切播放器控件（标题/时间/进度条）显隐。 */
+    fun toggleControls() {
+        val view = playerController as? VideoPlayerController ?: return
+        val ui = view.state
+        if (ui.controlsVisible) view.actions.hideBottom() else view.actions.applyShowBottom()
     }
 
     internal fun uiState(): PlayerUiState = playerController.getUiState()
@@ -163,12 +230,16 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
         )
         val resumedFromBackground = hostSuspended && !handedOver
         hostSuspended = false
-        reattachIfOwnedByOther()
+        // ⚠️ 已经交接给别的页面（统一播放页 / 音乐页）时**绝不能**在这里把引擎抢回来：
+        // 上游 Activity 恢复前台时会先 onResume，`reattachIfOwnedByOther` 会把播放页的
+        // 内核抢走 —— 表现为「进了播放页，详情页背后还挂着一个黑着的小窗」，
+        // 而且播放页的画面被抢走。只有当本页自己还拥有内容时才需要重新挂载。
+        if (!handedOver) reattachIfOwnedByOther()
         if (resumedFromBackground) rebuildRenderViewAfterBackground()
         engine?.consumeServiceLostKeep(ownsEngineContent())
         val view = kernelView
         if (view != null && resumeFromLifecycle) {
-            if (ownsEngineContent()) {
+            if (ownsEngineContent() && !handedOver) {
                 view.resume()
             }
         }
@@ -241,6 +312,24 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
         val e = engine ?: return
         handedOver = true
         e.detachForHandover(this)
+    }
+
+    /**
+     * 内核是否已经交接给别的页面（统一播放页 / 音乐页）。
+     *
+     * 交接后本页**不再是**播放的宿主：不能再把小屏渲染出来，也不能在 onResume 时
+     * 把引擎抢回来（`reattachIfOwnedByOther`）。
+     */
+    fun isHandedOver(): Boolean = handedOver
+
+    /**
+     * 别的页面播放结束、把内核交还回来时调用。
+     *
+     * 只清交接标记，真正重新 attach 交给随后的 [hostResume]（它会走
+     * `reattachIfOwnedByOther` 把内核挂回本页并接着播）。
+     */
+    fun reclaimHandover() {
+        handedOver = false
     }
 
     override fun hostDestroy() {
@@ -443,6 +532,11 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
     fun setTip(msg: String, loading: Boolean, err: Boolean) = overlays.setTip(msg, loading, err)
 
     fun hideTip() = overlays.hideTip()
+
+    /** 「正在播放缓存 / 在线播放」的轻提示（顶部药丸，不遮画面）。 */
+    fun showPathHint(path: PlaybackPath) {
+        if (playerController != null) playerController.getUiState().showPathHint(path)
+    }
 
     fun hideTipOnUiThread() = overlays.hideTipOnUiThread()
 

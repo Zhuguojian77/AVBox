@@ -3,40 +3,34 @@ package com.zpro.avbox.ui.page
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import com.zpro.avbox.bean.VodInfo
-import com.zpro.avbox.data.OfflineEpisode
 import com.zpro.avbox.ui.DetailActivity
-import com.zpro.avbox.ui.OfflinePlayerActivity
 import com.zpro.avbox.ui.SearchActivity
 
-fun Context.jumpToDetail(id: String?, sourceKey: String?, title: String?, picture: String?, collect: Boolean = false) {
+/**
+ * 打开详情页。
+ *
+ * @param entryOffline 上次是从缓存入口播的（`VodRecord.origin == OFFLINE`）。
+ *   详情页据此决定选集列表默认模式（全部 / 仅缓存）与首次提示，不影响取流。
+ * @param autoPlay 进页后直接按上次的集起播（历史入口用），以小屏播放区呈现，不弹全屏。
+ */
+fun Context.jumpToDetail(
+    id: String?,
+    sourceKey: String?,
+    title: String?,
+    picture: String?,
+    collect: Boolean = false,
+    entryOffline: Boolean = false,
+    autoPlay: Boolean = false,
+) {
     val bundle = Bundle()
     bundle.putString("id", id.orEmpty())
     bundle.putString("sourceKey", sourceKey.orEmpty())
     bundle.putString("title", title)
     bundle.putString("picture", picture)
     bundle.putBoolean("collect", collect)
+    bundle.putBoolean("entryOffline", entryOffline)
+    bundle.putBoolean("autoPlay", autoPlay)
     startActivity(Intent(this, DetailActivity::class.java).putExtras(bundle))
-}
-
-/**
- * 离线历史记录：直接进本地播放页（不走在线详情页）。
- *
- * `groupKey` = `sourceKey|vodId|flag`，与缓存页分组同一口径；起始集取记录里的 `playIndex`，
- * 该集产物若已被删，播放页会退回到第一个可播的集，一集都没有则提示「缓存文件不存在」。
- */
-fun Context.jumpToOfflinePlay(info: VodInfo, onCacheMissing: () -> Unit = {}) {
-    val sourceKey = info.sourceKey.orEmpty()
-    val vodId = info.id.orEmpty()
-    if (sourceKey.isEmpty() || vodId.isEmpty()) {
-        onCacheMissing()
-        return
-    }
-    OfflinePlayerActivity.start(
-        this,
-        OfflineEpisode.groupKeyOf(sourceKey, vodId, info.playFlag),
-        info.playIndex.coerceAtLeast(0),
-    )
 }
 
 fun Context.jumpToSearch(title: String) {

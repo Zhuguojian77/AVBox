@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zpro.avbox.R
 import com.zpro.avbox.api.ApiConfig
+import com.zpro.avbox.api.AppBootstrap
 import com.zpro.avbox.event.UiChange
 import com.zpro.avbox.event.UiEvents
 import com.zpro.avbox.bean.AbsXml
@@ -14,12 +15,14 @@ import com.zpro.avbox.bean.Movie
 import com.zpro.avbox.bean.VodInfo
 import com.zpro.avbox.data.AppGraph
 import com.zpro.avbox.data.OfflineEpisode
+import com.zpro.avbox.offline.OfflineEpisodeOrder
 import com.zpro.avbox.offline.OfflineNetwork
 import com.zpro.avbox.offline.OfflineNotice
 import com.zpro.avbox.offline.OfflinePlayback
 import com.zpro.avbox.offline.OfflineTaskManager
 import com.zpro.avbox.data.EpisodeTotals
 import com.zpro.avbox.data.EpisodeMatcher
+import com.zpro.avbox.data.EpisodeNameCleaner
 import com.zpro.avbox.data.HistoryWriter
 import com.zpro.avbox.data.VodFollow
 import com.zpro.avbox.net.SearchHelper
@@ -60,6 +63,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -72,7 +77,6 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import com.zpro.avbox.ui.components.toVodInfo
-
 class DetailViewModel : ViewModel(), TmdbPosterCache {
 
     val tmdbPosterStyleCode: StateFlow<Int> = TmdbImages.configEpoch
@@ -340,6 +344,16 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
      * 两个消费方：下载弹层（已缓存集置灰不可选）、选集面板（给每集打缓存标识）。
      */
     val offlineCachedIndices = _offlineCachedIndices.asStateFlow()
+    private val _offlineQueuedIndices = MutableStateFlow<Set<Int>>(emptySet())
+
+    /**
+     * 当前线路「已加入下载任务、尚未完成」的集号（源站集号）。
+     *
+     * 只给下载弹层用：这些集的任务已在队列里（等待 / 解析 / 下载中 / 暂停 / 失败），
+     * 再勾选一次只会把已有任务重置回等待态，所以与已缓存集一样置灰不可选。
+     * 已完成的集在 [offlineCachedIndices] 里，两者由弹层取并集。
+     */
+    val offlineQueuedIndices = _offlineQueuedIndices.asStateFlow()
 
     /**
      * 选集面板是否只看缓存集。
@@ -349,12 +363,18 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
      */
     private var cacheModeOnly = false
 
+    /**
+     * 切「全部」之前的仅缓存列表快照。
+     *
+     * 拉全量会把 `vodInfo` 清空重来；失败后 `vodInfo` 为 null，缓存视图也拼不出列表 ——
+     * 而需求要求「失败态仍能切回缓存列表」，所以进全量前先留一份，切回缓存时还原。
+     */
+    private var cachePlaylistSnapshot: EpisodePlaylist? = null
+
     private val _playlist = MutableStateFlow<EpisodePlaylist?>(null)
 
     /** 选集面板的数据（展示顺序 + 缓存标识）。 */
     val playlist = _playlist.asStateFlow()
-    private val _offlineQueueCount = MutableStateFlow(0)
-    val offlineQueueCount = _offlineQueueCount.asStateFlow()
     private val _toastEvent = MutableSharedFlow<String>(
         extraBufferCapacity = 1,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -367,6 +387,15 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     )
     val finishEvent: SharedFlow<Unit> = _finishEvent.asSharedFlow()
 
+    /** 详情失败、但有本地缓存可播：投给 UI 层去起播放页（VM 不能自己 startActivity，见 [playCacheIfAvailable]）。 */
+    class CachePlayRequest(val groupKey: String, val episodeIndex: Int)
+
+    private val _cachePlayEvent = MutableSharedFlow<CachePlayRequest>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val cachePlayEvent: SharedFlow<CachePlayRequest> = _cachePlayEvent.asSharedFlow()
+
     private val playbackCommandChannel = Channel<PlaybackCommand>(Channel.BUFFERED)
     val playbackCommands: Flow<PlaybackCommand> = playbackCommandChannel.receiveAsFlow()
 
@@ -374,6 +403,10 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     var vodId = ""; private set
     var sourceKey = ""; private set
     var firstsourceKey = ""; private set
+
+    /** 当前片名：详情未就绪（空态）时也要能显示，供缺省页的「搜索」入口用。 */
+    val currentTitle: String
+        get() = (vodInfo?.name?.takeIf { it.isNotBlank() } ?: vodName).trim()
 
     private var manualLineSwitchPending = false
 
@@ -409,6 +442,8 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
 
     private var detailRetryTarget: String? = null
     private var detailRetryJob: Job? = null
+    private var retryBootstrapJob: Job? = null
+    private var cacheFallbackJob: Job? = null
 
     private val fallbackCandidates = ArrayList<Movie.Video>()
     private val candidateKeys = HashSet<String>()
@@ -514,6 +549,27 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         val target = parseTarget(intent) ?: return
         navStack.push(target)
         applyTarget(target)
+    }
+
+    /**
+     * 只登记「是哪一部片」，**不联网**（缓存入口用）。
+     *
+     * 缓存入口起播完全靠本地条目：此时不能调 [initFromIntent]，否则进页就发一次详情请求，
+     * 断网时它必然失败并把 `vodInfo` 清成 null；而「全部剧集」的懒加载又依赖
+     * `vodId` 已有值。所以这里只填定位字段，真正的详情等用户点「全部」再拉。
+     */
+    fun bindOfflineTarget(vodId: String, sourceKey: String, title: String, picture: String) {
+        if (vodId.isEmpty()) return
+        if (this.vodId.isNotEmpty()) return
+        this.vodId = vodId
+        this.sourceKey = sourceKey
+        firstsourceKey = sourceKey
+        vodName = title
+        vodPicture = picture
+        cacheModeOnly = true
+        _pageState.value = PageState.Loading
+        AppLog.i("echo-cache-bind key=$sourceKey id=$vodId")
+        rebuildPlaylist()
     }
 
     fun pushTargetFromIntent(intent: Intent?) {
@@ -635,6 +691,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         _vodUi.update { it?.copy(info = info, rev = it.rev + 1) }
         if (lineChanged) {
             _offlineCachedIndices.value = emptySet()
+            _offlineQueuedIndices.value = emptySet()
             observeOfflineIndices()
         } else if (selectionChanged || orderChanged) {
             rebuildPlaylist()
@@ -645,6 +702,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         vodInfo = info
         _vodUi.value = info?.let { VodUiSnapshot(0, it) }
         _offlineCachedIndices.value = emptySet()
+        _offlineQueuedIndices.value = emptySet()
         observeOfflineIndices()
     }
     internal fun onPlayRequested(entry: DetailPlaybackEntry) {
@@ -731,22 +789,44 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
      */
     fun buildEpisodeSheetState(): EpisodeSheetState? {
         rebuildPlaylist()
-        val list = _playlist.value ?: return null
-        if (list.items.isEmpty()) return null
-        // 「全部 / 缓存」切换的可用性看**缓存条目本身**，不看当前列表里有没有缓存集：
-        // 否则在「全部」视图且当前线路没缓存时按钮会消失，用户就再也切不回去了。
+        val loading = _playlistLoading.value
+        val failed = _playlistLoadFailed.value
+        val list = _playlist.value
+        // ⚠️ 加载中 / 失败时列表可能是空的，但**必须照样返回状态**：
+        // 早先这里是 `?: return null` / `isEmpty() return null`，于是断网切「全部」后
+        // `PlayContainer.refreshEpisodeSheet()` 拿不到 sheet ⇒ 面板不刷新，
+        // 永远停在旧的 loading 上，失败态根本推不进去（2026-12-12 用户报障）。
+        if (!loading && !failed && (list == null || list.items.isEmpty())) return null
+        // 失败态下标在「全部」：展示的是源站全量，缓存标识与集号都按全量口径。
+        val cacheMode = list?.cacheMode ?: cacheModeOnly
         return EpisodeSheetState(
-            playlist = list,
+            playlist = list ?: EpisodePlaylist(items = emptyList(), currentNumber = -1, cacheMode = cacheMode),
             title = episodeSheetTitle(),
             canSwitchToCache = hasAnyCachedEpisode(),
             qualityOptions = _qualityOptions.value,
             qualitySelected = _qualitySelected.value,
             onSelectQuality = { position -> switchQuality(position) },
-            onToggleCacheMode = { toggleEpisodeCacheMode() },
-            loading = _playlistLoading.value,
+            onSelectCacheMode = { toCache -> selectCacheMode(toCache) },
+            loading = loading,
+            loadFailed = failed,
+            onRetryLoad = { loadOnlinePlaylist(vodId, sourceKey) },
             // 详情页里的选集面板：点了就**在本页小屏里切集**，不是再开一次播放页。
             onSelect = { number -> playEpisodeNow(number) },
         )
+    }
+
+    /**
+     * 面板 chip 的统一入口：切视图 + 必要时联网。
+     *
+     * 切到「全部」时若还没拉到过全量就发起请求（失败过也可以再点一次 = 重试）；
+     * 切回「缓存」是纯本地操作，立即生效 —— 断网失败态下这就是唯一的出口。
+     */
+    fun selectCacheMode(toCache: Boolean) {
+        // 只走一次视图切换：`setEpisodeCacheMode` 已经负责重建/还原，
+        // 这里再 `rebuildPlaylist()` 会把刚还原的快照又冲掉。
+        setEpisodeCacheMode(toCache)
+        if (!toCache) loadOnlinePlaylist(vodId, sourceKey)
+        publishPlaylistChanged()
     }
 
     /**
@@ -756,9 +836,13 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
      * 所以放宽到模块内可见：调用方需订阅 [cacheEpoch]，缓存完成/删除后才会重算。
      */
     internal fun hasAnyCachedEpisode(): Boolean {
-        val flag = vodInfo?.playFlag ?: return false
+        // ⚠️ 不能只认 `vodInfo.playFlag`：断网切「全部」失败后详情被清空（vodInfo == null），
+        // 这里直接 false ⇒ 面板的「缓存」chip 消失，用户被锁在失败态、回不到缓存列表
+        //（用户需求：失败态仍可切换缓存列）。所以走离线仓库兜底：只要有本片已完成集即成立。
+        val flag = vodInfo?.playFlag
         return offlineEpisodes.value.any {
-            it.sourceKey == sourceKey && it.vodId == vodId && it.flag == flag &&
+            it.sourceKey == sourceKey && it.vodId == vodId &&
+                (flag == null || it.flag == flag) &&
                 it.status == OfflineEpisode.STATUS_DONE
         }
     }
@@ -834,26 +918,27 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         _offlineNotice.value = false
     }
 
-    /** 当前线路已缓存完成的集下标（弹层里显示为不可选）。 */
+    /** 当前线路已缓存完成 / 已加入下载任务的集下标（弹层里都显示为不可选）。 */
     private fun observeOfflineIndices() {
         if (vodId.isEmpty()) {
             _offlineCachedIndices.value = emptySet()
-            _offlineQueueCount.value = 0
+            _offlineQueuedIndices.value = emptySet()
             rebuildPlaylist()
             return
         }
-        val cached = offlineEpisodes.value
-        _offlineCachedIndices.value = cached
-            .filter {
-                it.sourceKey == sourceKey && it.vodId == vodId && it.flag == vodInfo?.playFlag &&
-                    it.status == OfflineEpisode.STATUS_DONE
-            }
+        val mine = offlineEpisodes.value.filter {
+            it.sourceKey == sourceKey && it.vodId == vodId && it.flag == vodInfo?.playFlag
+        }
+        _offlineCachedIndices.value = mine
+            .filter { it.status == OfflineEpisode.STATUS_DONE }
             .map { it.episodeIndex }
             .toSet()
-        _offlineQueueCount.value = cached.count {
-            it.sourceKey == sourceKey && it.vodId == vodId &&
-                it.status != OfflineEpisode.STATUS_DONE
-        }
+        // 任务已存在但没完成：再入队会把它重置回等待态（`OfflineNotice.buildEpisode`），
+        // 所以下载弹层里同样置灰 —— 续传/重试走缓存二级页的暂停/继续。
+        _offlineQueuedIndices.value = mine
+            .filter { it.status != OfflineEpisode.STATUS_DONE }
+            .map { it.episodeIndex }
+            .toSet()
         rebuildPlaylist()
     }
 
@@ -871,12 +956,38 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
      */
     fun rebuildPlaylist() {
         val info = vodInfo ?: run {
-            _playlist.value = null
+            // ⚠️ 详情失败时**不要清空已有列表**：缓存入口点「全部」会触发一次详情拉取，
+            // 失败后 `vodInfo` 被清空，若这里把 `_playlist` 置 null，
+            // `refreshEpisodeSheet()` 就拿不到状态 ⇒ 选集面板直接消失、点不动
+            //（2026-12-12 用户报「点全部弹窗消失，控件点不动」）。
+            // 保留上一次的列表，面板至少还能显示失败态并切回缓存。
+            if (_playlistLoadFailed.value || _playlistLoading.value) return
+            // 缓存视图即使没有详情也必须有内容：详情拉不到（断网）正是缓存视图的唯一场景。
+            val fallback = buildCacheItemsFromOffline()
+            if (fallback.isNullOrEmpty()) {
+                _playlist.value = null
+                return
+            }
+            _playlist.value = EpisodePlaylist(
+                items = fallback,
+                currentNumber = fallback.firstOrNull()?.number ?: -1,
+                cacheMode = true,
+            )
             return
         }
         val flag = info.playFlag
         val series = info.seriesMap?.get(flag).orEmpty()
         if (series.isEmpty()) {
+            if (_playlistLoadFailed.value || _playlistLoading.value) return
+            val fallback = if (cacheModeOnly) buildCacheItemsFromOffline() else null
+            if (!fallback.isNullOrEmpty()) {
+                _playlist.value = EpisodePlaylist(
+                    items = fallback,
+                    currentNumber = fallback.firstOrNull()?.number ?: -1,
+                    cacheMode = true,
+                )
+                return
+            }
             _playlist.value = null
             return
         }
@@ -896,6 +1007,39 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             currentNumber = info.playIndex.coerceAtLeast(0),
             cacheMode = cacheModeOnly && ordered.isNotEmpty() && ordered.all { it.cached },
         )
+    }
+
+    /**
+     * 不依赖 `vodInfo` 的缓存视图：直接从离线仓库取本片已完成集。
+     *
+     * 断网切「全部」失败后详情会被清空，此时缓存视图没有 `seriesMap` 可依 ——
+     * 而需求要求「加载失败仍可切换缓存列」，所以必须有一条只靠本地数据的路径。
+     * 集号沿用缓存条目自己的 `episodeIndex`（缓存入口的压缩排列由
+     * `PlaybackActivity.buildVodFromCache` 负责，本页只作面板展示）。
+     */
+    private fun buildCacheItemsFromOffline(): List<EpisodeItem>? {
+        val id = vodId
+        if (id.isEmpty()) return null
+        val flag = vodInfo?.playFlag
+        val done = offlineEpisodes.value.filter {
+            it.sourceKey == sourceKey && it.vodId == id &&
+                (flag == null || it.flag == flag) &&
+                it.status == OfflineEpisode.STATUS_DONE &&
+                !it.localFilePath.isNullOrEmpty()
+        }
+        if (done.isEmpty()) return null
+        val ordered = OfflinePlayback.doneEpisodes(done)
+        if (ordered.isEmpty()) return null
+        // 有详情（源站全量）时按源站集号；没有详情（压缩排列）时退回压缩位置。
+        val compressed = vodInfo == null
+        return ordered.mapIndexed { position, episode ->
+            EpisodeItem(
+                name = episode.episodeName?.takeIf { it.isNotEmpty() }
+                    ?: (position + 1).toString(),
+                number = if (compressed) position else episode.episodeIndex,
+                cached = true,
+            )
+        }
     }
 
     /**
@@ -952,13 +1096,34 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             } else {
                 index in cached
             }
-            EpisodeItem(name = ep.name, number = index, cached = isCached)
+            // 展示名走净化；`cached` 判定仍用**原始集名**（库里的快照不受开关影响）。
+            EpisodeItem(name = displayEpisodeName(ep.name), number = index, cached = isCached)
         }
     }
-
-    /** 切换「全部 / 缓存」视图（选集面板里的分段 chip）。 */
-    fun toggleEpisodeCacheMode() {
-        cacheModeOnly = !cacheModeOnly
+    /**
+     * 切到指定视图（带方向）。
+     *
+     * 面板点「缓存」只做本地切换并清掉失败态 —— 断网失败后必须还能回到缓存列表；
+     * 点「全部」且还没拉到过全量时，由 [selectCacheMode] 再触发 [loadOnlinePlaylist]。
+     * 失败态下 `vodInfo` 可能已被清空，此时用切走前的快照还原缓存视图。
+     */
+    fun setEpisodeCacheMode(cacheMode: Boolean) {
+        val changed = cacheModeOnly != cacheMode
+        // 离开缓存视图前留一份快照：一旦拉全量失败、`vodInfo` 也被清空，
+        // 切回来还得能出列表（需求：失败态仍可切换缓存列）。
+        if (changed && !cacheMode && _playlist.value?.cacheMode == true) {
+            cachePlaylistSnapshot = _playlist.value
+        }
+        cacheModeOnly = cacheMode
+        if (cacheMode) {
+            _playlistLoadFailed.value = false
+            // 失败态里列表可能被清空/换过：优先用快照还原。
+            val snapshot = cachePlaylistSnapshot
+            if (changed && snapshot != null && _playlist.value?.cacheMode != true) {
+                _playlist.value = snapshot
+                return
+            }
+        }
         rebuildPlaylist()
     }
 
@@ -967,8 +1132,106 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     /** 选集列表正在为「全部剧集」拉取数据（缓存入口首次切全部时会有几秒空窗）。 */
     val playlistLoading = _playlistLoading.asStateFlow()
 
-    fun setPlaylistLoading(loading: Boolean) {
-        _playlistLoading.value = loading
+    private val _playlistLoadFailed = MutableStateFlow(false)
+
+    /** 「全部剧集」拉取失败（断网 / 源失效）：面板给失败态 + 重试，而不是一直转圈。 */
+    val playlistLoadFailed = _playlistLoadFailed.asStateFlow()
+
+    private var playlistLoadJob: Job? = null
+
+    /** 加载序号：重试一次就 +1，旧任务的结果按序号丢弃（防串扰）。 */
+    private var playlistLoadSeq = 0
+
+    /** 「全部剧集」已经成功拉到过：再切「全部」直接用本地数据，不再联网。 */
+    private var onlinePlaylistReady = false
+
+    /** 视图切换后把新数据推回播放器/面板（由宿主注入，VM 不认识 Activity）。 */
+    private var playlistListener: (() -> Unit)? = null
+
+    fun setPlaylistListener(listener: (() -> Unit)?) {
+        playlistListener = listener
+    }
+
+    private fun publishPlaylistChanged() {
+        playlistListener?.invoke()
+    }
+
+    /**
+     * 拉取「全部剧集」（缓存入口切「全部」/ 失败后重试时调用）。
+     *
+     * 两条退出路径都必须落到明确状态：
+     * ① 详情接口成功 ⇒ 用源站全量重建列表；
+     * ② 失败或超时 ⇒ `playlistLoadFailed`，面板显示失败态 + 「重试 / 缓存」两个出口。
+     *
+     * ⚠️ 不能像早先那样只订阅 `pageState` 判失败：断网时详情请求可能一直挂着（DNS/连接超时），
+     * 面板就永远转圈、既看不到失败也回不到缓存列表。所以这里加了整体超时兜底，
+     * 并且**重试是幂等的**（不靠 `detailRequested` 这类一次性标记拦住第二次请求）。
+     */
+    fun loadOnlinePlaylist(vodId: String, sourceKey: String) {
+        if (vodId.isEmpty()) return
+        if (_playlistLoading.value) return
+        // 已经有源站全量（在线入口进页就拉过 / 上一次已成功）：直接切视图，不再联网。
+        // 否则在详情页里点「全部」会重新 loadDetail，把整页打回 loading（回归）。
+        if (!vodInfo?.seriesMap.isNullOrEmpty()) {
+            onlinePlaylistReady = true
+            cacheModeOnly = false
+            _playlistLoadFailed.value = false
+            rebuildPlaylist()
+            publishPlaylistChanged()
+            return
+        }
+        if (onlinePlaylistReady) return
+        playlistLoadJob?.cancel()
+        playlistLoadSeq += 1
+        val seq = playlistLoadSeq
+        cacheModeOnly = false
+        _playlistLoadFailed.value = false
+        _playlistLoading.value = true
+        // 芯片立即跟随「全部」：列表内容仍是缓存那份（面板在 loading 态不展示它），
+        // 但不改 `cacheMode` 会让「缓存」一直显示成选中态，像是点击没生效。
+        _playlist.value = _playlist.value?.copy(cacheMode = false)
+        publishPlaylistChanged()
+        loadDetail(vodId, sourceKey)
+        playlistLoadJob = viewModelScope.launch {
+            val ended = withTimeoutOrNull(PLAYLIST_DETAIL_TIMEOUT_MS) {
+                combine(_pageState, _vodUi) { page, ui -> page to ui?.info }
+                    .first { (page, info) -> !info?.seriesMap.isNullOrEmpty() || page !is PageState.Loading }
+            }
+            if (seq != playlistLoadSeq) return@launch
+            _playlistLoading.value = false
+            if (!_vodUi.value?.info?.seriesMap.isNullOrEmpty()) {
+                onlinePlaylistReady = true
+                cachePlaylistSnapshot = null
+                cacheModeOnly = false
+                _playlistLoadFailed.value = false
+                rebuildPlaylist()
+                AppLog.i("echo-cache-playlist-loaded key=$sourceKey id=$vodId")
+            } else {
+                // 超时 / 详情失败都落到失败态：给「重试」与「切回缓存」两个出口。
+                AppLog.i("echo-cache-playlist-failed: show retry state timeout=${ended == null}")
+                _playlistLoadFailed.value = true
+            }
+            publishPlaylistChanged()
+            // 超时只是「这一轮没等到」：万一详情稍后才回来（弱网），要自动恢复成列表，
+            // 不能把用户永远留在失败页（联网后点「全部」能正常加载的同一诉求）。
+            if (ended == null) awaitOnlinePlaylistArrival(seq)
+        }
+    }
+
+    /** 超时之后仍挂着的请求：一旦详情到了就自动收起失败态并展示全量列表。 */
+    private suspend fun awaitOnlinePlaylistArrival(seq: Int) {
+        withTimeoutOrNull(PLAYLIST_LATE_ARRIVAL_TIMEOUT_MS) {
+            _vodUi.first { !it?.info?.seriesMap.isNullOrEmpty() }
+        } ?: return
+        if (seq != playlistLoadSeq) return
+        onlinePlaylistReady = true
+        cachePlaylistSnapshot = null
+        cacheModeOnly = false
+        _playlistLoadFailed.value = false
+        _playlistLoading.value = false
+        rebuildPlaylist()
+        AppLog.i("echo-cache-playlist-late-loaded id=$vodId")
+        publishPlaylistChanged()
     }
 
     /**
@@ -1040,7 +1303,13 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
                 .filter { it.sourceKey == key && it.vodId == id && it.flag == flag }
                 .associateBy { it.episodeIndex }
             val now = System.currentTimeMillis()
-            val targets = indices.distinct().sorted().mapNotNull { index ->
+            // ⚠️ 入队顺序跟随**详情页当前的展示顺序**（倒序开关），不是源站集号升序：
+            // 用户开了倒序时，弹窗里就是从后往前列的，下完的缓存列表也应按同一顺序排
+            //（早先这里 `sorted()` 强制升序，于是「倒序选的集，缓存列表却是正序」）。
+            val ordered = indices.distinct()
+                .filter { it >= 0 && it < list.size }
+                .let { picked -> if (vodInfo?.reverseSort == true) picked.sortedDescending() else picked.sorted() }
+            val targets = ordered.mapNotNull { index ->
                 val series = list.getOrNull(index) ?: return@mapNotNull null
                 if (existing[index]?.status == OfflineEpisode.STATUS_DONE) return@mapNotNull null
                 OfflineNotice.buildEpisode(
@@ -1050,7 +1319,9 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
                     vodPic = pic,
                     flag = flag,
                     episodeIndex = index,
-                    episodeName = series.name,
+                    // ⚠️ 集名按**下载当时**的净化开关取值并落库。之后关掉开关只影响界面，
+                    // 已入库的 `episodeName` 不被改写（用户要求的边界）。
+                    episodeName = displayEpisodeName(series.name),
                     rawUrl = series.url,
                     existing = existing[index],
                     now = now,
@@ -1062,11 +1333,37 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
                     return@withContext
                 }
                 OfflineTaskManager.enqueue(targets)
+                // 让缓存二级页的列表顺序与弹窗一致（倒序下载 → 缓存列表也倒序）。
+                applyDownloadOrder(OfflineEpisode.groupKeyOf(key, id, flag), ordered)
                 _offlineSheet.value = false
                 _toastEvent.tryEmit(str(R.string.offline_enqueued, targets.size))
                 observeOfflineIndices()
             }
         }
+    }
+
+    /**
+     * 把本次入队顺序落成该组的**自定义缓存顺序**，让缓存二级页与下载弹窗一致。
+     *
+     * 「缓存集数页」的展示顺序由 `OfflineEpisodeOrder` 决定（没有自定义顺序时按集号升序）。
+     * 开了倒序下载时，若只改入队顺序而不写这份顺序，缓存列表仍会按集号升序排 ——
+     * 用户看到的就是「下载顺序没跟随」。
+     *
+     * 只合并**已存在的条目**之外的新集：保留用户在缓存页手动拖过的顺序，
+     * 新入队的集按本次展示顺序插到末尾（避免一次下载把整组顺序推倒重来）。
+     */
+    private fun applyDownloadOrder(groupKey: String, ordered: List<Int>) {
+        if (groupKey.isEmpty() || ordered.isEmpty()) return
+        val saved = OfflineEpisodeOrder.load(groupKey)
+        if (saved.isNullOrEmpty()) {
+            // 还没有自定义顺序：直接用本次入队顺序（这就是用户刚看到的那一列）。
+            OfflineEpisodeOrder.save(groupKey, ordered)
+            return
+        }
+        // 已有自定义顺序：保留原有先后，新集按本次顺序追加在后面。
+        val known = saved.toHashSet()
+        val appended = saved + ordered.filter { it !in known }
+        if (appended != saved) OfflineEpisodeOrder.save(groupKey, appended)
     }
 
     private fun retryDetailOnce(reason: String): Boolean {
@@ -1124,11 +1421,60 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         }
     }
 
+    /**
+     * 详情页「重试」。
+     *
+     * 三条都要处理，缺一条就会表现为「点了没反应」：
+     * ①**清掉自动重试的一次性护栏**（`detailRetryTarget`）；
+     * ②**源不存在**时（断网进页 / 历史记录里的源已从当前订阅移除）先重跑一次启动配置加载，
+     *   等 `Boot.Ready` 再拉详情 —— 否则 `DetailResponseGuard.isUnloadableTarget` 每次都直接
+     *   `enterEmpty()`，点多少次都一样；
+     * ③配置恢复后源**仍然**不存在 ⇒ 这部剧只能靠搜索换源，顺手发起一次按片名搜索，
+     *   而不是让用户停在空态反复点。
+     */
     fun retry() {
+        AppLog.i("echo-detail-retry-enter key=$sourceKey id=$vodId page=${_pageState.value}")
         if (vodId.isEmpty()) return
+        // ① 清掉自动重试的一次性护栏，否则同一次失败会被判定为「已经重试过」直接回到空态。
         detailRetryTarget = null
+        val sourceMissing = ApiConfig.get().getSource(sourceKey) == null
+        AppLog.i("echo-detail-retry-enter sourceMissing=$sourceMissing")
+        if (sourceMissing) {
+            AppLog.i("echo-detail-retry: source missing, re-bootstrap key=$sourceKey")
+            _pageState.value = PageState.Loading
+            AppBootstrap.retry()
+            awaitBootstrapThenReload()
+            return
+        }
         loadDetail(vodId, sourceKey)
-        if (searchTitle.isNotEmpty() && !_sourcesSearching.value) startSourceSearch()
+        // ② 源还在但详情拉不到（历史 / 收藏里的条目失效是常态）⇒ 顺手按片名换源搜索，
+        //    别让用户盯着空态反复点重试。
+        if (titleForSearch().isNotEmpty() && !_sourcesSearching.value) startSourceSearch()
+    }
+
+    /** 「重试」触发搜索时用的片名：优先当前详情名，其次进页时带的标题。 */
+    private fun titleForSearch(): String =
+        searchTitle.ifEmpty { vodInfo?.name?.trim().orEmpty() }.ifEmpty { vodName.trim() }
+
+    /** 等配置就绪后重新拉一次详情；超时或失败就回到空态并提示。 */
+    private fun awaitBootstrapThenReload() {
+        retryBootstrapJob?.cancel()
+        retryBootstrapJob = viewModelScope.launch {
+            val ready = withTimeoutOrNull(BOOTSTRAP_RETRY_TIMEOUT_MS) {
+                AppBootstrap.state.first { it is AppBootstrap.Boot.Ready || it is AppBootstrap.Boot.Error }
+            } is AppBootstrap.Boot.Ready
+            if (!ready) {
+                _toastEvent.tryEmit(str(R.string.common_load_failed_network))
+                enterEmpty()
+                return@launch
+            }
+            // 配置恢复后站点表才有内容；仍未命中说明这部剧在当前配置里确实不存在。
+            val id = vodId
+            val key = sourceKey
+            if (id.isEmpty()) return@launch
+            loadDetail(id, key)
+            if (searchTitle.isNotEmpty() && !_sourcesSearching.value) startSourceSearch()
+        }
     }
 
     private fun onDetailUnavailable() {
@@ -1197,7 +1543,12 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
                     // （只算已缓存集），从在线入口读回来时直接索引全量列表会落到别的集上
                     // （真机：缓存页播第 3 集，在线详情选中第 17 集）。集名是唯一稳定的对齐依据，
                     // 所以任何入口都按集名再校准一次。
-                    historyResumeEpisode = record.playNote.takeIf { it.isNotEmpty() }
+                    // ⚠️ 匹配用**原始全名**：`playNote` 是展示名（可能已被净化成缩写），
+                    // 拿它去和源站全名比对会全失效。`playNoteRaw` 为空的是旧记录
+                    //（那时 `playNote` 本身就是原始名），按现状兜底。
+                    historyResumeEpisode = record.playNoteRaw
+                        .ifEmpty { record.playNote }
+                        .takeIf { it.isNotEmpty() }
                     if (resumeFromHistory) {
                         AppLog.i(
                             "echo-detail resume-record flag=${record.playFlag} index=${record.playIndex}" +
@@ -1431,7 +1782,71 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     private fun enterEmpty(msg: String? = null) {
         sendCommand(PlaybackCommand.ClearSourceSwitchTip)
         AppLog.i("echo-detail-empty-state msg=$msg key=$sourceKey id=$vodId")
+        // 诊断：空态会覆盖整个详情页（用户看到「暂无片源」）。附带调用栈，
+        // 用于区分「真的拉取失败」与「被某个交互意外触发」。
+        AppLog.i("echo-detail-empty-stack: " + runCatching {
+            Throwable().stackTrace
+                .drop(1)
+                .take(8)
+                .joinToString(" <- ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
+        }.getOrDefault("unavailable"))
+        // 历史入口（autoPlay）走到空态 = 详情拉不到，但本地可能整组都缓存过。
+        // 这时进详情页什么都看不了，而本地文件一定能播 ⇒ 转缓存播放页，
+        // 行为与「缓存页进入播放」一致（`startFromCache` 带 `cacheMode`，选集默认只看缓存集）。
+        //
+        // ⚠️ **只有真的跳到缓存播放页时才清 `autoPlayPending`**：空态本身不是「消费掉待起播」，
+        // 用户点了重试、详情恢复后仍应按历史入口自动起播（小窗）。早先在这里无条件清掉，
+        // 导致「重试成功但小窗不自动播放」。
+        if (autoPlayPending) {
+            cacheFallbackJob?.cancel()
+            cacheFallbackJob = viewModelScope.launch {
+                if (playCacheIfAvailable()) {
+                    autoPlayPending = false
+                    return@launch
+                }
+                _pageState.value = PageState.Empty(msg)
+            }
+            return
+        }
         _pageState.value = PageState.Empty(msg)
+    }
+
+    /**
+     * 详情不可用时，若本组存在已缓存的集，请求转到缓存播放页。
+     *
+     * ⚠️ **不在 VM 里 `startActivity`**：VM 只能拿到 Application context，用它起 Activity
+     * 必须补 `NEW_TASK`，漏了就是 `AndroidRuntimeException` 直接崩（2026-12-12 真机白屏退出）。
+     * 这里只把「播哪一组、从第几集」投给 UI 层，由持有 Activity 的 Compose 侧执行跳转。
+     *
+     * 起始集按历史集名对齐（缓存条目存源站集号，历史里只有集名可信），
+     * 与 `PlaybackActivity.buildVodFromCache` 的 `episodeIndex` 口径一致。
+     *
+     * @return true = 已有缓存可播，调用方不要再进入空态。
+     */
+    private suspend fun playCacheIfAvailable(): Boolean {
+        val id = vodId
+        val key = sourceKey
+        if (id.isEmpty()) return false
+        val episodes = withContext(Dispatchers.IO) {
+            runCatching { AppGraph.offlineRepository.completedEpisodes() }.getOrDefault(emptyList())
+        }
+        val done = episodes.filter {
+            it.sourceKey.orEmpty() == key && it.vodId.orEmpty() == id &&
+                it.status == OfflineEpisode.STATUS_DONE &&
+                !it.localFilePath.isNullOrEmpty()
+        }
+        if (done.isEmpty()) return false
+        val playable = OfflinePlayback.doneEpisodes(done)
+        if (playable.isEmpty()) return false
+        val targetName = historyResumeEpisode
+        val startIndex = playable.firstOrNull { it.episodeName == targetName }?.episodeIndex
+            ?: playable.firstOrNull { it.episodeIndex == vodInfo?.playIndex }?.episodeIndex
+            ?: playable.first().episodeIndex
+        val groupKey = playable.first().groupKey()
+        AppLog.i("echo-detail-cache-fallback key=$key id=$id index=$startIndex")
+        _toastEvent.tryEmit(str(R.string.offline_playing_cache))
+        _cachePlayEvent.tryEmit(CachePlayRequest(groupKey, startIndex))
+        return true
     }
 
     fun startFallbackAfterLinesExhausted(): Boolean = startFallbackIfNeeded(auto = true, fromLinesExhausted = true)
@@ -1687,6 +2102,43 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         commitVodInfo(info.copy(reverseSort = !info.reverseSort))
         // 落库：倒序是这部剧的观看偏好，下次进详情页 / 从缓存入口起播都要沿用。
         insertVod()
+    }
+
+    /**
+     * 剧集名净化开关（全局偏好，默认开启）。
+     *
+     * ⚠️ 只影响**展示**与**下载时写入的集名快照**：
+     * `seriesMap` 本身不动（集名是历史续播 / 缓存命中 / 弹幕字幕缓存键的对齐依据），
+     * 已入库的 `OfflineEpisode.episodeName` 也不会被改写 —— 关掉开关只让界面回到原始名，
+     * 已下载的剧名保持下载当时的样子（用户明确要求的边界）。
+     */
+    private val _cleanEpisodeName = MutableStateFlow(OfflineNotice.cleanEpisodeName())
+    val cleanEpisodeName: StateFlow<Boolean> = _cleanEpisodeName.asStateFlow()
+
+    /** 净化开关的版本号：网格订阅它才能在切换后**立即**重排文本。 */
+    private val _cleanEpoch = MutableStateFlow(0)
+    val cleanEpoch: StateFlow<Int> = _cleanEpoch.asStateFlow()
+
+    fun toggleCleanEpisodeName() {
+        val next = !_cleanEpisodeName.value
+        _cleanEpisodeName.value = next
+        OfflineNotice.setCleanEpisodeName(next)
+        // ⚠️ 光改 StateFlow 不够：选集网格的 `name` 是普通参数，`itemsIndexed` 的 key 没变，
+        // LazyRow 不会重新取文本（真机表现：切了要退出重进才生效）。
+        // 这里再推一个版本号，让订阅它的网格强制重组。
+        _cleanEpoch.value = _cleanEpoch.value + 1
+        rebuildPlaylist()
+        bumpRevision()
+        // 过渡提示：一眼确认当前是开还是关（开关态只体现在胶囊配色，容易被忽略）。
+        _toastEvent.tryEmit(
+            str(if (next) R.string.detail_episode_clean_on else R.string.detail_episode_clean_off),
+        )
+    }
+
+    /** 按当前开关把这个集名换成展示用名字；关闭时原样返回。 */
+    fun displayEpisodeName(name: String?): String? {
+        if (!_cleanEpisodeName.value) return name
+        return EpisodeNameCleaner.clean(name)
     }
 
     fun toggleCollect() {
@@ -1964,7 +2416,19 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         private val SEARCH_SEQ = java.util.concurrent.atomic.AtomicInteger(0)
 
         private const val DETAIL_FALLBACK_DETAIL_TIMEOUT_MS = 6000L
+
+        /**
+         * 「全部剧集」加载的整体上限。
+         *
+         * 断网时详情请求可能不报错、也不返回（DNS/连接一直挂着），只订阅状态永远等不到
+         * 「失败」那一帧 ⇒ 面板一直转圈。超过这个时长一律按失败处理，给用户重试的出口。
+         */
+        private const val PLAYLIST_DETAIL_TIMEOUT_MS = 12_000L
+
+        /** 超时后仍等待详情晚到的窗口：弱网下请求可能只是慢，回来就要自动展示。 */
+        private const val PLAYLIST_LATE_ARRIVAL_TIMEOUT_MS = 30_000L
         private const val DETAIL_RETRY_DELAY_MS = 700L
+        private const val BOOTSTRAP_RETRY_TIMEOUT_MS = 20_000L
         private const val SOURCE_SEARCH_TIMEOUT_MS = 30_000L
         private const val SOURCE_SEARCH_CONCURRENCY = 6
 

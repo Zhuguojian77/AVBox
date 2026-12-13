@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -66,8 +68,8 @@ import com.zpro.avbox.ui.player.CastSheet
 import com.zpro.avbox.ui.player.EpisodeSheetView
 import com.zpro.avbox.ui.components.HomeBackdrop
 import com.zpro.avbox.ui.components.ImagePalette
-import com.zpro.avbox.ui.components.LoadState
-import com.zpro.avbox.ui.components.LoadStateBox
+import com.zpro.avbox.ui.components.EmptyStateAction
+import com.zpro.avbox.ui.components.EmptyStateView
 import com.zpro.avbox.ui.components.LocalTopBarGlassBackdrop
 import com.zpro.avbox.ui.components.PosterBackdrop
 import com.zpro.avbox.ui.components.VodCardMenu
@@ -170,7 +172,25 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
     var backdropSeed by remember { mutableStateOf<Int?>(null) }
     val pendingPic = vm.pendingPicture
     val backdropSource = backdropPic.ifEmpty { pendingPic }
-    val backdropSeedArgb = backdropSeed ?: HomeBackdrop.seedOf(pendingPic)
+    val rawSeedArgb = backdropSeed ?: HomeBackdrop.seedOf(pendingPic)
+
+    // 按海报记住取色结果：重试（Empty → Loading → Empty）期间 `backdropSeed` 会被清空，
+    // 若此时缓存里也没有该海报的 seed，`schemeSeed` 就会掉回系统主题色 ——
+    // 表现为「首次空态是海报主题色，点一下重试就变成系统色」（2026-12-12 用户报障）。
+    // 详情页既然按海报单独取色，就应当在这张海报存续期间保持它，不跟随系统主题。
+    // 键用海报地址：换片后自然失配，不会把上一部片的颜色带过去。
+    var retainedSeed by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    LaunchedEffect(pendingPic, rawSeedArgb) {
+        val seed = rawSeedArgb
+        if (pendingPic.isNotEmpty() && seed != null) {
+            retainedSeed = pendingPic to seed
+            // 同时回写进程级缓存：详情页自己取到的色（海报 onImage / onSeed）原先只活在
+            // 本页 state 里，缓存只有 Hero 轮播会写 ⇒ 重进详情页或重试后取不到同一张海报的色。
+            HomeBackdrop.put(pendingPic, seed)
+        }
+    }
+    val backdropSeedArgb = retainedSeed?.takeIf { pendingPic.isNotEmpty() && it.first == pendingPic }?.second
+        ?: rawSeedArgb
     val darkTheme = AppThemeState.isDark(isSystemInDarkTheme()) || flatHero
     val schemeSeed = backdropSeedArgb ?: if (flatHero) AppThemeState.config.seedArgb else null
     val colorScheme = schemeSeed?.let { argb ->
@@ -303,6 +323,19 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
         }
     }
 
+    // 详情拉不到但有本地缓存：由这里起播放页（VM 只有 Application context，起 Activity 会崩），
+    // 跳转后关掉详情页，避免用户返回时停在一个永远空的页面上。
+    LaunchedEffect(Unit) {
+        vm.cachePlayEvent.collect { request ->
+            PlaybackActivity.startFromCache(
+                activity,
+                request.groupKey,
+                request.episodeIndex,
+            )
+            activity.finish()
+        }
+    }
+
     // 顶部栏玻璃的采样层：录制范围用 `glassBounds` 限定为「顶部那一条」，不是全屏。
     // ⚠️ `onDraw` 必须先垫一层实色底再 `drawContent()`：页面底色（根 Box 的 surface）
     // 和背后的模糊海报都在录制节点之外，不垫底时「只有文字的区域」录到的是
@@ -397,15 +430,17 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                             }
 
                             is DetailViewModel.PageState.Empty -> {
-                                Column(modifier = Modifier.fillMaxSize()) {
-                                    LoadStateBox(
-                                        state = LoadState.Empty,
-                                        emptyText = state.msg ?: stringResource(R.string.detail_empty_source),
-                                        errorText = "",
-                                        retryText = "",
-                                        modifier = Modifier.weight(1f),
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 24.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    DetailEmptyState(
+                                        vm = vm,
+                                        msg = state.msg,
+                                        onRetry = { vm.retry() },
                                     )
-                                    SourceSection(vm, currentSourceName = null)
                                 }
                             }
 
@@ -423,10 +458,10 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                             }
                         }
                     }
-                    // 加载态不画顶部黑色渐变：那时上面没有按钮需要 `DetailTopScrim` 托底，
+                    // 只有 Ready 才画顶部黑色渐变：加载态与空态都没有按钮需要 `DetailTopScrim` 托底，
                     // 而它会在状态栏那一条压出一道黑边，和下方偏白的背景形成分界，
-                    // 看起来像「残留的一条阴影」。等 Ready 再画。
-                    if ((!fullBox || exitingFullscreen) && pageState !is DetailViewModel.PageState.Loading) {
+                    // 看起来像「残留的一条阴影」。
+                    if ((!fullBox || exitingFullscreen) && pageState is DetailViewModel.PageState.Ready) {
                         DetailTopScrim(
                             modifier = Modifier.align(Alignment.TopCenter),
                             alpha = if (flatHero) 1f else 1f - heroProgress,
@@ -442,10 +477,14 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
             // ⚠️ 小窗形态（smallPlayerEnabled）下也不渲染：顶部是小窗播放区，
             // 「返回 / 站点切换」两个按钮会直接压在视频上（用户明确要求隐藏）。
             // 返回仍可用系统返回键 / 手势。
+            //
+            // ⚠️ **空态（Empty）同样不渲染**（2026-12-12）：那时整屏只有缺省页，
+            // 顶部这排「返回 / 换源」按钮没有可作用的对象，压在海报上反而像残留的导航栏。
+            // 空态自身已有「重试 / 搜索」出口，返回走系统返回键 / 手势。
             val hideTopBar = smallPlayerEnabled
-            if (!hideTopBar && (!fullBox || exitingFullscreen) &&
-                pageState !is DetailViewModel.PageState.Loading
-            ) {
+            // Ready 才有「页面内容」：加载态与空态都不该出现吸顶栏。
+            val showTopBarContent = pageState is DetailViewModel.PageState.Ready
+            if (!hideTopBar && (!fullBox || exitingFullscreen) && showTopBarContent) {
                 CompositionLocalProvider(LocalTopBarGlassBackdrop provides pageBackdrop) {
                     DetailStickyTopBar(
                         currentSourceName = currentSourceName,
@@ -481,10 +520,13 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
             container?.uiState()?.let { PlayerCastOverlay(it, opaque = false) }
 
             // 未起播（没有播放容器）时的选集面板兜底。
-            // 面板的唯一渲染点是 `PlayerOverlay`，而它只在容器/内核起来之后才存在 ——
-            // 默认态点「全部」根本没有渲染点，于是「点了没反应」。这里只在**容器不存在**
-            // 时补画一份，与播放器内那份互斥，不会出现「取消后重弹」。
-            if (container == null) {
+            // 面板的唯一渲染点在容器里（`PlayerOverlay`），但容器**小窗形态**下渲染出来的
+            // 面板只会画在那块小方块里（容器树没有 `SheetHost`，遮罩 `fillMaxSize` 撑的是小窗
+            // 而不是整页），视觉上等于「点了全部没弹窗」。
+            // 所以：容器不存在 **或** 容器是小窗预览态时，都由这里在页面树里渲染。
+            // `previewMode` 读的是 Compose 状态，容器被重建/切换形态时会自动重组合。
+            val previewContainer = container?.uiState()?.previewMode == true
+            if (container == null || previewContainer) {
                 DetailEpisodeSheetFallback(vm = vm)
             }
 
@@ -532,6 +574,7 @@ private fun DetailEpisodeSheetFallback(vm: DetailViewModel) {
     val epoch by vm.cacheEpoch.collectAsState()
     val canSwitchToCache = remember(epoch, vm) { vm.hasAnyCachedEpisode() }
     val loading by vm.playlistLoading.collectAsState()
+    val loadFailed by vm.playlistLoadFailed.collectAsState()
     val configuration = LocalConfiguration.current
     EpisodeSheetView(
         open = true,
@@ -542,11 +585,46 @@ private fun DetailEpisodeSheetFallback(vm: DetailViewModel) {
         qualityOptions = qualityOptions,
         qualitySelected = qualitySelected,
         onSelectQuality = { vm.switchQuality(it) },
-        onToggleCacheMode = { vm.toggleEpisodeCacheMode() },
+        onSelectCacheMode = { toCache -> vm.selectCacheMode(toCache) },
         loading = loading,
+        loadFailed = loadFailed,
+        onRetryLoad = { vm.loadOnlinePlaylist(vm.vodId, vm.sourceKey) },
         opaque = false,
         onDismiss = { vm.dismissEpisodeSheet() },
         onSelect = { number -> vm.onEpisodeClick(number) },
+    )
+}
+
+/**
+ * 详情页缺省页（空态 / 拉取失败）。
+ *
+ * **不再区分断网 / 联网**：一律「暂无片源」，站点给了错误文案时用站点原文。
+ * 「搜索」入口复用片名 —— 没有片名（直接带 id 进来且没传 title）时只留重试。
+ */
+@Composable
+private fun DetailEmptyState(vm: DetailViewModel, msg: String?, onRetry: () -> Unit) {
+    val context = LocalContext.current
+    val title = vm.currentTitle
+    val hasMsg = !msg.isNullOrBlank()
+    EmptyStateView(
+        title = if (hasMsg) stringResource(R.string.common_load_failed_network) else stringResource(R.string.detail_empty_title),
+        message = if (hasMsg) msg else stringResource(R.string.detail_empty_hint),
+        icon = if (hasMsg) Icons.Rounded.CloudOff else null,
+        iconRes = if (hasMsg) null else R.drawable.ic_detail_switch_source,
+        // 底下是模糊海报层，缺省页铺一张卡片底保证文字对比度。
+        card = true,
+        primaryAction = EmptyStateAction(
+            label = stringResource(R.string.common_retry),
+            onClick = onRetry,
+        ),
+        secondaryAction = if (title.isNotEmpty()) {
+            EmptyStateAction(
+                label = stringResource(R.string.common_search),
+                onClick = { context.jumpToSearch(title) },
+            )
+        } else {
+            null
+        },
     )
 }
 

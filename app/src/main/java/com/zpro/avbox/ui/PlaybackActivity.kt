@@ -113,10 +113,10 @@ class PlaybackActivity : BaseActivity(), PageHost {
 
     private var entryKind: PlaybackEntryKind = PlaybackEntryKind.Online
 
-    private var playlistJob: Job? = null
+    /** 上次由「策略」写进 `requestedOrientation` 的值；`Int.MIN_VALUE` = 还没设过。 */
+    private var appliedPolicyOrientation: Int = Int.MIN_VALUE
 
-    /** 缓存入口：起播时只有本地已缓存集，选集列表是「压缩排列」。 */
-    private var cacheOnlyMode = false
+    private var playlistJob: Job? = null
 
     /** 从详情页小窗交接过来的同一段播放：不重置路径提示（否则会重复提示一次）。 */
     private var handoverFromDetail = false
@@ -129,9 +129,6 @@ class PlaybackActivity : BaseActivity(), PageHost {
      * 切到「全部剧集」后列表已换成源站全量，这里置空。
      */
     private var cacheSourceIndexes: List<Int>? = null
-
-    /** 「全部剧集」详情是否已经请求过（懒加载，只请求一次）。 */
-    private var detailRequested = false
 
     private val localSubtitlePicker = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -185,46 +182,51 @@ class PlaybackActivity : BaseActivity(), PageHost {
                 }
                 startVod = vod
                 startSourceKey = vod.sourceKey.orEmpty()
-                cacheOnlyMode = true
+                // 只登记定位字段，不联网：缓存入口断网也要能进面板并切回缓存。
+                vm.bindOfflineTarget(
+                    vodId = vod.id.orEmpty(),
+                    sourceKey = startSourceKey,
+                    title = vod.name.orEmpty(),
+                    picture = vod.pic.orEmpty(),
+                )
+                vm.setPlaylistListener { refreshSheetFromVm() }
                 startPlayback()
                 watchPlayerCfg()
+                watchEpisodeNameClean()
             }
             return
         }
         // 详情页的 ViewModel 也在这里装配：它负责全量剧集（切「全部」需要联网）、
         // 缓存标识、清晰度与「本线路播完自动换源」。
+        //
+        // ⚠️ 进页时**不主动拉详情**：纯缓存入口断网也要能播，全量剧集等到用户真点「全部」
+        // 才由 `loadOnlinePlaylist` 拉；在线入口则由这里的 `initFromIntent` 正常拉一次。
         vm.initFromIntent(buildDetailIntent())
         vm.setEntryCacheMode(cacheMode)
+        vm.setPlaylistListener { refreshSheetFromVm() }
         startPlayback()
         watchPlayerCfg()
+        watchEpisodeNameClean()
     }
 
     /**
-     * 从缓存入口点「全部剧集」时才拉详情。
+     * 「全部剧集」的加载状态机在 `DetailViewModel.loadOnlinePlaylist`：
+     * 成功 → 换成源站全量；失败/超时 → 面板失败态 + 重试 / 切回缓存。
      *
-     * 缓存入口的 `VodInfo` 是「已完成集压缩排列」的，而源站详情的 `seriesMap` 是源站顺序 ——
-     * 两套下标混用会让选集高亮与续播点错位，所以等到真要看全集才加载。
-     * 加载期间面板显示 loading：这一步是联网请求，真机上要几秒，不能静默。
+     * 这里只负责把 `vodId/sourceKey` 交过去。调用是幂等的（加载中/已就绪时 VM 自行忽略，
+     * 失败后再次调用即「重试」），所以失败态点「全部」也能重新加载。
      */
     private fun ensureOnlinePlaylist() {
-        if (!cacheOnlyMode || detailRequested) return
-        detailRequested = true
-        vm.setPlaylistLoading(true)
-        // 先把 loading 推给面板，让用户立刻看到反馈。
+        val vodId = startVod?.id.orEmpty()
+        if (vodId.isEmpty()) return
+        vm.loadOnlinePlaylist(vodId, startSourceKey.ifEmpty { startVod?.sourceKey.orEmpty() })
+    }
+
+    /** 面板/播放器跟随 VM 的最新列表（加载中、失败、成功三种状态都由 VM 推送）。 */
+    private fun refreshSheetFromVm() {
+        adoptOnlineContentWhenReady()
+        playContainer?.scheduler?.updateEpisodePlaylist(vm.playlist.value)
         playContainer?.refreshEpisodeSheet()
-        vm.initFromIntent(buildDetailIntent())
-        playlistJob?.cancel()
-        playlistJob = lifecycleScope.launch {
-            vm.vodUi.collect { snapshot ->
-                val info = snapshot?.info ?: return@collect
-                if (info.seriesMap.isNullOrEmpty()) return@collect
-                vm.setPlaylistLoading(false)
-                vm.setEntryCacheMode(false)
-                adoptOnlineContent(info)
-                playContainer?.scheduler?.updateEpisodePlaylist(vm.playlist.value)
-                playContainer?.refreshEpisodeSheet()
-            }
-        }
     }
 
     /**
@@ -386,17 +388,47 @@ class PlaybackActivity : BaseActivity(), PageHost {
 
     private fun scheduler() = ensurePlayContainer().scheduler
 
+    /**
+     * 播放页默认横屏（2026-12-12）。
+     *
+     * 基类的策略是「手机锁竖屏、大屏跟随设备」，那是页面浏览场景的口径；
+     * 播放页是专门的视频页，进来就该是横屏，不该等视频尺寸就绪后才转 ——
+     * 竖屏片源（短剧/竖版 MV）在旧实现下会一直停在竖屏，观感与播放器 UI 都不对。
+     */
+    override fun orientationPolicyValue(): Int = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+
+    /**
+     * 策略生效前先记下「用户手动旋转」。
+     *
+     * 播放器旋转按钮（`PlayerActionsDelegate.onRotateClicked`）直接写 `requestedOrientation`，
+     * 而基类的 `onConfigurationChanged` / `onResume` 都会回调 [applyOrientationPolicy] 复位方向。
+     * `player/controller` 不允许依赖 `ui`，所以不能从那边通知本页「这是用户操作」——
+     * 改为在这里比对：`requestedOrientation` 与「我们上次设的值」不同 ⇒ 一定是外部（用户）改的，
+     * 记下来并直接返回，别覆盖掉用户的选择。
+     */
+    override fun applyOrientationPolicy() {
+        val current = requestedOrientation
+        if (appliedPolicyOrientation != Int.MIN_VALUE && current != appliedPolicyOrientation &&
+            (current == ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT ||
+                current == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+        ) {
+            // 用户手动转过：保持现状，不再写 requestedOrientation。
+            appliedPolicyOrientation = current
+            return
+        }
+        val desired = orientationPolicyValue()
+        if (appliedPolicyOrientation == desired) return
+        appliedPolicyOrientation = desired
+        requestedOrientation = desired
+    }
+
     private fun ensurePlayContainer(): PlayContainer {
         val existing = playContainer
         if (existing != null) return existing
         val created = PlayContainer(this)
         created.pageHostRef = this
-        // 与在线播放一致：视频尺寸就绪后，非竖屏视频切横屏。
-        created.videoSizeReadyListener = { portraitVideo ->
-            if (!portraitVideo) {
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            }
-        }
+        // 方向由 [orientationPolicyValue] 统一决定（默认横屏），不再监听视频尺寸后二次覆盖：
+        // 那会让竖屏片源被钉在竖屏，与「播放页默认横屏」的口径冲突。
         playContainer = created
         setContentView(created)
         watchPlaybackSignals()
@@ -409,8 +441,23 @@ class PlaybackActivity : BaseActivity(), PageHost {
         playlistJob = lifecycleScope.launch {
             vm.playlist.collect { list ->
                 if (list == null) return@collect
+                // 加载中 / 失败态的列表是「缓存快照占位」，推给播放器会污染连播顺序。
+                if (vm.playlistLoading.value || vm.playlistLoadFailed.value) return@collect
                 scheduler().updateEpisodePlaylist(list)
                 playContainer?.refreshEpisodeSheet()
+            }
+        }
+    }
+
+    /**
+     * 净化开关变化后重刷播放器标题（顶栏「剧名 + 分辨率」里的剧名要跟着换）。
+     *
+     * 标题由 `PlayContainer.setPlayTitle()` 按开关现算，所以只需在开关变化时再调一次。
+     */
+    private fun watchEpisodeNameClean() {
+        lifecycleScope.launch {
+            vm.cleanEpoch.collect {
+                playContainer?.refreshPlayTitle()
             }
         }
     }
@@ -465,7 +512,6 @@ class PlaybackActivity : BaseActivity(), PageHost {
         playContainer?.hostPause()
         super.onPause()
     }
-
     override fun onResume() {
         super.onResume()
         playContainer?.hostResume()
@@ -476,6 +522,8 @@ class PlaybackActivity : BaseActivity(), PageHost {
         playerCfgJob?.cancel()
         selectionJob?.cancel()
         playlistJob?.cancel()
+        // 解绑：VM 的生命周期比页面长（复用同一份详情状态），留着会把刷新打到已销毁的容器上。
+        vm.setPlaylistListener(null)
         playContainer?.hostDestroy()
         playContainer = null
         vm.destroyEngine()
@@ -533,13 +581,14 @@ class PlaybackActivity : BaseActivity(), PageHost {
             qualityOptions = sheet.qualityOptions,
             qualitySelected = sheet.qualitySelected,
             onSelectQuality = sheet.onSelectQuality,
-            onToggleCacheMode = {
-                // 切到「全部剧集」时按需联网；切回缓存是纯本地操作，立即生效。
-                if (sheet.playlist.cacheMode) ensureOnlinePlaylist()
-                vm.toggleEpisodeCacheMode()
-                refreshSheetAfterModeChange()
+            onSelectCacheMode = { toCache ->
+                vm.selectCacheMode(toCache)
+                if (!toCache) adoptOnlineContentWhenReady()
+                refreshSheetFromVm()
             },
-            loading = vm.playlistLoading.value,
+            loading = sheet.loading,
+            loadFailed = sheet.loadFailed,
+            onRetryLoad = { ensureOnlinePlaylist() },
             onSelect = { number -> switchToEpisode(number) },
         )
     }
@@ -562,20 +611,30 @@ class PlaybackActivity : BaseActivity(), PageHost {
             ),
             title = title,
             canSwitchToCache = true,
-            onToggleCacheMode = {
-                ensureOnlinePlaylist()
-                vm.toggleEpisodeCacheMode()
-                refreshSheetAfterModeChange()
+            onSelectCacheMode = { toCache ->
+                vm.selectCacheMode(toCache)
+                if (!toCache) adoptOnlineContentWhenReady()
+                refreshSheetFromVm()
             },
             loading = vm.playlistLoading.value,
+            loadFailed = vm.playlistLoadFailed.value,
+            onRetryLoad = { ensureOnlinePlaylist() },
             onSelect = { number -> switchToEpisode(number) },
         )
     }
 
-    /** 视图切换后立刻把新数据推给面板（不等下一次 collect）。 */
-    private fun refreshSheetAfterModeChange() {
-        playContainer?.scheduler?.updateEpisodePlaylist(vm.playlist.value)
-        playContainer?.refreshEpisodeSheet()
+    /**
+     * 「全部剧集」拉到后把播放器内容换成源站全量。
+     *
+     * 只在拉取成功、且列表已切到全量时执行一次：失败的场景列表仍是缓存那份，
+     * 拿它去折换算集号会把高亮和实际播放错位。
+     */
+    private fun adoptOnlineContentWhenReady() {
+        val info = vm.vodUi.value?.info ?: return
+        if (info.seriesMap.isNullOrEmpty()) return
+        if (vm.playlistLoading.value || vm.playlistLoadFailed.value) return
+        if (vm.playlist.value?.cacheMode != false) return
+        adoptOnlineContent(info)
     }
 
     /** 播放页内切集：改选集并起播，历史由 `watchSelection` 跟随。 */

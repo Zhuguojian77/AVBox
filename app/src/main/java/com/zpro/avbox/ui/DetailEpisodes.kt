@@ -78,6 +78,10 @@ internal fun EpisodeRow(
     ) {
         val listState = rememberLazyListState()
         var showFlagSheet by remember { mutableStateOf(false) }
+        // 剧集名净化：默认开启，点一下复原成站点原名（再点恢复净化）。
+        // 注意它只改**展示**，不动 seriesMap，也不回写已下载的剧名。
+        val cleanNameEnabled by vm.cleanEpisodeName.collectAsState()
+        val cleanEpoch by vm.cleanEpoch.collectAsState()
         val flagNames = remember(info.seriesFlags) {
             info.seriesFlags.orEmpty().map { it.name.orEmpty() }.filter { it.isNotEmpty() }
         }
@@ -112,8 +116,15 @@ internal fun EpisodeRow(
                     modifier = Modifier.size(16.dp),
                 )
             }
-            // 线路按钮按内容宽度，弹性间隔把倒序/全部顶到右侧。
+            // 线路按钮按内容宽度，弹性间隔把「净化 / 倒序 / 全部」顶到右侧。
             Spacer(Modifier.weight(1f))
+            PillAction(
+                iconRes = R.drawable.ic_episode_name_clean,
+                text = stringResource(R.string.detail_episode_clean),
+                selected = cleanNameEnabled,
+                onClick = { vm.toggleCleanEpisodeName() },
+            )
+            Spacer(Modifier.width(2.dp))
             PillAction(
                 iconRes = if (info.reverseSort) {
                     R.drawable.ic_episode_order_asc
@@ -137,8 +148,13 @@ internal fun EpisodeRow(
         }
         // 倒序只影响展示：`episodes` 本身（= seriesMap）恒为源站顺序，
         // 这样 playIndex 与「哪一集」的对应关系不受排序开关影响。
-        val displayEpisodes = remember(episodes, info.reverseSort) {
-            if (info.reverseSort) episodes.asReversed() else episodes
+        //
+        // ⚠️ 净化版本号参与 remember key，并且**必须 `toList()` 造出新实例**：
+        // 非倒序时 `asReversed()` 之外的路径会返回同一个 List 引用，LazyRow 比对后
+        // 判定 unchanged，item 内容块不再求值 —— 卡片名就停在旧开关的结果上
+        //（真机表现：点「净化」胶囊，剧名不刷新，退出重进才对）。
+        val displayEpisodes = remember(episodes, info.reverseSort, cleanEpoch) {
+            (if (info.reverseSort) episodes.asReversed() else episodes).toList()
         }
         val episodeNumbers = remember(displayEpisodes) {
             displayEpisodes.map { EpisodeMatcher.extractEpisodeNumber(it.name) }
@@ -194,7 +210,9 @@ internal fun EpisodeRow(
                 // 统一走封面卡片：没有 TMDB 剧照时铺当前海报，
                 // 不再回落成「按钮」样式的纯文字卡片。
                 EpisodeCard(
-                    name = ep.name ?: (sourceIndex + 1).toString(),
+                    // 展示名走净化（未开开关时原样返回）；缓存标识仍按**原始集名**匹配，
+                    // 因为库里的 episodeName 是下载当时的快照，可能与当前净化结果不同。
+                    name = vm.displayEpisodeName(ep.name) ?: (sourceIndex + 1).toString(),
                     episodeNumber = episodeNumbers.getOrNull(position)?.takeIf { it > 0 } ?: (sourceIndex + 1),
                     episode = episodeMeta?.getOrNull(position),
                     posterName = info.name,
@@ -262,7 +280,11 @@ private fun EpisodeCard(
     onClick: () -> Unit,
 ) {
     val stillPath = episode?.stillPath.orEmpty()
-    val title = episode?.name?.takeIf { it.isNotBlank() } ?: name
+    // ⚠️ 剧集名**只用站点/净化后的名字**，不取 TMDB 的集名：
+    // TMDB 的 `name` 常常是「第 1 集」「Episode 1」这类通用文案，或与该线路的实际集号
+    // 不一致（多季合并、特典偏移），显示出来反而对不上用户点的那一集。
+    // TMDB 在这里只贡献**剧照**（`stillPath`）。
+    val title = name
     Column(
         modifier = Modifier
             .width(EpisodeThumbWidth)
@@ -340,7 +362,18 @@ private fun EpisodeCard(
 }
 
 @Composable
-private fun PillAction(iconRes: Int, text: String, onClick: () -> Unit) {
+private fun PillAction(
+    iconRes: Int,
+    text: String,
+    onClick: () -> Unit,
+    /** 开关型胶囊：true = 已开启（用主题色强调），普通动作恒 false。 */
+    selected: Boolean = false,
+) {
+    val tint = if (selected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -351,14 +384,14 @@ private fun PillAction(iconRes: Int, text: String, onClick: () -> Unit) {
         Icon(
             painter = painterResource(iconRes),
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = tint,
             modifier = Modifier.size(16.dp),
         )
         Text(
             text = text,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Normal,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = tint,
             modifier = Modifier.padding(start = 4.dp),
         )
     }

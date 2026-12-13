@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.zpro.avbox.R
+import com.zpro.avbox.ui.components.SettingsCardPosition
 import com.zpro.avbox.dlna.CastDevice
 import com.zpro.avbox.dlna.DLNACastManager
 import com.zpro.avbox.player.state.CastSheetState
@@ -190,27 +191,30 @@ private fun CastSheetContent(sheet: CastSheetState, onDismiss: () -> Unit, opaqu
     ) {
         val dismiss = LocalPlayerSheetDismiss.current
         SheetPanel() {
-                Text(
-                    text = stringResource(R.string.cast_hint),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = playerTextSize(R.dimen.ts_18),
-                    fontWeight = FontWeight.Medium,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(playerDim(R.dimen.vs_20)))
+                // 提示语只在「还没有任何设备」时出现：一旦搜到设备，它就变成噪音。
+                if (deviceList.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.cast_hint),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = playerTextSize(R.dimen.ts_18),
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(playerDim(R.dimen.vs_20)))
+                }
                 Box(
                     Modifier
                         .fillMaxWidth()
                         .height(playerDim(R.dimen.vs_200)),
                 ) {
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_10))) {
-                        items(deviceList, key = { it.type.toString() + ":" + it.id }) { device ->
-                            SheetButton(
-                                text = "${device.name}  ${if (device.type == CastDevice.TYPE_DLNA) "DLNA  " else "TVBox  "}${device.id}",
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        itemsIndexed(deviceList, key = { _, it -> it.type.toString() + ":" + it.id }) { index, device ->
+                            // 设备行沿用设置页卡片：只显示设备名，不再挂协议/标识子标题
+                            SheetSearchResultRow(
+                                title = device.name.orEmpty(),
+                                position = settingsCardPosition(index, deviceList.size),
                                 onClick = { castToDevice(device, dismiss) },
-                                modifier = Modifier.fillMaxWidth(),
-                                contentPadding = playerDim(R.dimen.vs_10),
                             )
                         }
                     }

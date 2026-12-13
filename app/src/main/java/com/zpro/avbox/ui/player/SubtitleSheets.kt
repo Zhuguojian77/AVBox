@@ -4,6 +4,9 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,9 +18,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,8 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.stringResource
 import com.zpro.avbox.R
-import com.zpro.avbox.ui.components.LoadState
-import com.zpro.avbox.ui.components.LoadStateBox
+import com.zpro.avbox.ui.components.SettingsCardPosition
 import com.zpro.avbox.bean.SourceSubtitle
 import com.zpro.avbox.player.state.SubtitleSearchSheetState
 import com.zpro.avbox.player.state.SubtitleSheetState
@@ -63,173 +72,156 @@ fun SubtitleSheet(sheet: SubtitleSheetState, onDismiss: () -> Unit) {
         val d = SubtitleHelper.timeDelay
         mutableStateOf(if (d == 0) "0" else (d / 1000.0).toString())
     }
+    // 样式二选一的当前选中项：0=白 1=粉。只在 !exo（外挂字幕）时使用。
+    // 没有持久化的读取接口，进面板默认白（与播放器默认样式一致）。
+    var styleIdx by remember { mutableIntStateOf(0) }
 
-    PlayerDialog(onDismiss = onDismiss, title = stringResource(R.string.player_menu_subtitle)) {
+    val resetAll: () -> Unit = {
+        sheet.onReset()
+        sizeText = if (exo) SubtitleHelper.exoSubtitleScale.toString() + "%"
+        else SubtitleHelper.getTextSize(context.findActivityOrNull()).toString()
+        val position = SubtitleHelper.exoSubtitlePosition
+        posText = if (position == 0.0f) "0" else "$position%"
+        delayText = SubtitleHelper.timeDelay.let { if (it == 0) "0" else (it / 1000.0).toString() }
+    }
+
+    PlayerDialog(
+        onDismiss = onDismiss,
+        title = stringResource(R.string.player_menu_subtitle),
+        // 重置移到标题行右侧，取消在左侧：面板内容因此只剩入口与参数两组卡片。
+        actionText = stringResource(R.string.theme_reset),
+        onAction = resetAll,
+        cancelEnabled = true,
+    ) {
         val dismiss = LocalPlayerSheetDismiss.current
         val dismissThen = LocalPlayerSheetDismissThen.current
-        SheetPanel() {
+        SheetPanel(scrollable = true) {
                 Column(
                     Modifier
                         .fillMaxWidth()
                         .padding(bottom = playerDim(R.dimen.vs_30)),
                 ) {
-                    if (sheet.hasInternal) {
-                        SheetButton(stringResource(R.string.subtitle_builtin), onClick = {
-                            dismissThen { sheet.onSelectInternal() }
-                        }, modifier = Modifier.fillMaxWidth())
-                        Spacer(Modifier.height(playerDim(R.dimen.vs_10)))
-                    }
-                    SheetButton(stringResource(R.string.subtitle_local), onClick = {
-                        dismissThen { sheet.onSelectLocal() }
-                    }, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(playerDim(R.dimen.vs_10)))
-                    SheetButton(stringResource(R.string.subtitle_online), onClick = {
-                        dismissThen { sheet.onSelectRemote() }
-                    }, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(playerDim(R.dimen.vs_10)))
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(playerDim(R.dimen.vs_60)),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        SheetButton(stringResource(R.string.subtitle_size_minus), onClick = {
-                            if (exo) {
-                                val scale = (SubtitleHelper.exoSubtitleScale - 5).coerceAtLeast(50)
-                                sizeText = "$scale%"
-                                SubtitleHelper.exoSubtitleScale = scale
-                            } else {
-                                val cur = (sizeText.toIntOrNull() ?: 16) - 2
-                                val next = cur.coerceAtLeast(12)
-                                sizeText = next.toString()
-                                SubtitleHelper.setTextSize(next)
-                                sheet.onTextSizeChange()
-                            }
-                        }, modifier = Modifier.width(playerDim(R.dimen.vs_140)))
-                        Text(
-                            text = sizeText,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = playerTextSize(R.dimen.ts_26),
-                            fontWeight = FontWeight.Medium,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = playerDim(R.dimen.vs_10)),
+                    // 入口行 + 参数行合成**一整张卡**：中间不留分组间距，
+                    // 靠 SettingsCardPosition 首/中/尾拼出连续的圆角与细缝。
+                    SheetSettingsGroup {
+                        val entryCount = if (sheet.hasInternal) 3 else 2
+                        if (sheet.hasInternal) {
+                            SheetSettingsRow(
+                                title = stringResource(R.string.subtitle_builtin),
+                                position = SettingsCardPosition.FIRST,
+                                trailing = { EntryChevron() },
+                                onClick = { dismissThen { sheet.onSelectInternal() } },
+                            )
+                        }
+                        SheetSettingsRow(
+                            title = stringResource(R.string.subtitle_local),
+                            position = when {
+                                entryCount == 1 -> SettingsCardPosition.SINGLE
+                                !sheet.hasInternal -> SettingsCardPosition.FIRST
+                                else -> SettingsCardPosition.MIDDLE
+                            },
+                            trailing = { EntryChevron() },
+                            onClick = { dismissThen { sheet.onSelectLocal() } },
                         )
-                        SheetButton(stringResource(R.string.subtitle_size_plus), onClick = {
-                            if (exo) {
-                                val scale = (SubtitleHelper.exoSubtitleScale + 5).coerceAtMost(200)
-                                sizeText = "$scale%"
-                                SubtitleHelper.exoSubtitleScale = scale
-                            } else {
-                                val cur = (sizeText.toIntOrNull() ?: 16) + 2
-                                val next = cur.coerceAtMost(60)
-                                sizeText = next.toString()
-                                SubtitleHelper.setTextSize(next)
-                                sheet.onTextSizeChange()
-                            }
-                        }, modifier = Modifier.width(playerDim(R.dimen.vs_140)))
-                    }
-                    Spacer(Modifier.height(playerDim(R.dimen.vs_10)))
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(playerDim(R.dimen.vs_60)),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        SheetButton(
-                            stringResource(if (exo) R.string.subtitle_move_up else R.string.subtitle_style_one),
-                            onClick = {
+                        SheetSettingsRow(
+                            title = stringResource(R.string.subtitle_online),
+                            position = SettingsCardPosition.MIDDLE,
+                            trailing = { EntryChevron() },
+                            onClick = { dismissThen { sheet.onSelectRemote() } },
+                        )
+                        SheetSettingsRow(
+                            title = stringResource(R.string.subtitle_size),
+                            position = SettingsCardPosition.MIDDLE,
+                            trailing = {
+                                SheetValueStepper(
+                                    valueText = sizeText,
+                                    onMinus = {
+                                        if (exo) {
+                                            val scale = (SubtitleHelper.exoSubtitleScale - 5).coerceAtLeast(50)
+                                            sizeText = "$scale%"
+                                            SubtitleHelper.exoSubtitleScale = scale
+                                        } else {
+                                            val cur = (sizeText.toIntOrNull() ?: 16) - 2
+                                            val next = cur.coerceAtLeast(12)
+                                            sizeText = next.toString()
+                                            SubtitleHelper.setTextSize(next)
+                                            sheet.onTextSizeChange()
+                                        }
+                                    },
+                                    onPlus = {
+                                        if (exo) {
+                                            val scale = (SubtitleHelper.exoSubtitleScale + 5).coerceAtMost(200)
+                                            sizeText = "$scale%"
+                                            SubtitleHelper.exoSubtitleScale = scale
+                                        } else {
+                                            val cur = (sizeText.toIntOrNull() ?: 16) + 2
+                                            val next = cur.coerceAtMost(60)
+                                            sizeText = next.toString()
+                                            SubtitleHelper.setTextSize(next)
+                                            sheet.onTextSizeChange()
+                                        }
+                                    },
+                                )
+                            },
+                        )
+                        SheetSettingsRow(
+                            title = stringResource(
+                                if (exo) R.string.subtitle_position else R.string.subtitle_style
+                            ),
+                            position = SettingsCardPosition.MIDDLE,
+                            trailing = {
                                 if (exo) {
-                                    val position = (SubtitleHelper.exoSubtitlePosition + 0.5f).coerceAtMost(80.0f)
-                                    SubtitleHelper.exoSubtitlePosition = position
-                                    posText = if (position == 0.0f) "0" else "$position%"
+                                    SheetValueStepper(
+                                        valueText = posText,
+                                        onMinus = {
+                                            val position = (SubtitleHelper.exoSubtitlePosition - 0.5f).coerceAtLeast(-80.0f)
+                                            SubtitleHelper.exoSubtitlePosition = position
+                                            posText = if (position == 0.0f) "0" else "$position%"
+                                        },
+                                        onPlus = {
+                                            val position = (SubtitleHelper.exoSubtitlePosition + 0.5f).coerceAtMost(80.0f)
+                                            SubtitleHelper.exoSubtitlePosition = position
+                                            posText = if (position == 0.0f) "0" else "$position%"
+                                        },
+                                    )
                                 } else {
-                                    sheet.onSelectStyle(0)
-                                    dismiss()
-                                    Toast.makeText(context, context.getString(R.string.toast_subtitle_style_ok), Toast.LENGTH_SHORT).show()
+                                    // 样式二选一：白色 / 粉色，两个色块直接表达结果，比加减更直观
+                                    Row(horizontalArrangement = Arrangement.spacedBy(SubtitleStyleGap)) {
+                                        SubtitleStyleDot(color = Color.White, selected = styleIdx == 0) {
+                                            styleIdx = 0
+                                            sheet.onSelectStyle(0)
+                                            dismiss()
+                                            Toast.makeText(context, context.getString(R.string.toast_subtitle_style_ok), Toast.LENGTH_SHORT).show()
+                                        }
+                                        SubtitleStyleDot(color = SubtitlePinkDot, selected = styleIdx == 1) {
+                                            styleIdx = 1
+                                            sheet.onSelectStyle(1)
+                                            dismiss()
+                                            Toast.makeText(context, context.getString(R.string.toast_subtitle_style_ok), Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
                                 }
                             },
-                            modifier = Modifier.width(playerDim(R.dimen.vs_140)),
                         )
-                        SheetTextAction(
-                            text = stringResource(R.string.theme_reset),
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = playerDim(R.dimen.vs_10)),
-                            onClick = {
-                                sheet.onReset()
-                                sizeText = if (exo) SubtitleHelper.exoSubtitleScale.toString() + "%"
-                                else SubtitleHelper.getTextSize(context.findActivityOrNull()).toString()
-                                val position = SubtitleHelper.exoSubtitlePosition
-                                posText = if (position == 0.0f) "0" else "$position%"
-                                delayText = SubtitleHelper.timeDelay.let { if (it == 0) "0" else (it / 1000.0).toString() }
+                        SheetSettingsRow(
+                            title = stringResource(R.string.subtitle_delay_label),
+                            position = SettingsCardPosition.LAST,
+                            trailing = {
+                                SheetValueStepper(
+                                    valueText = delayText,
+                                    onMinus = {
+                                        val time = (delayText.toDoubleOrNull() ?: 0.0) - 0.5
+                                        SubtitleHelper.timeDelay = (time * 1000).toInt()
+                                        delayText = if (time == 0.0) "0" else time.toString()
+                                    },
+                                    onPlus = {
+                                        val time = (delayText.toDoubleOrNull() ?: 0.0) + 0.5
+                                        SubtitleHelper.timeDelay = (time * 1000).toInt()
+                                        delayText = if (time == 0.0) "0" else time.toString()
+                                    },
+                                )
                             },
                         )
-                        SheetButton(
-                            stringResource(if (exo) R.string.subtitle_move_down else R.string.subtitle_style_two),
-                            onClick = {
-                                if (exo) {
-                                    val position = (SubtitleHelper.exoSubtitlePosition - 0.5f).coerceAtLeast(-80.0f)
-                                    SubtitleHelper.exoSubtitlePosition = position
-                                    posText = if (position == 0.0f) "0" else "$position%"
-                                } else {
-                                    sheet.onSelectStyle(1)
-                                    dismiss()
-                                    Toast.makeText(context, context.getString(R.string.toast_subtitle_style_ok), Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            modifier = Modifier.width(playerDim(R.dimen.vs_140)),
-                        )
-                    }
-                    if (exo) {
-                        Text(
-                            text = stringResource(R.string.subtitle_position_value, posText),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = playerTextSize(R.dimen.ts_20),
-                            fontWeight = FontWeight.Medium,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = playerDim(R.dimen.vs_5)),
-                        )
-                    }
-                    Spacer(Modifier.height(playerDim(R.dimen.vs_10)))
-                    Text(
-                        text = stringResource(if (exo) R.string.subtitle_delay_exo_hint else R.string.subtitle_delay_hint),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = playerTextSize(R.dimen.ts_20),
-                        fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(playerDim(R.dimen.vs_10)))
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(playerDim(R.dimen.vs_60)),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        SheetButton(stringResource(R.string.subtitle_advance), onClick = {
-                            var time = (delayText.toDoubleOrNull() ?: 0.0) - 0.5
-                            SubtitleHelper.timeDelay = (time * 1000).toInt()
-                            delayText = if (time == 0.0) "0" else time.toString()
-                        }, modifier = Modifier.width(playerDim(R.dimen.vs_140)))
-                        Text(
-                            text = delayText,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = playerTextSize(R.dimen.ts_26),
-                            fontWeight = FontWeight.Medium,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = playerDim(R.dimen.vs_10)),
-                        )
-                        SheetButton(stringResource(R.string.subtitle_delay), onClick = {
-                            var time = (delayText.toDoubleOrNull() ?: 0.0) + 0.5
-                            SubtitleHelper.timeDelay = (time * 1000).toInt()
-                            delayText = if (time == 0.0) "0" else time.toString()
-                        }, modifier = Modifier.width(playerDim(R.dimen.vs_140)))
                     }
                 }
             }
@@ -349,38 +341,34 @@ fun SubtitleSearchSheet(sheet: SubtitleSearchSheetState, onDismiss: () -> Unit) 
                 Box(Modifier.weight(1f)) {
                     when {
                         loading -> SheetLoading(size = playerDim(R.dimen.vs_70))
-                        items.isEmpty() -> LoadStateBox(
-                            state = LoadState.Empty,
-                            emptyText = stringResource(R.string.toast_subtitle_not_found),
-                            errorText = "",
-                            retryText = "",
+                        items.isEmpty() -> SheetSearchEmpty(
+                            iconRes = R.drawable.player_ic_menu_subtitle,
+                            title = stringResource(R.string.toast_subtitle_not_found),
+                            hint = stringResource(R.string.subtitle_search_empty_hint),
                         )
-                        else -> LazyColumn(
-                            state = listState,
-                            verticalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_5)),
-                        ) {
-                            itemsIndexed(items) { _, item ->
-                                SheetButton(
-                                    text = "${item.name}(${if (item.isZip) "压缩包" else "文件"})",
-                                    onClick = {
-                                        if (item.isZip) {
-                                            mode = "zipfiles"
-                                            release = item
-                                            loading = true
-                                            viewModel.searchResultSubtitleUrls(item)
-                                        } else {
-                                            val releaseUrl = release?.url.orEmpty()
-                                            viewModel.getSubtitleUrl(item) { subtitle ->
-                                                mainHandler.post {
-                                                    if (subtitle.url != null) sheet.onLoadSubtitle(subtitle, releaseUrl)
-                                                }
+                        else -> SheetSearchResultList(count = items.size) { index, position ->
+                            val item = items[index]
+                            SheetSearchResultRow(
+                                title = item.name.orEmpty(),
+                                // 只显示标题：压缩包/文件的副标题对选择没帮助，反而占一行
+                                position = position,
+                                onClick = {
+                                    if (item.isZip) {
+                                        mode = "zipfiles"
+                                        release = item
+                                        loading = true
+                                        viewModel.searchResultSubtitleUrls(item)
+                                    } else {
+                                        val releaseUrl = release?.url.orEmpty()
+                                        viewModel.getSubtitleUrl(item) { subtitle ->
+                                            mainHandler.post {
+                                                if (subtitle.url != null) sheet.onLoadSubtitle(subtitle, releaseUrl)
                                             }
-                                            dismiss()
                                         }
-                                    },
-                                    contentPadding = playerDim(R.dimen.vs_10),
-                                )
-                            }
+                                        dismiss()
+                                    }
+                                },
+                            )
                         }
                     }
                 }
@@ -388,3 +376,33 @@ fun SubtitleSearchSheet(sheet: SubtitleSearchSheetState, onDismiss: () -> Unit) 
             }
     }
 }
+
+/** 字幕样式色块：白色 / 粉色。选中时加主题色描边。 */
+@Composable
+private fun SubtitleStyleDot(
+    color: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(SheetSmallButtonHeight)
+            .clip(CircleShape)
+            .background(color)
+            .then(
+                if (selected) {
+                    Modifier.border(SubtitleStyleSelectedBorder, MaterialTheme.colorScheme.primary, CircleShape)
+                } else {
+                    Modifier
+                }
+            )
+            .clickable(onClick = onClick),
+    )
+}
+
+/** 字幕样式的粉色取值：偏暖的浅粉，在深色视频画面上也清晰。 */
+private val SubtitlePinkDot = Color(0xFFFF9EC4)
+
+private val SubtitleStyleGap = 10.dp
+
+private val SubtitleStyleSelectedBorder = 2.dp

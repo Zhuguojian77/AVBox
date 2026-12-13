@@ -23,6 +23,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import com.zpro.avbox.R
+import com.zpro.avbox.ui.components.SettingsCardPosition
 import com.zpro.avbox.player.effect.PictureEffectUnavailableReason
 import com.zpro.avbox.player.effect.PicturePreset
 import com.zpro.avbox.player.effect.PictureProfile
@@ -48,110 +49,109 @@ internal fun PictureParams(state: PictureParamsState) {
             )
             Spacer(Modifier.height(playerDim(R.dimen.vs_15)))
         }
-        ParamsGroupHeader(R.string.player_picture_preset, R.drawable.player_ic_params_preset)
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_10)),
-            verticalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_10)),
-        ) {
-            PicturePreset.entries.forEach { preset ->
-                SheetButton(
-                    text = stringResource(preset.labelRes()),
-                    selected = state.preset == preset,
-                    onClick = { state.onPresetSelected(preset) },
-                    contentPadding = playerDim(R.dimen.vs_20),
-                    iconRes = if (preset == PicturePreset.Custom) R.drawable.ic_edit else null,
-                )
+        // 预设：卡片行 + 右侧选项胶囊
+        SheetSettingsGroup {
+            SheetSettingsRow(
+                title = stringResource(R.string.player_picture_preset),
+                position = SettingsCardPosition.FIRST,
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_8)),
+                    verticalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_8)),
+                ) {
+                    PicturePreset.entries.forEach { preset ->
+                        SheetButton(
+                            text = stringResource(preset.labelRes()),
+                            selected = state.preset == preset,
+                            onClick = { state.onPresetSelected(preset) },
+                            contentPadding = playerDim(R.dimen.vs_15),
+                            iconRes = if (preset == PicturePreset.Custom) R.drawable.ic_edit else null,
+                        )
+                    }
+                }
             }
-        }
-        Spacer(Modifier.height(playerDim(R.dimen.vs_20)))
-        ParamsGroupDivider()
-        ParamsGroupHeader(R.string.player_anime4k_title, valueText = state.anime4kTierText)
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_10)),
-        ) {
-            SheetButton(
-                text = stringResource(if (state.anime4kEnabled) R.string.common_on else R.string.common_off),
-                selected = state.anime4kEnabled,
-                onClick = { state.onAnime4kToggled(!state.anime4kEnabled) },
-                contentPadding = playerDim(R.dimen.vs_20),
-                modifier = Modifier.weight(1f),
+            // Anime4K：开关 + 去模糊
+            // 「操作」行固定是整张卡的末行，所以这里始终是 MIDDLE
+            SheetSettingsRow(
+                title = stringResource(R.string.player_anime4k_title),
+                position = SettingsCardPosition.MIDDLE,
+                trailing = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_8))) {
+                        SheetButton(
+                            text = stringResource(if (state.anime4kEnabled) R.string.common_on else R.string.common_off),
+                            selected = state.anime4kEnabled,
+                            onClick = { state.onAnime4kToggled(!state.anime4kEnabled) },
+                            contentPadding = playerDim(R.dimen.vs_15),
+                        )
+                        if (state.anime4kEnabled) {
+                            SheetButton(
+                                text = stringResource(R.string.player_anime4k_deblur),
+                                selected = state.anime4kDeblur,
+                                onClick = { state.onAnime4kDeblurToggled(!state.anime4kDeblur) },
+                                contentPadding = playerDim(R.dimen.vs_15),
+                            )
+                        }
+                    }
+                },
             )
             if (state.anime4kEnabled) {
-                SheetButton(
-                    text = stringResource(R.string.player_anime4k_deblur),
-                    selected = state.anime4kDeblur,
-                    onClick = { state.onAnime4kDeblurToggled(!state.anime4kDeblur) },
-                    contentPadding = playerDim(R.dimen.vs_20),
-                    modifier = Modifier.weight(1f),
-                )
+                var sharpen by remember(state) { mutableStateOf(state.anime4kSharpen) }
+                PictureSlider(R.string.player_anime4k_sharpen, sharpen, 0f..1f, "%.2f") {
+                    sharpen = it
+                    state.onAnime4kSharpenChanged(it)
+                }
             }
-        }
-        if (state.anime4kEnabled) {
-            var sharpen by remember(state) { mutableStateOf(state.anime4kSharpen) }
-            PictureSlider(R.string.player_anime4k_sharpen, sharpen, 0f..1f, "%.2f") {
-                sharpen = it
-                state.onAnime4kSharpenChanged(it)
+            if (state.anime4kUnavailable) {
+                SheetSettingsRow(
+                    title = stringResource(R.string.player_anime4k_unavailable),
+                    position = SettingsCardPosition.MIDDLE,
+                ) {}
             }
-        }
-        if (state.anime4kUnavailable) {
-            Spacer(Modifier.height(playerDim(R.dimen.vs_15)))
-            Text(
-                text = stringResource(R.string.player_anime4k_unavailable),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = playerTextSize(R.dimen.ts_18),
-                fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        Spacer(Modifier.height(playerDim(R.dimen.vs_20)))
-        ParamsGroupDivider()
-        if (state.preset.adjustable) {
-            PictureSlider(
-                R.string.player_picture_saturation,
-                tuning.saturation,
-                PictureProfile.MIN_SATURATION..PictureProfile.MAX_SATURATION,
-                "%.2f",
-            ) {
-                tuning = tuning.copy(saturation = it)
-                state.onTuningChanged(tuning)
-            }
-            PictureSlider(
-                R.string.player_picture_contrast,
-                tuning.contrast,
-                PictureProfile.MIN_CONTRAST..PictureProfile.MAX_CONTRAST,
-                "%.2f",
-            ) {
-                tuning = tuning.copy(contrast = it)
-                state.onTuningChanged(tuning)
-            }
-            PictureSlider(
-                R.string.player_picture_brightness,
-                tuning.brightness,
-                PictureProfile.MIN_BRIGHTNESS..PictureProfile.MAX_BRIGHTNESS,
-                "%+.3f",
-            ) {
-                tuning = tuning.copy(brightness = it)
-                state.onTuningChanged(tuning)
-            }
-            PictureSlider(
-                R.string.player_picture_gamma,
-                tuning.gamma,
-                PictureProfile.MIN_GAMMA..PictureProfile.MAX_GAMMA,
-                "%.2f",
-            ) {
-                tuning = tuning.copy(gamma = it)
-                state.onTuningChanged(tuning)
-            }
-            PictureSlider(
-                R.string.player_picture_hue,
-                tuning.hue,
-                PictureProfile.MIN_HUE..PictureProfile.MAX_HUE,
-                "%+.0f",
-            ) {
-                tuning = tuning.copy(hue = it)
-                state.onTuningChanged(tuning)
+            if (state.preset.adjustable) {
+                PictureSlider(
+                    R.string.player_picture_saturation,
+                    tuning.saturation,
+                    PictureProfile.MIN_SATURATION..PictureProfile.MAX_SATURATION,
+                    "%.2f",
+                ) {
+                    tuning = tuning.copy(saturation = it)
+                    state.onTuningChanged(tuning)
+                }
+                PictureSlider(
+                    R.string.player_picture_contrast,
+                    tuning.contrast,
+                    PictureProfile.MIN_CONTRAST..PictureProfile.MAX_CONTRAST,
+                    "%.2f",
+                ) {
+                    tuning = tuning.copy(contrast = it)
+                    state.onTuningChanged(tuning)
+                }
+                PictureSlider(
+                    R.string.player_picture_brightness,
+                    tuning.brightness,
+                    PictureProfile.MIN_BRIGHTNESS..PictureProfile.MAX_BRIGHTNESS,
+                    "%+.3f",
+                ) {
+                    tuning = tuning.copy(brightness = it)
+                    state.onTuningChanged(tuning)
+                }
+                PictureSlider(
+                    R.string.player_picture_gamma,
+                    tuning.gamma,
+                    PictureProfile.MIN_GAMMA..PictureProfile.MAX_GAMMA,
+                    "%.2f",
+                ) {
+                    tuning = tuning.copy(gamma = it)
+                    state.onTuningChanged(tuning)
+                }
+                PictureSlider(
+                    R.string.player_picture_hue,
+                    tuning.hue,
+                    PictureProfile.MIN_HUE..PictureProfile.MAX_HUE,
+                    "%+.0f",
+                ) {
+                    tuning = tuning.copy(hue = it)
+                    state.onTuningChanged(tuning)
             }
             PictureSlider(
                 R.string.player_picture_temperature,
@@ -180,18 +180,21 @@ internal fun PictureParams(state: PictureParamsState) {
                 tuning = tuning.copy(shadowLift = it)
                 state.onTuningChanged(tuning)
             }
-            ParamsGroupDivider()
-        }
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_10)),
-        ) {
-            HoldCompareButton(state, Modifier.weight(1f))
-            SheetActionButton(
-                text = stringResource(R.string.player_picture_reset),
-                onClick = state.onReset,
-                iconRes = R.drawable.player_ic_params_reset,
-                modifier = Modifier.weight(1f),
+            }
+            // 「操作」行并入同一张卡的最后一行（不单独成组），
+            // 这样它跟在参数行下方、共享卡片圆角与 2dp 细缝，而不是另起一块。
+            SheetSettingsRow(
+                title = stringResource(R.string.player_picture_actions),
+                position = SettingsCardPosition.LAST,
+                trailing = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_8))) {
+                        HoldCompareButton(state)
+                        SheetActionButton(
+                            text = stringResource(R.string.player_picture_reset),
+                            onClick = state.onReset,
+                        )
+                    }
+                },
             )
         }
     }
@@ -203,16 +206,30 @@ private fun PictureSlider(
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     format: String,
+    position: SettingsCardPosition = SettingsCardPosition.MIDDLE,
     onValueChange: (Float) -> Unit,
 ) {
-    ParamsGroupHeader(labelRes, valueText = String.format(Locale.US, format, value))
-    Slider(
-        value = value,
-        onValueChange = onValueChange,
-        valueRange = range,
-        modifier = Modifier.fillMaxWidth(),
-    )
-    Spacer(Modifier.height(playerDim(R.dimen.vs_15)))
+    // 左右布局：标题在左、当前值在右（字号/字重与小按钮统一），滑条独占下一行
+    SheetSettingsRow(
+        title = stringResource(labelRes),
+        position = position,
+        trailing = {
+            Text(
+                text = String.format(Locale.US, format, value),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = SheetSmallButtonTextSize,
+                fontWeight = SheetSmallButtonFontWeight,
+                maxLines = 1,
+            )
+        },
+    ) {
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = range,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }
 
 @Composable
@@ -226,7 +243,6 @@ private fun HoldCompareButton(state: PictureParamsState, modifier: Modifier = Mo
             pressed = it
             state.onCompareChanged(it)
         },
-        iconRes = R.drawable.player_ic_params_compare,
         modifier = modifier,
     )
 }

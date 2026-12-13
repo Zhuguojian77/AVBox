@@ -1,7 +1,6 @@
 package com.zpro.avbox.ui.player
 
 import android.widget.Toast
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,9 +8,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -27,8 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.zpro.avbox.R
-import com.zpro.avbox.ui.components.LoadState
-import com.zpro.avbox.ui.components.LoadStateBox
+import com.zpro.avbox.ui.components.SettingsCardPosition
 import com.zpro.avbox.api.DanmakuApi
 import com.zpro.avbox.bean.DanmuSearchResult
 import com.zpro.avbox.player.state.DanmuSearchSheetState
@@ -63,106 +58,127 @@ fun DanmuSettingSheet(sheet: DanmuSettingSheetState, onDismiss: () -> Unit) {
         cancelEnabled = true,
     ) {
         val dismissThen = LocalPlayerSheetDismissThen.current
-        SheetPanel() {
+        SheetPanel(scrollable = true) {
             val postSettings: (Boolean) -> Unit = { forColor ->
                 sheet.onSettingsApplied(forColor)
             }
-
-            SheetLabelRow(stringResource(R.string.danmu_online)) {
-                SheetButton(
-                    text = stringResource(R.string.common_search),
-                    onClick = {
-                        dismissThen { sheet.onOpenSearch() }
+            // 整块设置卡片：行间 2dp 细缝、首尾各自圆角，与设置页完全同构
+            SheetSettingsGroup {
+                SheetSettingsRow(
+                    title = stringResource(R.string.danmu_online_search),
+                    position = SettingsCardPosition.FIRST,
+                    trailing = { EntryChevron() },
+                    onClick = { dismissThen { sheet.onOpenSearch() } },
+                )
+                SheetSettingsRow(
+                    title = stringResource(R.string.danmu_color),
+                    position = SettingsCardPosition.MIDDLE,
+                    trailing = {
+                        SheetChipRow(
+                            listOf(
+                                stringResource(R.string.common_default),
+                                stringResource(R.string.danmu_color_random),
+                            ),
+                            colorIdx,
+                            onSelect = { idx ->
+                                colorIdx = idx
+                                DanmuSettingsState.randomColor = idx == 1
+                                postSettings(true)
+                            },
+                        )
                     },
-                    modifier = Modifier.weight(1f),
+                )
+                SheetSettingsRow(
+                    title = stringResource(R.string.danmu_speed),
+                    position = SettingsCardPosition.MIDDLE,
+                    trailing = {
+                        SheetChipRow(
+                            listOf(
+                                stringResource(R.string.danmu_speed_very_slow),
+                                stringResource(R.string.danmu_speed_slow),
+                                stringResource(R.string.danmu_speed_normal),
+                                stringResource(R.string.danmu_speed_fast),
+                            ),
+                            speedIdx,
+                            onSelect = { idx ->
+                                speedIdx = idx
+                                DanmuSettingsState.speed = DANMU_SPEEDS[idx]
+                                postSettings(false)
+                            },
+                        )
+                    },
+                )
+                SheetSettingsRow(
+                    title = stringResource(R.string.danmu_size),
+                    position = SettingsCardPosition.MIDDLE,
+                    trailing = {
+                        SheetValueStepper(
+                            valueText = stringResource(R.string.danmu_size_value, size),
+                            onMinus = {
+                                if (size > 6) {
+                                    size--
+                                    DanmuSettingsState.sizeScale = size / 10f
+                                    postSettings(false)
+                                }
+                            },
+                            onPlus = {
+                                if (size < 20) {
+                                    size++
+                                    DanmuSettingsState.sizeScale = size / 10f
+                                    postSettings(false)
+                                }
+                            },
+                        )
+                    },
+                )
+                SheetSettingsRow(
+                    title = stringResource(R.string.danmu_lines),
+                    position = SettingsCardPosition.MIDDLE,
+                    trailing = {
+                        SheetValueStepper(
+                            valueText = stringResource(R.string.danmu_lines_value, line),
+                            onMinus = {
+                                if (line > 1) {
+                                    line--
+                                    DanmuSettingsState.maxLine = line
+                                    postSettings(false)
+                                }
+                            },
+                            onPlus = {
+                                if (line < 15) {
+                                    line++
+                                    DanmuSettingsState.maxLine = line
+                                    postSettings(false)
+                                }
+                            },
+                        )
+                    },
+                )
+                SheetSettingsRow(
+                    title = stringResource(R.string.danmu_alpha),
+                    position = SettingsCardPosition.LAST,
+                    trailing = {
+                        SheetValueStepper(
+                            valueText = "$alpha%",
+                            onMinus = {
+                                if (alpha > 10) {
+                                    alpha -= 10
+                                    DanmuSettingsState.alpha = alpha / 100f
+                                    postSettings(false)
+                                }
+                            },
+                            onPlus = {
+                                if (alpha < 100) {
+                                    alpha += 10
+                                    DanmuSettingsState.alpha = alpha / 100f
+                                    postSettings(false)
+                                }
+                            },
+                        )
+                    },
                 )
             }
-                SheetLabelRow(stringResource(R.string.danmu_color)) {
-                    SheetChipRow(
-                        listOf(
-                            stringResource(R.string.common_default),
-                            stringResource(R.string.danmu_color_random),
-                        ),
-                        colorIdx,
-                        onSelect = { idx ->
-                        colorIdx = idx
-                        DanmuSettingsState.randomColor = idx == 1
-                        postSettings(true)
-                    })
-                }
-                SheetLabelRow(stringResource(R.string.danmu_speed)) {
-                    SheetChipRow(
-                        listOf(
-                            stringResource(R.string.danmu_speed_very_slow),
-                            stringResource(R.string.danmu_speed_slow),
-                            stringResource(R.string.danmu_speed_normal),
-                            stringResource(R.string.danmu_speed_fast),
-                        ),
-                        speedIdx,
-                        onSelect = { idx ->
-                        speedIdx = idx
-                        DanmuSettingsState.speed = DANMU_SPEEDS[idx]
-                        postSettings(false)
-                    })
-                }
-                SheetLabelRow(stringResource(R.string.danmu_size)) {
-                    SheetStepper(
-                        stringResource(R.string.danmu_size_value, size),
-                        onMinus = {
-                            if (size > 6) {
-                                size--
-                                DanmuSettingsState.sizeScale = size / 10f
-                                postSettings(false)
-                            }
-                        },
-                        onPlus = {
-                            if (size < 20) {
-                                size++
-                                DanmuSettingsState.sizeScale = size / 10f
-                                postSettings(false)
-                            }
-                        },
-                    )
-                }
-                SheetLabelRow(stringResource(R.string.danmu_lines)) {
-                    SheetStepper(
-                        stringResource(R.string.danmu_lines_value, line),
-                        onMinus = {
-                            if (line > 1) {
-                                line--
-                                DanmuSettingsState.maxLine = line
-                                postSettings(false)
-                            }
-                        },
-                        onPlus = {
-                            if (line < 15) {
-                                line++
-                                DanmuSettingsState.maxLine = line
-                                postSettings(false)
-                            }
-                        },
-                    )
-                }
-                SheetLabelRow(stringResource(R.string.danmu_alpha)) {
-                    SheetStepper(
-                        "$alpha%",
-                        onMinus = {
-                            if (alpha > 10) {
-                                alpha -= 10
-                                DanmuSettingsState.alpha = alpha / 100f
-                                postSettings(false)
-                            }
-                        },
-                        onPlus = {
-                            if (alpha < 100) {
-                                alpha += 10
-                                DanmuSettingsState.alpha = alpha / 100f
-                                postSettings(false)
-                            }
-                        },
-                    )
-                }
-                Spacer(Modifier.height(playerDim(R.dimen.vs_24)))
+            Spacer(Modifier.height(playerDim(R.dimen.vs_24)))
         }
     }
 }
@@ -220,15 +236,18 @@ fun DanmuSearchSheet(sheet: DanmuSearchSheetState, onDismiss: () -> Unit) {
                 Box(Modifier.weight(1f)) {
                     when {
                         loading -> SheetLoading(size = playerDim(R.dimen.vs_70))
-                        results.isEmpty() -> LoadStateBox(
-                            state = LoadState.Empty,
-                            emptyText = stringResource(R.string.toast_danmu_not_found),
-                            errorText = "",
-                            retryText = "",
+                        results.isEmpty() -> SheetSearchEmpty(
+                            iconRes = R.drawable.player_ic_menu_danmu,
+                            title = stringResource(R.string.toast_danmu_not_found),
+                            hint = stringResource(R.string.danmu_search_empty_hint),
                         )
-                        else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_5))) {
-                            itemsIndexed(results) { _, item ->
-                                SheetButton(text = item.name, onClick = {
+                        else -> SheetSearchResultList(count = results.size) { index, position ->
+                            val item = results[index]
+                            SheetSearchResultRow(
+                                title = item.name,
+                                position = position,
+                                onClick = {
+                                    if (loading) return@SheetSearchResultRow
                                     loading = true
                                     scope.launch {
                                         val danmu = try {
@@ -241,8 +260,8 @@ fun DanmuSearchSheet(sheet: DanmuSearchSheetState, onDismiss: () -> Unit) {
                                         dismiss()
                                         sheet.onLoad(danmu)
                                     }
-                                }, contentPadding = playerDim(R.dimen.vs_10))
-                            }
+                                },
+                            )
                         }
                     }
                 }

@@ -12,6 +12,7 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
@@ -29,6 +30,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
@@ -74,6 +77,8 @@ import com.zpro.avbox.ui.components.LocalDialogBackdropHostView
 import com.zpro.avbox.ui.components.LocalTopBarGlassPauseRecording
 import com.zpro.avbox.ui.components.LocalSheetDismissThen
 import com.zpro.avbox.ui.components.LocalSheetHost
+import com.zpro.avbox.ui.components.PressMorphButtonShapes
+import com.zpro.avbox.ui.components.pressScale
 import com.zpro.avbox.ui.components.SheetHost
 import com.zpro.avbox.ui.components.SheetHostState
 import com.zpro.avbox.ui.currentWindowWidthClass
@@ -117,8 +122,17 @@ private fun BootErrorDialog(msg: String) {
         title = { Text(stringResource(R.string.config_load_failed)) },
         text = { Text(msg) },
         confirmButton = {
+            // 与缺省页的重试按钮同款（有底色的胶囊），别用裸 TextButton：
+            // 断网首屏就停在这，用户看到的第一个按钮必须是可点的主按钮。
             val dismissThen = LocalSheetDismissThen.current
-            TextButton(onClick = { dismissThen { AppBootstrap.retry() } }) {
+            val interactionSource = remember { MutableInteractionSource() }
+            Button(
+                onClick = { dismissThen { AppBootstrap.retry() } },
+                modifier = Modifier.pressScale(interactionSource),
+                shapes = PressMorphButtonShapes,
+                colors = ButtonDefaults.filledTonalButtonColors(),
+                interactionSource = interactionSource,
+            ) {
                 Text(stringResource(R.string.common_retry))
             }
         },
@@ -199,8 +213,15 @@ private fun MainContent() {
     val pauseGlassRecording: () -> Boolean = remember(pagerState, sheetHost) {
         { pagerState.isScrollInProgress || sheetHost.request != null }
     }
-    val pauseTopBarRecording: () -> Boolean = remember(pagerState) {
-        { pagerState.isScrollInProgress }
+    // 顶栏衬底只让**当前可见页**计算：`beyondViewportPageCount = 3` ⇒ 4 个 tab 全部常驻，
+    // 每个衬底有 N 层离屏模糊。若不加这条，切页时 4 个页面会一起重算（N×4 次/帧）。
+    // 判据在 pager 内逐页下发（见下方 `LocalTopBarGlassPauseRecording provides`），
+    // 这里只保留"是否正在切页"这一个全局信号。
+    val pageSwitchInFlight: () -> Boolean = remember(pagerState) {
+        {
+            pagerState.isScrollInProgress ||
+                pagerState.currentPage != pagerState.settledPage
+        }
     }
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
@@ -246,7 +267,9 @@ private fun MainContent() {
         LocalSheetHost provides sheetHost,
         LocalDialogBackdrop provides dialogBackdrop,
         LocalDialogBackdropHostView provides LocalView.current,
-        LocalTopBarGlassPauseRecording provides pauseTopBarRecording,
+        // ⚠️ 这里**不再**统一提供暂停判据：topBar 衬底的冻结是「逐页」的
+        //（见 HorizontalPager 内每页各自的 provides）。写在这层会被所有页面共用，
+        // 等于又退回"4 页一起重算"。
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Scaffold(
@@ -319,7 +342,21 @@ private fun MainContent() {
                                 Lifecycle.State.STARTED
                             }
                         )
-                        CompositionLocalProvider(LocalLifecycleOwner provides pageLifecycleOwner) {
+                        // ⚠️ 逐页下发冻结判据：只有**当前可见页**才允许重算衬底。
+                        // 4 个 tab 常驻组合树，若共用全局判据，切页时 4 个页面会一起重算
+                        // （每页 N 层离屏模糊 ⇒ N×4 次/帧，首页↔记录页卡顿的根因）。
+                        // 非可见页冻结 = 停在它最后一次的画面，不参与任何绘制计算。
+                        val pageFrozen: () -> Boolean = remember(page, pageSwitchInFlight) {
+                            {
+                                pageSwitchInFlight() ||
+                                    page != pagerState.settledPage ||
+                                    page != pagerState.currentPage
+                            }
+                        }
+                        CompositionLocalProvider(
+                            LocalLifecycleOwner provides pageLifecycleOwner,
+                            LocalTopBarGlassPauseRecording provides pageFrozen,
+                        ) {
                             when (AppTab.entries[page]) {
                                 AppTab.HOME -> HomePage(homeViewModel, pageContentPadding)
                                 AppTab.RECORDS -> RecordsPage(contentPadding = pageContentPadding)

@@ -73,6 +73,8 @@ class DetailLoader(
         }
     }
 
+    private val emptyStreak = ConcurrentHashMap<String, Int>()
+
     private suspend fun detailFromSpider(sourceBean: SourceBean, id: String, fallback: Boolean, requestToken: Int?) {
         withContext(Dispatchers.IO) {
             val json = BoundedCall.call(Callable<String> {
@@ -89,6 +91,24 @@ class DetailLoader(
             val body = json.orEmpty()
             AppLog.i("echo-detail-body key=" + sourceBean.key + " id=" + id + " len=" + body.length
                     + " fallback=" + fallback + " head=" + body.take(200).replace('\n', ' '))
+            // 空响应 = 这个爬虫实例很可能在断网期间 init 失败后被缓存了（详见 JarLoader.invalidateSpider），
+            // 丢掉它，下次请求会重建并重新 init —— 否则会一直空到重启 App。
+            //
+            // 但「这部剧下架」也是空响应，不能一次空就重建（重建要重新 init，代价不小）。
+            // 判据 = 同一部片**连续**两次空才认定实例坏了：换一部片（含搜索换源）就重置计数，
+            // 这样下架的单部片最多白重建一次，而真坏了实例能在第二次重试时自愈。
+            val probeKey = sourceBean.key.orEmpty() + "|" + id
+            if (body.isEmpty()) {
+                val streak = (emptyStreak[probeKey] ?: 0) + 1
+                if (streak >= 2) {
+                    emptyStreak.remove(probeKey)
+                    ApiConfig.get().invalidateSpider(sourceBean)
+                } else {
+                    emptyStreak[probeKey] = streak
+                }
+            } else {
+                emptyStreak.remove(probeKey)
+            }
             resultParser.json(detailResult, json, sourceBean.key, "", requestToken)
         }
     }

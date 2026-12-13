@@ -49,9 +49,22 @@ class JarLoader {
 
     private val clearGeneration: AtomicLong = AtomicLong(0)
 
+    /**
+     * 主 jar 的缓存文件绝对路径（最近一次 `load(cache)` 的入参）。
+     *
+     * ⚠️ `clear()` 会把 `loaders` / `spiders` 一起清空，而重新装载主 jar 只发生在
+     * `AppBootstrap.awaitLoadJar()`。断网时那一步也失败 ⇒ loader 一直为空、爬虫永久失效
+     * （`detailContent` 恒为空串、无异常）。记住这个路径就能在 [getSpider] 里按需自愈。
+     */
+    @Volatile
+    private var mainJarFile: String? = null
+
     fun load(cache: String): Boolean {
         val success = load(MAIN_KEY, File(cache))
-        if (success) recent = MAIN_KEY
+        if (success) {
+            mainJarFile = cache
+            recent = MAIN_KEY
+        }
         return success
     }
 
@@ -226,7 +239,7 @@ class JarLoader {
             if (cachedAgain != null) return cachedAgain
             try {
                 if (MAIN_KEY != jaKey) parseJar(jaKey, spiderJar)
-                val loader = loaders[jaKey]
+                val loader = loaders[jaKey] ?: ensureMainJarLoaded(jaKey)
                 if (loader == null) return SpiderNull()
                 val spider = loader.loadClass("com.github.catvod.spider." + className(spiderApi)).newInstance() as Spider
                 spider.siteKey = spiderKey
@@ -244,6 +257,51 @@ class JarLoader {
                 return SpiderNull()
             }
         }
+    }
+
+    /**
+     * 主 jar 的 loader 丢了就按需补装一次（自愈）。
+     *
+     * ## 为什么需要
+     * 断网导致配置加载失败时，`ApiConfig.resetConfigData()` → `clearSpiderCache()` → `clear()`
+     * 会把 `loaders` / `spiders` 全清掉；而重新装载主 jar **只**发生在
+     * `AppBootstrap.awaitLoadJar()`，那一步在断网时同样失败 ⇒ loader 永久为空。
+     * 此后每次 `getSpider()` 都返回 `SpiderNull`，它的 `detailContent()` 是空实现，
+     * 表现为**拉详情恒为空串、无异常、也没有超时日志**，重试/重进页面全都无效，只能重启 App。
+     *
+     * 这里用 [mainJarFile]（上一次成功装载的缓存文件）就地补装，让任何入口都能自愈。
+     * `mainJarFile` 在 `clear()` 里**故意保留** —— 它只是个磁盘路径，与运行时实例无关。
+     */
+    private fun ensureMainJarLoaded(jaKey: String): DexClassLoader? {
+        if (jaKey != MAIN_KEY) return null
+        val path = mainJarFile ?: return null
+        val file = File(path)
+        if (!exists(file)) return null
+        AppLog.i("echo--jar-load recover: main jar missing, reloading " + path)
+        return if (load(MAIN_KEY, file)) loaders[MAIN_KEY] else null
+    }
+
+    /**
+     * 丢弃某个站点的爬虫实例（保留 jar loader），下次 [getSpider] 会重新 new + init。
+     *
+     * ## 为什么需要
+     * 爬虫的 `init()` 通常要做站点探测 / 取 token / 解析域名。断网时这些请求失败，
+     * 但 [getSpider] 仍然会把**初始化失败的实例**写进 `spiders` 缓存并长期复用 ⇒
+     * 之后每次 `detailContent()` 都返回空串（**不重新 init**），
+     * 表现为「断一次网后，详情页永远暂无片源，重试和重进页面都无效，只能重启 App」。
+     * `loaders` 本身是好的（jar 已装载），坏的只是实例，所以这里只摘实例、不动 loader。
+     *
+     * 调用点 = `DetailLoader` 拿到空响应时；下一次同一站点的请求会得到全新实例。
+     */
+    fun invalidateSpider(key: String?, jar: String?) {
+        val spiderKey = key ?: return
+        val spiderJar = jar ?: ""
+        val jaKey = if (TextUtils.isEmpty(spiderJar)) MAIN_KEY else jarKey(spiderJar)
+        val spKey = jaKey + spiderKey
+        val stale = spiders.remove(spKey) ?: return
+        AppLog.i("echo--spider-invalidate key=" + spKey)
+        // 交还生命周期：可能此刻还有并发调用在用它，Reaper 会等在手调用退出后再销毁。
+        SpiderReaper.retire(stale)
     }
 
     fun searchDanmuUi(name: String, episode: String, longClick: Boolean) {

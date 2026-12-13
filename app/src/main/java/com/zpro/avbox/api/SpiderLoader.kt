@@ -485,6 +485,15 @@ class SpiderLoader {
         jarLoader.clear()
     }
 
+    /** 丢弃某站点的爬虫实例（保留 jar），让下次调用重新 init。见 `JarLoader.invalidateSpider`。 */
+    fun invalidateSpider(sourceBean: SourceBean) {
+        val api = sourceBean.api ?: ""
+        // js / py 源的实例由各自 loader 持有且本就按需重建，这里只处理 jar 源。
+        if (api.endsWith(".js") || api.contains(".js?")) return
+        if (api.contains(".py")) return
+        jarLoader.invalidateSpider(sourceBean.key, sourceBean.jar)
+    }
+
     fun clearLoader() {
         invalidateJarLoads()
         val startedAt = System.currentTimeMillis()

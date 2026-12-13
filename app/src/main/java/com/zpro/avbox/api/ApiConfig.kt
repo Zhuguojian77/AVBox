@@ -753,6 +753,16 @@ class ApiConfig private constructor() {
         return spiderLoader.getCSP(sourceBean)
     }
 
+    /**
+     * 丢弃该站点的爬虫实例，下次 [getCSP] 会重新创建并 `init()`。
+     *
+     * 用于「爬虫返回空响应」的场景：断网时 `init()` 内的探测/取 token 失败，
+     * 失败的实例却被缓存并长期复用，导致之后一直返回空（详见 `JarLoader.invalidateSpider`）。
+     */
+    fun invalidateSpider(sourceBean: SourceBean) {
+        spiderLoader.invalidateSpider(sourceBean)
+    }
+
     fun warmSearchSpiders() {
         warmQueue.warmSearchSpiders(ArrayList(sourceBeanList.values), homeSourceBean())
     }

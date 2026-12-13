@@ -717,8 +717,17 @@ class DanmakuApi {
         }
 
         private fun errorMessage(th: Throwable?): String {
-            val message = if (th == null) "" else th.message
-            return if (TextUtils.isEmpty(message)) str(R.string.danmu_search_failed) else message ?: ""
+            val message = if (th == null) "" else th.message ?: ""
+            // 上游返回 HTML 错误页（502/503 被 CDN 网关接管）时，JSON 解析会抛
+            // "Value <!DOCTYPE ... cannot be converted to JSONObject"。
+            // 这种内部异常串直接丢给用户既看不懂也误导，统一转成可读的失败提示。
+            if (message.contains("<!DOCTYPE", ignoreCase = true) ||
+                message.contains("not be converted to JSONObject", ignoreCase = true) ||
+                message.contains("Bad Gateway", ignoreCase = true)
+            ) {
+                return str(R.string.danmu_search_failed)
+            }
+            return if (TextUtils.isEmpty(message)) str(R.string.danmu_search_failed) else message
         }
 
         private fun escapeXml(text: String?): String {

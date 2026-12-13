@@ -276,4 +276,97 @@ class BootGuardTest {
         assertTrue(BootGuard.looksSourceRelated(empty))
         assertTrue(BootGuard.looksSourceRelated(null))
     }
+
+    @Test
+    fun okioAssertionIsRecoverable() {
+        // 真机栈顶（2026-12，下载 jar 代理资源时反复重启）
+        val crash = AssertionError().apply {
+            stackTrace = arrayOf(
+                frame("okio.AsyncTimeout", "setTimeoutAt\$okio"),
+                frame("okio.AsyncTimeout\$Companion", "insertIntoQueue"),
+                frame("okio.AsyncTimeout", "enter"),
+                frame("okio.internal.DefaultSocket\$SocketSource", "read"),
+                frame("okhttp3.internal.http1.Http1ExchangeCodec\$FixedLengthSource", "close"),
+                frame("com.github.catvod.spider.merge.pg", "zH"),
+                frame("java.lang.Thread", "run"),
+            )
+        }
+        assertTrue(BootGuard.isRecoverableVendorFailure(crash))
+    }
+
+    @Test
+    fun okioAssertionInCauseChainIsRecoverable() {
+        val inner = AssertionError().apply {
+            stackTrace = arrayOf(frame("okio.AsyncTimeout", "setTimeoutAt\$okio"))
+        }
+        val outer = RuntimeException("wrapped", inner).apply {
+            stackTrace = arrayOf(frame("com.github.catvod.spider.merge.dy", "run"))
+        }
+        assertTrue(BootGuard.isRecoverableVendorFailure(outer))
+    }
+
+    @Test
+    fun okioFollowUpFailuresAreRecoverable() {
+        // ① 之后 state 停在 IN_QUEUE，同一连接被复用会继续抛这两条 —— 只接 ① 挡不住崩溃循环
+        val unbalanced = IllegalStateException("Unbalanced enter/exit").apply {
+            stackTrace = arrayOf(
+                frame("okio.AsyncTimeout", "enter"),
+                frame("okio.internal.DefaultSocket\$SocketSource", "read"),
+                frame("java.lang.Thread", "run"),
+            )
+        }
+        assertTrue(BootGuard.isRecoverableVendorFailure(unbalanced))
+        val failedRequirement = IllegalArgumentException("Failed requirement.").apply {
+            stackTrace = arrayOf(
+                frame("okio.PriorityQueue", "remove"),
+                frame("okio.AsyncTimeout", "exit"),
+                frame("okio.internal.DefaultSocket\$SocketSource", "read"),
+            )
+        }
+        assertTrue(BootGuard.isRecoverableVendorFailure(failedRequirement))
+    }
+
+    @Test
+    fun nonInvariantThrowablesAreNotReclaimed() {
+        // SocketTimeoutException 是正常业务信号（readTimeout 生效），不能被当成"内部不变量被破坏"
+        val timeout = java.net.SocketTimeoutException("timeout").apply {
+            stackTrace = arrayOf(frame("okio.SocketAsyncTimeout", "newTimeoutException"))
+        }
+        assertFalse(BootGuard.isRecoverableVendorFailure(timeout))
+        // okio 抛出的其他 ISE（文案不在已知形态里）也不接
+        val otherIse = IllegalStateException("something else").apply {
+            stackTrace = arrayOf(frame("okio.AsyncTimeout", "enter"))
+        }
+        assertFalse(BootGuard.isRecoverableVendorFailure(otherIse))
+    }
+
+    @Test
+    fun okioFramesNotAtThrowSiteAreNotReclaimed() {
+        // 宿主用自己的文案抛 ISE/IAE、栈中段碰巧经过 okio：栈顶不是 okio ⇒ 不接
+        val hostIse = IllegalStateException("Unbalanced enter/exit").apply {
+            stackTrace = arrayOf(
+                frame("com.zpro.avbox.offline.OfflineProgressiveDownloader", "write"),
+                frame("okio.RealBufferedSource", "read"),
+                frame("java.lang.Thread", "run"),
+            )
+        }
+        assertFalse(BootGuard.isRecoverableVendorFailure(hostIse))
+    }
+
+    @Test
+    fun hostAssertionWithoutOkioTopFrameIsNotReclaimed() {
+        // 业务代码里的 assert(...) 失败（栈顶在宿主帧）必须照旧崩掉留现场
+        val crash = AssertionError().apply {
+            stackTrace = arrayOf(
+                frame("com.zpro.avbox.offline.OfflineSegmentedDownloader", "downloadRange"),
+                frame("java.lang.Thread", "run"),
+            )
+        }
+        assertFalse(BootGuard.isRecoverableVendorFailure(crash))
+    }
+
+    @Test
+    fun nullThrowableIsNotReclaimed() {
+        assertFalse(BootGuard.isRecoverableVendorFailure(null))
+    }
 }

@@ -46,16 +46,114 @@ object BootGuard {
 
     private const val MAX_THROWABLE_CHAIN = 32
 
+    /** okio 内部不变量断言所在的类前缀（见 [isRecoverableVendorFailure]）。 */
+    private const val OKIO_FRAME_PREFIX = "okio."
+
+    /** okio `AsyncTimeout.enter()` 在 state 已非 IDLE 时抛的固定文案。 */
+    private const val OKIO_UNBALANCED_ENTER_EXIT = "Unbalanced enter/exit"
+
+    /** okio `PriorityQueue.remove()` 在 index == -1 时抛的固定文案。 */
+    private const val OKIO_FAILED_REQUIREMENT = "Failed requirement."
+
     @JvmStatic
     fun install() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            if (isRecoverableVendorFailure(throwable) && !isMainThread(thread)) {
+                // 不写崩溃标记：这不是「装载坏源」导致的崩溃，写标记会让下次启动误禁源。
+                // 只结束当前线程（那一笔 IO 随之失败，由下载/代理侧按失败处理）。
+                AppLog.i("echo-offline: reclaimed vendor failure thread=" + thread.name
+                        + " err=" + throwable.javaClass.name + ":" + throwable.message)
+                return@setDefaultUncaughtExceptionHandler
+            }
             if (looksSourceRelatedSafely(throwable)) {
                 writeCrashMarker()
             } else {
                 AppLog.i("echo-boot-guard: crash unrelated to source, marker skipped")
             }
             if (previous != null) previous.uncaughtException(thread, throwable)
+        }
+    }
+
+    /**
+     * 是否是「第三方网络栈的内部不变量被破坏」——这类异常不该杀进程。
+     *
+     * ## 为什么需要
+     *
+     * 2026-12 真机日志：下载爬虫 jar 代理的资源时，进程以
+     * `FATAL EXCEPTION: online-video-pump` / `NanoHttpd Request Processor` 反复重启，
+     * 栈顶恒为 `okio.AsyncTimeout.setTimeoutAt$okio` → `AssertionError`（无 message）。
+     *
+     * 成因在 okio 自身：[okio.Timeout] 的 `timeoutNanos` / `hasDeadline` **不是 volatile**，
+     * 而 `AsyncTimeout.enter()` 在**锁外**读一次做「无超时则直接返回」的早退判断、
+     * 进锁后在 `insertIntoQueue` 里**再读一次**写 `timeoutAt`；两次读之间只要有另一个线程
+     * （典型：jar 自起的代理里，下载线程在读响应体、它自己的 `Response.close()` 同时
+     * 对同一条流做 `discard()`）把超时清掉，第二次读就是 0/false ⇒ 落到
+     * `new AssertionError()` 那一支。okio / okhttp 都未修复，而 jar 是预编译 dex，
+     * 宿主无法从根上改。
+     *
+     * ## 判定覆盖三种形态（只认 okio 抛的）
+     *
+     * 1. `AssertionError`（无 message）—— 上面那条；
+     * 2. `IllegalStateException("Unbalanced enter/exit")` —— ①②之后 `state` 停在
+     *    `STATE_IN_QUEUE`，同一连接被复用时下一次 `enter()` 必然命中；
+     * 3. `IllegalArgumentException("Failed requirement.")` —— 同因导致的
+     *    `PriorityQueue.remove(index == -1)`。
+     *
+     * 只回收 ① 是挡不住崩溃循环的：线程被接住，但连接池里那条已损坏的连接会接着抛 ②③。
+     *
+     * ## 为什么不会误伤宿主 bug
+     *
+     * 判据要求**异常自身的栈顶帧就落在 `okio.`**（`okio.AsyncTimeout.enter` /
+     * `setTimeoutAt` / `PriorityQueue.remove` 等）。宿主代码即使误用 okio 是以调用者身份
+     * 出现在栈的中段，栈顶仍是 okio 的抛出点 —— 所以这里额外要求 message 属于上面那三条
+     * 精确文本，而不是「任意 okio 抛的 ISE/IAE」。宿主自己的 `assert(...)` 失败是
+     * `AssertionError` 且栈顶在宿主帧上，不会被命中。
+     *
+     * 主线程一律不回收（见 [isMainThread]）：主线程上的断言说明有真实契约破坏，
+     * 宁可崩掉留现场。
+     *
+     * 注意与「吞掉崩溃」的区别：这里**只回收线程、不写崩溃标记**，因此不会让坏源
+     * 借这条通道逃过启动看门狗的停用逻辑（真正装载期崩在 jar 里仍会写标记）。
+     */
+    @JvmStatic
+    fun isRecoverableVendorFailure(throwable: Throwable?): Boolean {
+        if (throwable == null) return false
+        val chain = ArrayList<Throwable>()
+        try {
+            collectThrowables(throwable, chain)
+        } catch (ignored: Throwable) {
+            return false
+        }
+        for (item in chain) {
+            if (isOkioInvariantFailure(item)) return true
+        }
+        return false
+    }
+
+    /** 单个异常是否是 okio 内部不变量被破坏（栈顶在 okio + 已知形态）。 */
+    private fun isOkioInvariantFailure(item: Throwable): Boolean {
+        val frames = item.stackTrace ?: return false
+        var top: String? = null
+        for (frame in frames) {
+            if (frame == null) continue
+            top = frame.className
+            break
+        }
+        if (top == null || !top.startsWith(OKIO_FRAME_PREFIX)) return false
+        if (item is AssertionError) return true
+        val message = item.message ?: return false
+        if (item is IllegalStateException) return message == OKIO_UNBALANCED_ENTER_EXIT
+        if (item is IllegalArgumentException) return message == OKIO_FAILED_REQUIREMENT
+        return false
+    }
+
+    private fun isMainThread(thread: Thread?): Boolean {
+        if (thread == null) return true
+        return try {
+            thread === Looper.getMainLooper().thread
+        } catch (ignored: Throwable) {
+            true
         }
     }
 

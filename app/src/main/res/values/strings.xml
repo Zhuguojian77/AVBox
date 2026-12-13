@@ -48,6 +48,10 @@
     <string name="subtitle_delay_exo_hint">字幕延时对内置字幕有效</string>
     <string name="subtitle_delay_hint">字幕延时仅对外挂字幕有效</string>
     <string name="subtitle_position_value">当前位置 %1$s</string>
+    <string name="subtitle_size">字号</string>
+    <string name="subtitle_position">位置</string>
+    <string name="subtitle_style">样式</string>
+    <string name="subtitle_delay_label">延时</string>
     <string name="subtitle_advance">字幕提前</string>
     <string name="subtitle_delay">字幕推迟</string>
     <string name="subtitle_search_hint">请输入字幕名称</string>
@@ -74,6 +78,7 @@
 
     <string name="danmu_settings">弹幕设置</string>
     <string name="danmu_online">在线弹幕</string>
+    <string name="danmu_online_search">在线弹幕搜索</string>
     <string name="danmu_color">弹幕颜色</string>
     <string name="danmu_color_random">随机</string>
     <string name="danmu_speed">弹幕速度</string>
@@ -88,7 +93,9 @@
     <string name="danmu_alpha">弹幕透明</string>
     <string name="danmu_search_hint">请输入弹幕名称</string>
     <string name="danmu_search_title">弹幕搜索</string>
+    <string name="danmu_search_empty_hint">换个关键词或缩短片名试试</string>
     <string name="subtitle_search_title">字幕搜索</string>
+    <string name="subtitle_search_empty_hint">换个关键词或缩短片名试试</string>
     <string name="cast_person_title">演员信息</string>
     <string name="toast_input_empty">输入内容不能为空</string>
     <string name="toast_danmu_not_found">未查询到匹配弹幕</string>
@@ -97,6 +104,7 @@
     <string name="home_site_search_hint">搜索站点名称或地址</string>
     <string name="home_site_search_empty">没有匹配的站点</string>
     <string name="home_no_source">尚未配置订阅接口</string>
+    <string name="home_no_source_hint">添加订阅后即可浏览首页内容</string>
     <string name="home_load_timeout">首页加载超时，请检查网络后重试</string>
     <string name="home_recommend">推荐</string>
     <string name="home_all_categories">全部分类</string>
@@ -203,6 +211,7 @@
     <string name="player_picture_shadow">暗部提升</string>
     <string name="player_picture_compare">按住对比</string>
     <string name="player_picture_reset">恢复默认</string>
+    <string name="player_picture_actions">操作</string>
     <string name="player_picture_unavailable_tunnel">隧道模式起播，画面参数本集不生效；关闭隧道并重新起播后生效</string>
     <string name="player_picture_unavailable_hdr">HDR 片源不支持画面参数，当前按原样输出</string>
     <string name="player_picture_unavailable_decoder">当前解码方式不支持画面参数</string>
@@ -221,6 +230,7 @@
     <string name="weekday_sat">周六</string>
     <string name="weekday_sun">周日</string>
     <string name="follow_reminder_title">追更记录</string>
+    <string name="follow_reminder_rule">更新规则</string>
     <string name="follow_update_day">更新日</string>
     <string name="follow_reminder_time">更新时间</string>
     <string name="follow_summary">每%1$s %2$s 更新</string>
@@ -330,6 +340,8 @@
     <string name="player_parse_failed_prefix">解析失败 >>> %1$s</string>
 
     <string name="detail_empty_source">暂无片源,可尝试换源或搜索</string>
+    <string name="detail_empty_title">暂无片源</string>
+    <string name="detail_empty_hint">可尝试切换其他源，或搜索该影片</string>
     <string name="detail_music_player">进入音乐播放器</string>
     <string name="detail_uncollect">取消收藏</string>
     <string name="detail_collect">加入收藏</string>
@@ -343,6 +355,9 @@
     <string name="detail_episodes_of">%1$s 选集</string>
     <string name="detail_order_asc">正序</string>
     <string name="detail_order_desc">倒序</string>
+    <string name="detail_episode_clean">净化</string>
+    <string name="detail_episode_clean_on">已开启剧集名净化</string>
+    <string name="detail_episode_clean_off">已恢复原始剧集名</string>
     <string name="detail_switch_source">换源</string>
     <string name="detail_finding_source">寻找片源中…</string>
     <string name="detail_recommend">相关推荐</string>
@@ -680,10 +695,12 @@
     <string name="offline_delete_episode_message">确定删除 %1$s 的缓存文件吗？</string>
     <string name="offline_file_missing">缓存文件不存在</string>
     <string name="offline_play_all">播放全部</string>
+    <string name="offline_playing_cache">详情加载失败，已切换到本地缓存播放</string>
     <string name="offline_start_all">全部开始</string>
     <string name="offline_pause_all">全部暂停</string>
     <string name="offline_header_summary">已完成 %1$d/%2$d 集 · 占用 %3$s</string>
     <string name="offline_reorder_enter">拖拽排序</string>
+    <string name="offline_reorder_reverse">一键反转</string>
     <string name="offline_card_episodes">已缓存 %1$d/%2$d 集 · %3$s</string>
     <string name="offline_card_progress">%1$d%%</string>
     <string name="offline_state_waiting">等待中</string>
@@ -699,6 +716,7 @@
     <string name="offline_state_paused">已暂停</string>
     <string name="offline_state_paused_size">已暂停 · %1$s</string>
     <string name="offline_state_done_size">已缓存 · %1$s</string>
+    <string name="offline_watched_percent">已观看%1$d%%</string>
     <string name="offline_state_failed_reason">失败：%1$s</string>
     <string name="offline_action_pause">暂停</string>
     <string name="offline_action_resume">继续</string>

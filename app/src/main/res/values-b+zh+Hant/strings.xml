@@ -97,6 +97,7 @@
     <string name="home_site_search_hint">搜尋站點名稱或地址</string>
     <string name="home_site_search_empty">沒有符合的站點</string>
     <string name="home_no_source">尚未設定訂閱介面</string>
+    <string name="home_no_source_hint">新增訂閱後即可瀏覽首頁內容</string>
     <string name="home_load_timeout">首頁載入逾時，請檢查網路後重試</string>
     <string name="home_recommend">推薦</string>
     <string name="home_all_categories">全部分類</string>
@@ -330,6 +331,8 @@
     <string name="player_parse_failed_prefix">解析失敗 >>> %1$s</string>
 
     <string name="detail_empty_source">暫無片源，可嘗試換源或搜尋</string>
+    <string name="detail_empty_title">暫無片源</string>
+    <string name="detail_empty_hint">可嘗試切換其他源，或搜尋該影片</string>
     <string name="detail_music_player">進入音樂播放器</string>
     <string name="detail_uncollect">取消收藏</string>
     <string name="detail_collect">加入收藏</string>
@@ -343,6 +346,9 @@
     <string name="detail_episodes_of">%1$s 選集</string>
     <string name="detail_order_asc">正序</string>
     <string name="detail_order_desc">倒序</string>
+    <string name="detail_episode_clean">淨化</string>
+    <string name="detail_episode_clean_on">已開啟劇集名淨化</string>
+    <string name="detail_episode_clean_off">已還原原始劇集名</string>
     <string name="detail_switch_source">換源</string>
     <string name="detail_finding_source">尋找片源中…</string>
     <string name="detail_recommend">相關推薦</string>
@@ -680,10 +686,12 @@
     <string name="offline_delete_episode_message">確定刪除 %1$s 的緩存檔案嗎？</string>
     <string name="offline_file_missing">緩存檔案不存在</string>
     <string name="offline_play_all">播放全部</string>
+    <string name="offline_playing_cache">詳情載入失敗，已切換到本地快取播放</string>
     <string name="offline_start_all">全部開始</string>
     <string name="offline_pause_all">全部暫停</string>
     <string name="offline_header_summary">已完成 %1$d/%2$d 集 · 佔用 %3$s</string>
     <string name="offline_reorder_enter">拖拽排序</string>
+    <string name="offline_reorder_reverse">一鍵反轉</string>
     <string name="offline_card_episodes">已緩存 %1$d/%2$d 集 · %3$s</string>
     <string name="offline_card_progress">%1$d%%</string>
     <string name="offline_state_waiting">等待中</string>
@@ -699,6 +707,7 @@
     <string name="offline_state_paused">已暫停</string>
     <string name="offline_state_paused_size">已暫停 · %1$s</string>
     <string name="offline_state_done_size">已緩存 · %1$s</string>
+    <string name="offline_watched_percent">已觀看%1$d%%</string>
     <string name="offline_state_failed_reason">失敗：%1$s</string>
     <string name="offline_action_pause">暫停</string>
     <string name="offline_action_resume">繼續</string>

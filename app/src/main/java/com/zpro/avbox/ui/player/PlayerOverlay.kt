@@ -72,10 +72,15 @@ fun PlayerOverlay(
         PlayerTipLayer(state)
         PlayerPathHintLayer(state)
         PlayerSlideVisibility(
-            // 小窗（previewMode）不显示顶栏：返回/标题/清晰度/电池时间这一排在详情页顶部
-            // 的小窗里既多余又挤（用户明确要求隐藏「返回」与「站点切换」）。
-            visible = !state.previewMode &&
-                (state.topLeftVisible || state.topRightVisible),
+            // 小窗（previewMode）只保留「标题 + 分辨率」两行，不带返回/站点切换那一排
+            //（用户明确要求隐藏「返回」与「站点切换」）。
+            // ⚠️ 必须挂在 `PlayerSlideVisibility` 里而不是常驻：它要和进度条一起
+            //   随 `controlsVisible` 出入，否则点一下才出现的控件旁常挂一块文字很突兀。
+            visible = if (state.previewMode) {
+                state.controlsVisible
+            } else {
+                state.topLeftVisible || state.topRightVisible
+            },
             fromTop = true,
         ) {
             PlayerTopBar(state, actions)
@@ -140,30 +145,49 @@ fun PlayerOverlay(
             SubtitleSearchSheet(sheet) { state.dismissSubtitleSearchSheet() }
         }
 
-        // 选集面板：三个页面（详情页小屏 / 统一播放页 / 音乐页）共用这一处渲染。
-        // 数据与回调随状态一起传，所以这里不需要认识任何 ViewModel。
-        state.episodeSheet?.let { sheet ->
-            EpisodeSheetView(
-                open = state.episodeSheetOpen,
-                playlist = sheet.playlist,
-                title = sheet.title,
-                canSwitchToCache = sheet.canSwitchToCache,
-                slideFromEnd = LocalConfiguration.current.orientation ==
-                    Configuration.ORIENTATION_LANDSCAPE,
-                qualityOptions = sheet.qualityOptions,
-                qualitySelected = sheet.qualitySelected,
-                onSelectQuality = sheet.onSelectQuality,
-                onToggleCacheMode = sheet.onToggleCacheMode,
-                loading = sheet.loading,
-                opaque = sheet.opaque,
-                onDismiss = { state.dismissEpisodeSheet() },
-                onSelect = sheet.onSelect,
-            )
+        // 选集面板：统一播放页 / 音乐页由这里渲染（符合设计）。
+        //
+        // ⚠️ **小窗形态（previewMode）必须跳过**：详情页的播放容器只是页面里的一个小方块，
+        // 而 `EpisodeSheetView` → `AVBoxBottomSheet` 在无 `SheetHost` 时会内联渲染一个
+        // `fillMaxSize` 的遮罩 —— 它撑满的只是小窗那块面积，面板被画在方块里，
+        // 视觉上等同于「点了全部没弹窗」（2026-12-12 真机日志：state 全对 sheet=true/open=true，
+        // 但 preview=true）。小窗那份由 `DetailScreen` 在页面树里渲染。
+        if (!state.previewMode) {
+            state.episodeSheet?.let { sheet ->
+                EpisodeSheetView(
+                    open = state.episodeSheetOpen,
+                    playlist = sheet.playlist,
+                    title = sheet.title,
+                    canSwitchToCache = sheet.canSwitchToCache,
+                    slideFromEnd = LocalConfiguration.current.orientation ==
+                        Configuration.ORIENTATION_LANDSCAPE,
+                    qualityOptions = sheet.qualityOptions,
+                    qualitySelected = sheet.qualitySelected,
+                    onSelectQuality = sheet.onSelectQuality,
+                    onSelectCacheMode = sheet.onSelectCacheMode,
+                    loading = sheet.loading,
+                    // ⚠️ 失败态与重试必须一起透传：少传这两个字段时，面板拿不到 `loadFailed`，
+                    // 断网点「全部」既看不到失败提示、也点不到重试，只能一直转圈（用户报障）。
+                    loadFailed = sheet.loadFailed,
+                    onRetryLoad = sheet.onRetryLoad,
+                    opaque = sheet.opaque,
+                    onDismiss = { state.dismissEpisodeSheet() },
+                    onSelect = sheet.onSelect,
+                )
+            }
         }
 
-        // 投屏面板：同样只有这一处渲染（离线页原先自己补了一份，已删除）。
-        state.castSheet?.let { sheet ->
-            CastSheet(sheet, onDismiss = { state.dismissCastSheet() })
+        // 投屏面板：全屏 / 统一播放页由这里渲染。
+        //
+        // ⚠️ **小窗形态（previewMode）必须跳过**：容器只是页面里的一个小方块，
+        // 面板画在播放器树里只会出现在那块方块内；整屏那份由 `DetailScreen.PlayerCastOverlay`
+        // 渲染（那里才能采到页面内容做磨砂）。两处同时渲染还会互相遮挡，
+        // 表现为「小窗下投屏面板没有模糊、全屏却有」——同一个面板两种观感。
+        if (!state.previewMode) {
+            state.castSheet?.let { sheet ->
+                // 叠的是视频（SurfaceView 独立合成层，采样层抓不到像素）⇒ 只能实色。
+                CastSheet(sheet, onDismiss = { state.dismissCastSheet() })
+            }
         }
     }
 

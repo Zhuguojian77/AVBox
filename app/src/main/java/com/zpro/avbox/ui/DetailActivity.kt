@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
 import com.zpro.avbox.R
 import com.zpro.avbox.ui.base.BaseActivity
 import com.zpro.avbox.bean.VodInfo
@@ -126,6 +127,10 @@ class DetailActivity : BaseActivity(), PageHost {
             }
         })
         vm.initFromIntent(intent)
+        // 净化开关变化后重刷小窗标题（顶栏剧名要跟着换，否则得退出重进）。
+        lifecycleScope.launch {
+            vm.cleanEpoch.collect { playContainer?.refreshPlayTitle() }
+        }
         findViewById<androidx.compose.ui.platform.ComposeView>(R.id.compose_view).setContent {
             AVBoxTheme(manageStatusBarIcons = false) {
                 SheetHostScaffold {
@@ -205,21 +210,33 @@ class DetailActivity : BaseActivity(), PageHost {
     override fun showEpisodeSheet() {
         // 直接在容器上打开：以前只调 `vm.showEpisodeSheet()` 置状态，靠命令通道转发，
         // 而命令在「容器刚建 / 切集途中」可能被丢弃 —— 这就是「偶发点了没反应」。
+        //
+        // ⚠️ 先无条件关掉投屏面板：投屏面板内部的 `PlayerDialog` 也是一层 `AVBoxBottomSheet`，
+        // 会和选集面板争用浮层位置。
+        playContainer?.uiState()?.dismissCastSheet()
         val container = playContainer
         if (container != null) {
             container.showEpisodeSheetFromHost()
+            // ⚠️ 小窗形态下面板由详情页在**页面树**里渲染：容器树只有小窗那么大，
+            // 面板会被画在方块内（视觉上等于「没弹窗」）。那条路径的开关是 `vm.episodeSheet`，
+            // 所以这里必须同时把 VM 标记打开，否则页面树里不会画任何东西。
+            if (container.uiState().previewMode) {
+                vm.showEpisodeSheet()
+            }
         } else if (vm.vodInfo != null) {
             // 容器还没建（未起播）：走 VM 状态，由详情页兜底渲染。
             vm.showEpisodeSheet()
+        } else {
+            AppLog.i("echo-open-episodes ignored: no container and vodInfo==null")
         }
     }
 
     override fun episodeSheetState(): EpisodeSheetState? {
         val sheet = vm.buildEpisodeSheetState() ?: return null
-        // ⚠️ 切「全部 / 缓存」只调 `vm.toggleEpisodeCacheMode()` 的话，重建出来的列表
-        // 只落在 VM 的 flow 上；小窗面板的数据是**打开时快照**进 `PlayerUiState` 的，
-        // 不重新拉一次就一直是旧列表 —— 真机表现为「切了没反应，取消再弹一次才对」。
-        // 与 `PlaybackActivity.episodeSheetState()` 的 `refreshSheetAfterModeChange` 同一处理。
+        // ⚠️ 切「全部 / 缓存」只改 VM 数据的话，重建出来的列表只落在 VM 的 flow 上；
+        // 小窗面板的数据是**打开时快照**进 `PlayerUiState` 的，不重新拉一次就一直是旧列表
+        // —— 真机表现为「切了没反应，取消再弹一次才对」。
+        // 与 `PlaybackActivity.episodeSheetState()` 走同一个入口（`selectCacheMode`）。
         return EpisodeSheetState(
             playlist = sheet.playlist,
             title = sheet.title,
@@ -227,11 +244,13 @@ class DetailActivity : BaseActivity(), PageHost {
             qualityOptions = sheet.qualityOptions,
             qualitySelected = sheet.qualitySelected,
             onSelectQuality = sheet.onSelectQuality,
-            onToggleCacheMode = {
-                vm.toggleEpisodeCacheMode()
+            onSelectCacheMode = { toCache ->
+                vm.selectCacheMode(toCache)
                 playContainer?.refreshEpisodeSheet()
             },
             loading = sheet.loading,
+            loadFailed = sheet.loadFailed,
+            onRetryLoad = { vm.loadOnlinePlaylist(vm.vodId, vm.sourceKey) },
             opaque = sheet.opaque,
             onSelect = sheet.onSelect,
         )
@@ -513,15 +532,18 @@ class DetailActivity : BaseActivity(), PageHost {
                 c.reclaimHandover()
             }
         }
+        // ⚠️ 必须在 `hostResume()` **之前**取：它会立刻把 `lifecyclePaused` 清成 false，
+        // 之后再读就永远是「该续播」了（2026-12-12 踩过）。
+        val resumeWanted = playContainer?.shouldResumeOnReturn() == true
         playContainer?.hostResume()
         syncEpisodeAfterMusicPage()
         val container = playContainer ?: return
         // 只有小屏形态才需要「回来继续播」；在线入口点播放后返回，详情页是干净的海报页。
         if (!vm.smallPlayerEnabled.value) return
-        // 小屏形态：从播放页返回后必须接着播。
-        // 播放页销毁时会 detach 内核，此时 isPlaybackActive() 已是 false，
-        // 不能拿它当「要不要续播」的判据 —— 只要本页拥有（或曾拥有）这次播放就重建会话。
-        val resumable = container.isPlaybackActive() || vm.playingVod.value != null
+        // 小屏形态：从播放页返回后是否续播，取决于**用户离开时是否在播**。
+        // 早先判 `isPlaybackActive()`，而它把 `PREPARED`（= 暂停中）也算活动 ⇒
+        // 「进全屏 → 暂停 → 返回」会让小窗自己又播起来（2026-12-12 用户反馈）。
+        val resumable = resumeWanted && vm.playingVod.value != null
         vm.applyPlaybackEntry(DetailPlaybackEntry.MusicReturn, resumable = resumable)
     }
 

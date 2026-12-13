@@ -2,6 +2,7 @@
 
 package com.zpro.avbox.ui.player
 
+import android.os.SystemClock
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -77,7 +78,7 @@ private fun HintPillLayer(content: @Composable RowScope.() -> Unit) {
  * 「正在播放缓存 / 正在在线播放」轻提示。
  *
  * 独立于 [PlayerTipLayer]：那个是全屏黑底 + loading 遮罩，用在这里会把画面整个盖住。
- * 这里只是顶部一颗药丸，约 2 秒自动消失，不打断播放。
+ * 这里只是顶部一颗药丸，几秒后自动消失（时长见 `PlayerUiState.PATH_HINT_DURATION_MS`），不打断播放。
  */
 @Composable
 fun PlayerPathHintLayer(state: PlayerUiState) {
@@ -85,8 +86,13 @@ fun PlayerPathHintLayer(state: PlayerUiState) {
     // 用 seq 而不是 path 作为 key：同一路径连续提示两次时，
     // 只以 path 为 key 不会重启计时，第二次会「一闪就没」。
     LaunchedEffect(state.pathHintSeq) {
-        if (path == null) return@LaunchedEffect
-        kotlinx.coroutines.delay(PATH_HINT_DURATION_MS)
+        if (state.pathHint == null) return@LaunchedEffect
+        // 按**到期时刻**算剩余时间，而不是固定 delay：进全屏页会走内核交接，
+        // 控制器宿主 ComposeView 被摘出 View 树 ⇒ 这棵组合销毁、delay 被取消，
+        // 但提示状态留在 PlayerUiState 里。返回来重新组合时若已过期，这里会立即收起，
+        // 而不是再原样画出来（真机：从大屏播放很久返回，仍在显示「正在播放缓存」）。
+        val remaining = state.pathHintDeadlineMs - SystemClock.elapsedRealtime()
+        if (remaining > 0L) kotlinx.coroutines.delay(remaining)
         state.hidePathHint()
     }
     if (path == null) return
@@ -103,8 +109,6 @@ fun PlayerPathHintLayer(state: PlayerUiState) {
         )
     }
 }
-
-private const val PATH_HINT_DURATION_MS = 4000L
 
 @Composable
 fun PlayerTipLayer(state: PlayerUiState) {

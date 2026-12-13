@@ -7,7 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,17 +14,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -160,68 +154,6 @@ private fun SourceCard(name: String, selected: Boolean, onClick: () -> Unit) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-    }
-}
-
-@Composable
-internal fun SourceSection(vm: DetailViewModel, currentSourceName: String?) {
-    val sourceChips by vm.sourceChips.collectAsState()
-    val sourcesSearching by vm.sourcesSearching.collectAsState()
-    if (!sourcesSearching && sourceChips.isEmpty()) return
-    val listState = rememberLazyListState()
-    LaunchedEffect(currentSourceName) {
-        if (currentSourceName != null) listState.scrollToItem(0)
-    }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 16.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SectionTitleIcon(painterResource(R.drawable.ic_detail_switch_source))
-            Text(
-                text = stringResource(R.string.detail_switch_source),
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 8.dp),
-            )
-            if (sourcesSearching) {
-                Text(
-                    text = stringResource(R.string.detail_finding_source),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        LazyRow(
-            state = listState,
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (currentSourceName != null) {
-                item(key = "current") {
-                    SourceCard(
-                        name = currentSourceName,
-                        selected = true,
-                        onClick = {},
-                    )
-                }
-            }
-            itemsIndexed(sourceChips, key = { _, c -> c.key }) { _, chip ->
-                SourceCard(
-                    name = chip.name,
-                    selected = false,
-                    onClick = { vm.candidateForKey(chip.key)?.let { vm.switchSource(it) } },
-                )
-            }
-        }
     }
 }
 

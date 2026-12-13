@@ -20,9 +20,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,8 +39,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.zpro.avbox.R
 import com.zpro.avbox.bean.VodInfo
+import com.zpro.avbox.player.state.PlayerUiState
 import com.zpro.avbox.ui.components.PosterSize
 import com.zpro.avbox.ui.components.VodPoster
+import com.zpro.avbox.util.TmdbImages
 
 /** 小屏播放区宽高比（16:9）。 */
 private const val SmallPlayerAspect = 16f / 9f
@@ -94,6 +98,9 @@ internal fun DetailSmallPlayer(
                 // ⚠️ 这里**不能**再叠一层 `clickable` 覆盖层：它会把触摸事件全吃掉，
                 // 表现为「点一下能切出控件，但进度条拖不动、按钮点不动」。
                 // 单击切控件由播放器自己的手势层负责（`PlayerOverlay` 的 `onSingleTap` → `toggleControls`）。
+                //
+                // 剧名/分辨率不在这里画：它必须**跟着控件一起出现**，而控件显隐由
+                // `PlayerUiState.controlsVisible` 决定 —— 交给 `PlayerTopBar` 的小窗分支渲染。
             }
         }
         FullscreenButton(
@@ -145,6 +152,33 @@ internal fun DetailInfoBlockBelowPlayer(
 ) {
     val collected by vm.collected.collectAsState()
     val followRecord by vm.follow.collectAsState()
+    // ⚠️ 小窗信息块必须和 Hero 区用**同一套 TMDB 优先级**：Hero 里是
+    // 「TMDB 简介优先、站点简介兜底」「TMDB 海报优先、站点图兜底」，
+    // 而这里原先直接吃源站 `info.des` / `info.pic`，于是已起播进小窗后
+    // 简介与封面都退回站点数据（用户报「小窗没显示 TMDB 信息」）。
+    val tmdbDetail by vm.tmdbDetail.collectAsState()
+    val posterPathState by vm.tmdbPosterPath.collectAsState()
+    val tmdbActive = remember(info.name, info.en, info.year, TmdbImages.configEpoch.value) {
+        TmdbImages.isActive() && !info.name.isNullOrBlank()
+    }
+    val heroKey = remember(info.name, info.en, info.year) {
+        listOf(info.name, info.en, info.year, TmdbImages.configEpoch.value)
+    }
+    val tmdbPosterPath = if (tmdbActive) {
+        posterPathState?.takeIf { it.key == heroKey }?.path
+    } else {
+        null
+    }
+    LaunchedEffect(info.name, info.en, info.year) {
+        vm.ensureTmdbDetail(info.name, info.en, info.year)
+        vm.ensureTmdbPosterPath(info.name, info.en, info.year)
+    }
+    // 简介：TMDB overview 优先，站点简介兜底（与 DetailHero 完全同口径）。
+    val shownDescription = tmdbDetail?.overview?.takeIf { it.isNotBlank() } ?: description
+    // 分类：TMDB genres 优先，站点 type 兜底。
+    val tmdbGenres = tmdbDetail?.genres.orEmpty()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -156,6 +190,9 @@ internal fun DetailInfoBlockBelowPlayer(
                 size = PosterSize.THUMB,
                 year = info.year,
                 altName = info.en,
+                // 显式喂 TMDB 海报路径：拿到就用它（与 Hero 同源），没拿到再回落站点图。
+                tmdbPath = tmdbPosterPath,
+                sourceKey = info.sourceKey,
                 modifier = Modifier
                     .height(SmallInfoPosterHeight)
                     .aspectRatio(2f / 3f)
@@ -185,11 +222,15 @@ internal fun DetailInfoBlockBelowPlayer(
                         modifier = Modifier.padding(top = 4.dp),
                     )
                 }
-                val types = info.type.orEmpty()
-                    .split('/', '，', ',')
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                    .joinToString(" · ")
+                // 分类行：TMDB genres 优先，站点 type 兜底（与 DetailHero 同口径）。
+                val types = (if (tmdbGenres.isNotEmpty()) {
+                    tmdbGenres
+                } else {
+                    info.type.orEmpty()
+                        .split('/', '，', ',')
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                }).joinToString(" · ")
                 if (types.isNotEmpty()) {
                     Text(
                         text = types,
@@ -202,9 +243,9 @@ internal fun DetailInfoBlockBelowPlayer(
                 }
                 // 简介放在封面右侧（标题下方），随内容自然撑开。
                 // 不再挂 clickable：这里只是信息展示，点击展开的交互去掉。
-                if (description.isNotEmpty()) {
+                if (shownDescription.isNotEmpty()) {
                     Text(
-                        text = description,
+                        text = shownDescription,
                         style = MaterialTheme.typography.bodySmall.copy(
                             fontSize = SmallInfoSecondaryFontSize,
                             lineHeight = SmallInfoDescriptionLineHeight,

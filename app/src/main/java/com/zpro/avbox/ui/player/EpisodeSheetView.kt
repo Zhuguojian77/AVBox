@@ -27,11 +27,18 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -49,11 +56,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zpro.avbox.R
+import com.zpro.avbox.ui.theme.ChipNoBorder
+import com.zpro.avbox.ui.theme.chipWhite
 import com.zpro.avbox.bean.EpisodePlaylist
 import com.zpro.avbox.ui.components.AVBoxBottomSheet
 import com.zpro.avbox.ui.components.CacheCornerBadge
 import com.zpro.avbox.ui.components.LocalSheetDismiss
-import com.zpro.avbox.ui.theme.filterChipColors
+import com.zpro.avbox.ui.components.PressMorphButtonShapes
 import kotlinx.coroutines.launch
 
 /** 芯片行统一的下边距（行内芯片不再有 48dp 热区留白）。 */
@@ -69,8 +78,12 @@ private const val EpisodeSheetHeightFraction = 0.6f
  *
  * @param canSwitchToCache 有缓存可切时显示「全部 / 缓存」切换；没有缓存就只列全部
  * @param onSelect 选中的**源站集号**（不是显示下标）
- * @param onToggleCacheMode 切换「全部 ↔ 仅缓存」，null 表示不提供切换
+ * @param onSelectCacheMode 切「全部 / 缓存」：参数 true = 切到仅缓存。
+ *        必须带方向 —— 「切全部要联网、切缓存是纯本地」两条路径不同；用无参 toggle 时
+ *        失败态点「缓存」会被当成再切一次全部，于是又发一次联网请求（转圈不退出）。
  * @param loading 「全部剧集」正在拉取数据：缓存入口首次切全部要联网，这段空窗必须有反馈
+ * @param loadFailed 「全部剧集」拉取失败（断网 / 源失效）：给出错误提示 + 重试，并且能切回缓存列表
+ * @param onRetryLoad 失败态的「重试」回调
  */
 @Composable
 internal fun EpisodeSheetView(
@@ -82,19 +95,21 @@ internal fun EpisodeSheetView(
     qualityOptions: List<String> = emptyList(),
     qualitySelected: Int = 0,
     onSelectQuality: ((Int) -> Unit)? = null,
-    onToggleCacheMode: (() -> Unit)? = null,
+    onSelectCacheMode: ((Boolean) -> Unit)? = null,
     loading: Boolean = false,
+    loadFailed: Boolean = false,
+    onRetryLoad: (() -> Unit)? = null,
     /** true = 不透明底色（叠在视频上）；false = 磨砂（叠在页面内容上）。 */
     opaque: Boolean = true,
     onDismiss: () -> Unit,
     onSelect: (Int) -> Unit,
 ) {
     if (!open) return
-    // loading 期间列表可能还是空的（详情尚未返回）：也要把面板画出来，
+    // loading / 失败期间列表可能还是空的（详情尚未返回）：也要把面板画出来，
     // 否则用户点「全部剧集」后看到的仍是旧的缓存列表，误以为点击没生效。
     val list = playlist
-    if (list == null && !loading) return
-    if (list != null && list.items.isEmpty() && !loading) return
+    if (list == null && !loading && !loadFailed) return
+    if (list != null && list.items.isEmpty() && !loading && !loadFailed) return
 
     val episodes = list?.items.orEmpty()
     val currentPosition = list?.currentPosition() ?: -1
@@ -160,13 +175,14 @@ internal fun EpisodeSheetView(
                                 onClick = { onSelectQuality(index) },
                                 label = { Text(option) },
                                 shape = RoundedCornerShape(20.dp),
-                                colors = MaterialTheme.colorScheme.filterChipColors(),
+                                colors = chipWhite(),
+                                border = ChipNoBorder,
                             )
                         }
                     }
                 }
                 // 「全部 / 缓存」二选一：默认跟随入口（在线入口默认全部、缓存入口默认缓存）。
-                if (canSwitchToCache && onToggleCacheMode != null) {
+                if (canSwitchToCache && onSelectCacheMode != null) {
                     val cacheModeNow = list?.cacheMode == true
                     Row(
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = SheetChipRowBottom),
@@ -174,21 +190,28 @@ internal fun EpisodeSheetView(
                     ) {
                         FilterChip(
                             selected = !cacheModeNow,
-                            onClick = { if (cacheModeNow) onToggleCacheMode() },
+                            // 失败态点「全部」= 重试：此时视图本来就在「全部」，
+                            // 只按 `cacheModeNow` 判定会让点击完全没反应（联网后也救不回来）。
+                            onClick = { if (cacheModeNow || loadFailed) onSelectCacheMode(false) },
                             label = { Text(stringResource(R.string.common_all)) },
                             shape = RoundedCornerShape(20.dp),
-                            colors = MaterialTheme.colorScheme.filterChipColors(),
+                            colors = chipWhite(),
+                            border = ChipNoBorder,
                         )
                         FilterChip(
                             selected = cacheModeNow,
-                            onClick = { if (!cacheModeNow) onToggleCacheMode() },
+                            // 失败态（视图仍停在「全部」）点「缓存」必须能切过去 —— 这是唯一出口。
+                            onClick = { if (!cacheModeNow || loadFailed) onSelectCacheMode(true) },
                             label = { Text(stringResource(R.string.offline_tab)) },
                             shape = RoundedCornerShape(20.dp),
-                            colors = MaterialTheme.colorScheme.filterChipColors(),
+                            colors = chipWhite(),
+                            border = ChipNoBorder,
                         )
                     }
                 }
-                if (groups.isNotEmpty()) {
+                // 分组 chip 只在正常列表下有意义：loading / 失败态没有可滚动的内容，
+                // 留着会让用户点到一个空分组（看上去像「点了没反应」）。
+                if (groups.isNotEmpty() && !loadFailed && !loading) {
                     LazyRow(
                         modifier = Modifier.padding(bottom = SheetChipRowBottom),
                         contentPadding = PaddingValues(horizontal = 16.dp),
@@ -203,12 +226,59 @@ internal fun EpisodeSheetView(
                                 },
                                 label = { Text(label) },
                                 shape = RoundedCornerShape(20.dp),
-                                colors = MaterialTheme.colorScheme.filterChipColors(),
+                                colors = chipWhite(),
+                                border = ChipNoBorder,
                             )
                         }
                     }
                 }
-                if (loading) {
+                if (loadFailed) {
+                    // 「全部剧集」拉取失败（断网 / 源失效）：给失败提示 + 重试，
+                    // 并保留「切回缓存」的出口 —— 否则用户会被困在一个永远转圈的列表里
+                    // （2026-12-12 用户报「断网点全部一直 loading，也回不到缓存列表」）。
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(40.dp),
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = stringResource(R.string.common_load_failed_network),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (onRetryLoad != null) {
+                                    Button(
+                                        onClick = onRetryLoad,
+                                        shapes = PressMorphButtonShapes,
+                                        colors = ButtonDefaults.buttonColors(
+                                            // 与面板标题行主按钮一致：白实底 + 深色文字
+                                            containerColor = Color.White,
+                                            contentColor = Color.Black,
+                                        ),
+                                    ) {
+                                        Text(stringResource(R.string.common_retry))
+                                    }
+                                }
+                                if (onSelectCacheMode != null) {
+                                    TextButton(onClick = { onSelectCacheMode(true) }) {
+                                        Text(stringResource(R.string.offline_tab))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (loading) {
                     // 「全部剧集」正在联网拉取：缓存入口第一次切过去要等几秒，
                     // 没有反馈会让人以为点击没生效（这是真机上被明确抱怨过的体验问题）。
                     Box(
@@ -277,7 +347,8 @@ internal fun EpisodeSheetView(
                                 },
                                 contentPadding = PaddingValues(horizontal = 6.dp),
                                 shape = RoundedCornerShape(12.dp),
-                                colors = MaterialTheme.colorScheme.filterChipColors(),
+                                colors = chipWhite(),
+                                border = ChipNoBorder,
                             )
                             if (item.cached) {
                                 // 贴边角标：与芯片左上圆角重合，不内缩、不占文字宽度。

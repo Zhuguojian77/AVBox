@@ -15,6 +15,8 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import com.zpro.avbox.R
 import com.zpro.avbox.bean.CastVideo
+import com.zpro.avbox.data.EpisodeNameCleaner
+import com.zpro.avbox.offline.OfflineNotice
 import com.zpro.avbox.player.ExoPlayer
 import com.zpro.avbox.player.PlayerKernelView
 import com.zpro.avbox.player.PageHost
@@ -93,6 +95,24 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
     private var hostSuspended: Boolean = false
 
     /**
+     * 本次前台恢复是否应保持「暂停」。
+     *
+     * `hostResume()` 会立刻把控制器的 `lifecyclePaused` 清成 false，但随后的
+     * `setData()` 接管分支还要靠它决定「要不要 start」——清早了就在那边读不到了，
+     * 于是暂停返回的小窗又被拉起来播（2026-12-12）。用这个字段把意图带过去。
+     */
+    private var pausedIntentOnResume: Boolean = false
+
+    /**
+     * 本容器最近一次离开前台时，用户是否处于「暂停」意图。
+     *
+     * ⚠️ 必须是**本容器私有**：`playerController.lifecyclePaused` 是与播放页共享的，
+     * 对方的 hostPause/hostResume 会覆盖它，导致「小窗里暂停 → 进全屏 → 返回」时
+     * 读到播放页留下的值、小窗自动播起来（2026-12-12 反复复现的根因）。
+     */
+    private var pausedOnLeave: Boolean = false
+
+    /**
      * 选集面板是否由**宿主页面自己**渲染。
      *
      * 详情页小窗形态需要磨砂底（面板叠在页面内容上，`SheetHostScaffold` 能采到像素），
@@ -165,8 +185,10 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
         qualityOptions = sheet.qualityOptions,
         qualitySelected = sheet.qualitySelected,
         onSelectQuality = sheet.onSelectQuality,
-        onToggleCacheMode = sheet.onToggleCacheMode,
+        onSelectCacheMode = sheet.onSelectCacheMode,
         loading = sheet.loading,
+        loadFailed = sheet.loadFailed,
+        onRetryLoad = sheet.onRetryLoad,
         opaque = episodeSheetOpaque(),
         onSelect = sheet.onSelect,
     )
@@ -218,13 +240,15 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
 
     override fun hostResume() {
         previewExiting = false
-        val resumeFromLifecycle = playerController != null && playerController.getUiState().lifecyclePaused
+        // 判据只用**本容器**的 `pausedOnLeave`（见字段注释：共享字段会被播放页覆盖）。
+        val resumeWanted = !pausedOnLeave
+        pausedIntentOnResume = pausedOnLeave
         if (playerController != null) playerController.setLifecyclePaused(false)
         AppLog.i(
             "echo-p2 hostResume claimed=" + hasClaimedPlayback()
                 + " owns=" + ownsEngineContent()
                 + " playing=" + (kernelView?.isPlaying ?: false)
-                + " lifecyclePaused=" + resumeFromLifecycle
+                + " lifecyclePaused=" + resumeWanted
                 + " suspended=" + hostSuspended
                 + " handedOver=" + handedOver,
         )
@@ -238,11 +262,14 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
         if (resumedFromBackground) rebuildRenderViewAfterBackground()
         engine?.consumeServiceLostKeep(ownsEngineContent())
         val view = kernelView
-        if (view != null && resumeFromLifecycle) {
+        if (view != null && resumeWanted) {
             if (ownsEngineContent() && !handedOver) {
                 view.resume()
             }
         }
+        // 暂停着返回的「停住 + 刷帧」交给 `setData` 的接管分支做：
+        // 这里执行太早，随后的渲染面重建（`rebuildRenderViewAfterBackground`）会把帧冲掉，
+        // 且此时内核可能已被 `attach()` 重新拉起（2026-12-12 日志实测）。
     }
 
     private fun rebuildRenderViewAfterBackground() {
@@ -285,15 +312,23 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
     }
 
     override fun hostPause() {
-        AppLog.i(
-            "echo-p2 hostPause playing=" + (kernelView?.isPlaying ?: false)
-                + " exiting=" + previewExiting,
-        )
         hostSuspended = true
         val view = kernelView
-        if (view != null && !previewExiting && !scheduler.isConfirmedAudioOnly()) {
-            if (playerController != null) playerController.setLifecyclePaused(view.isPlaying)
-            view.pause()
+        // ⚠️ 这里**不再**采样 `pausedOnLeave`：离开时内核状态会被播放页改写
+        // （播放中返回 → hostPause 时已停；暂停返回 → 也曾被 attach 拉起），两边都不可靠。
+        // 用户意图改为由播放器暂停按钮写 `PlayerUiState.userPaused`，
+        // 再由 [reclaimHandover] 读取（2026-12-12）。
+        val wasPlaying = view?.isPlaying == true
+        AppLog.i(
+            "echo-p2 hostPause playing=" + wasPlaying
+                + " exiting=" + previewExiting
+                + " handedOver=" + handedOver
+                + " pausedOnLeave=" + pausedOnLeave,
+        )
+        if (playerController != null) playerController.setLifecyclePaused(wasPlaying)
+        if (view != null && !scheduler.isConfirmedAudioOnly()) {
+            // 交接给播放页途中（handedOver）不要 pause：播放页接管同一内核后会自行起播。
+            if (!handedOver) view.pause()
         }
     }
 
@@ -311,6 +346,9 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
     fun handOverToNextPage() {
         val e = engine ?: return
         handedOver = true
+        // 交接后本页不再是播放宿主：「正在播放缓存」这类瞬态提示留在这里就再也收不掉了
+        //（内核交接会把控制器的 ComposeView 摘出 View 树，计时协程随组合一起销毁）。
+        if (::playerController.isInitialized) playerController.getUiState().hidePathHint()
         e.detachForHandover(this)
     }
 
@@ -325,11 +363,19 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
     /**
      * 别的页面播放结束、把内核交还回来时调用。
      *
-     * 只清交接标记，真正重新 attach 交给随后的 [hostResume]（它会走
-     * `reattachIfOwnedByOther` 把内核挂回本页并接着播）。
+     * 这里顺带记下**用户此刻的播放意图**（内核正被播放页持有，`isPlaying` 才是准的）：
+     * 用户在播放页按了暂停 ⇒ `isPlaying=false` ⇒ 返回小窗后保持暂停、只刷一帧；
+     * 否则继续播。早先这个判据放在 `hostResume` 里读共享的 `lifecyclePaused`，
+     * 会被播放页自己的 hostPause 覆盖，导致「暂停着返回」小窗还在播（2026-12-12 反复出现）。
      */
     fun reclaimHandover() {
         handedOver = false
+        // 从**内核视图**读用户意图（播放/暂停按钮在 `BasePlayerView.togglePlay` 里维护它）：
+        // 内核是详情页与播放页共享的唯一实例；`PlayerUiState` 每个容器各有一份，
+        // 在播放页写、在详情页读必然读不到（2026-12-12 反复改不动的真正原因）。
+        val userPaused = kernelView?.userPaused == true
+        pausedOnLeave = userPaused
+        AppLog.i("echo-p2 reclaimHandover userPaused=" + userPaused + " pausedOnLeave=" + pausedOnLeave)
     }
 
     override fun hostDestroy() {
@@ -403,6 +449,8 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
         engine?.let { (playerController as? VideoPlayerController)?.bindVideoCodecFlow(it.videoCodec) }
         playerController.setListener(controlListener)
         if (kernelView != null) playerController.setKernelProvider(kernelView)
+        // 集名净化钩子不在这里装：此刻 `scheduler`（lateinit）可能还没注入，
+        // 放在 `setData()` 里更稳妥，而且那时才真正开始有标题要发布。
     }
 
     override fun showCast() {
@@ -622,6 +670,8 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
             syncSessionVod()
             playerController.setPlayerConfig(requireNotNull(scheduler.playerCfg()) { "player cfg missing on takeover" })
             scheduler.onSessionTakenOver(session.userPickedLine())
+            // 先装钩子再发布：否则这一帧发的仍是站点原名。
+            installTitleTransform()
             scheduler.publishTitle()
             scheduler.clearTriedLines()
             rebindPlaybackOverlay()
@@ -629,11 +679,32 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
             if (playerController != null) playerController.adoptCurrentContent()
             if (alignInstanceConfigOnTakeover()) return
             val view = kernelView
-            if (view != null && !view.isPlaying) view.start()
+            // ⚠️ 不要无条件 `start()`：从播放页「暂停着」返回小窗时走的正是这条接管分支，
+            // 无条件拉起会让暂停态被覆盖，同时把刚刷出来的静帧冲掉（画面变黑）。
+            //
+            // ⚠️ 判据必须**只看 `pausedIntent`**，不能再看 `view.isPlaying`：
+            // 回小窗时内核先被 `engine.attach()` 重新挂上，那一步已经把播放拉起来了
+            // （日志实测 `setData ... state=PLAYING`），此时 `!view.isPlaying` 不成立，
+            // 于是「暂停着返回」的意图完全失效、小窗继续播（2026-12-12 用户两次反馈）。
+            val pausedIntent = pausedIntentOnResume
+            if (view != null && pausedIntent) {
+                // 用户离开时是暂停态：停住并刷出当前帧（新渲染面在暂停态不会自己出帧）。
+                view.pause()
+                val position = view.currentPosition
+                if (position > 0) view.seekTo(position)
+                // 引擎只在 PLAYING 时才解除黑幕；暂停返回时要主动清掉，否则一帧都看不到。
+                view.showVideoFrame()
+                AppLog.i("echo-p3 keep paused on return pos=$position")
+            } else if (view != null && !view.isPlaying) {
+                view.start()
+            }
             return
         }
         val sameVodSwitch = !scheduler.isCastPrepareOnly() && isSameVodEpisodeSwitch(session)
         kernelView?.forgetVideoSize()
+        // 起播前装好净化钩子：标题由 `publishTitle()` 在起播时自动发布，
+        // 晚了第一帧显示的就是站点原名（默认开关是开着的）。
+        installTitleTransform()
         engineRef.setData(session)
         syncSessionVod()
         playerController.setPlayerConfig(requireNotNull(scheduler.playerCfg()) { "player cfg missing on setData" })
@@ -696,6 +767,16 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
         return !TextUtils.isEmpty(ownedPlaybackKey)
     }
 
+    /**
+     * 离开本页时是否应当续播。
+     *
+     * [isPlaybackActive] 把 `PREPARED`（= 暂停中）也算「活动」，所以「在播放页暂停后返回」
+     * 也会被判成可续播、小窗自动播起来（2026-12-12 用户反馈的逻辑错误）。
+     * 判据改为本容器私有的 [pausedOnLeave]（见字段注释：共享的 `lifecyclePaused`
+     * 会被播放页覆盖，不可用）。
+     */
+    fun shouldResumeOnReturn(): Boolean = !pausedOnLeave
+
     fun ownsEngineContent(): Boolean {
         if (!hasClaimedPlayback()) return false
         return TextUtils.equals(ownedPlaybackKey, scheduler?.startedPlaybackKey())
@@ -705,8 +786,7 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
         val view = kernelView ?: return false
         return when (view.playState) {
             PlayState.PREPARING,
-            PlayState.PREPARED,
-            PlayState.PLAYING,
+            PlayState.PREPARED,            PlayState.PLAYING,
             PlayState.BUFFERING,
             PlayState.BUFFERED -> true
 
@@ -780,9 +860,36 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
             playerController.setTitle("")
             return
         }
-        val vod = scheduler.vod()
-        val vs = if (vod == null) null else scheduler.currentSeries(vod.playFlag, vod.playIndex)
-        playerController.setTitle(if (vod == null) "" else if (vs == null) vod.name ?: "" else vod.name + " " + vs.name)
+        // 标题由控制器统一发布（会自动带上 `titleTransform` 的净化结果），
+        // 这里不再自己拼字符串，避免两处口径不一致。
+        scheduler.publishTitle()
+    }
+
+    /**
+     * 给播放控制器注入「集名净化」钩子。
+     *
+     * `player` 包不能依赖 `data.EpisodeNameCleaner`，所以转换在 ui 层做、以函数注入。
+     * 起播时（以及净化开关切换后）都要重新装一次，钩子内部始终读**当前**开关状态。
+     */
+    fun installTitleTransform() {
+        scheduler.setTitleTransform { seriesName -> episodeTitle(seriesName) }
+    }
+
+    /** 按净化开关处理集名；关闭或无剧集名时返回原值。 */
+    private fun episodeTitle(seriesName: String?): String? {
+        if (seriesName.isNullOrEmpty()) return seriesName
+        if (!OfflineNotice.cleanEpisodeName()) return seriesName
+        return EpisodeNameCleaner.clean(seriesName)
+    }
+
+    /** 净化开关变化后立即重刷标题（详情页/播放页共用）。 */
+    fun refreshPlayTitle() {
+        // ⚠️ 不要加「标题为空就跳过」的守卫：小窗首次起播前标题本来就是空的，
+        // 跳过会让它永远停在原名/空串上（真机表现：默认开启净化时仍显示原名，
+        // 点两下开关才刷新）。
+        if (playerController == null) return
+        installTitleTransform()
+        scheduler.publishTitle()
     }
 
     fun buildPreloadSnapshot(): PreloadCoordinator.Snapshot? {

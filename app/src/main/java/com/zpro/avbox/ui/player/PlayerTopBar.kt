@@ -200,29 +200,40 @@ fun PlayerTopBar(state: PlayerUiState, actions: PlayerActions) {
                         ),
                     verticalAlignment = Alignment.Top,
                 ) {
-                    if (state.topLeftVisible) {
+                    if (state.topLeftVisible || state.previewMode) {
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier
-                                .size(TopBarLineHeight)
-                                .playerPressEffect(onTap = { actions.onBackClicked() }),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Image(
-                                painter = painterResource(R.drawable.player_ic_close),
-                                contentDescription = stringResource(R.string.common_back),
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .testTag(TOP_BAR_BACK_TAG),
-                            )
+                        // 小窗不显示返回按钮：小窗就在详情页里，返回由页面手势负责，
+                        // 这里只留「剧名 + 分辨率」两行（格式与全屏一致）。
+                        if (!state.previewMode) {
+                            Box(
+                                Modifier
+                                    .size(TopBarLineHeight)
+                                    .playerPressEffect(onTap = { actions.onBackClicked() }),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Image(
+                                    painter = painterResource(R.drawable.player_ic_close),
+                                    contentDescription = stringResource(R.string.common_back),
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .testTag(TOP_BAR_BACK_TAG),
+                                )
+                            }
                         }
                         Column(
-                            modifier = Modifier.padding(start = playerDim(R.dimen.vs_10)),
+                            modifier = Modifier.padding(
+                                start = if (state.previewMode) 0.dp else playerDim(R.dimen.vs_10),
+                            ),
                         ) {
                             Text(
                                 text = state.title,
                                 color = Color.White,
-                                fontSize = playerTextSize(R.dimen.ts_26),
+                                // 小窗比全屏小一档：26mm 在小方块里过于抢眼（用户反馈偏大）。
+                                fontSize = if (state.previewMode) {
+                                    playerTextSize(R.dimen.ts_20)
+                                } else {
+                                    playerTextSize(R.dimen.ts_26)
+                                },
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -240,7 +251,9 @@ fun PlayerTopBar(state: PlayerUiState, actions: PlayerActions) {
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(top = 2.dp),
+                                    // 小窗两行之间的留白再收一点（用户要求分辨率那行往上移），
+                                    // 全屏保持原间距不动。
+                                    modifier = Modifier.padding(top = if (state.previewMode) 0.dp else 2.dp),
                                 )
                             }
                         }

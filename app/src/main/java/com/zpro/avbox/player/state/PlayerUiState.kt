@@ -1,5 +1,6 @@
 package com.zpro.avbox.player.state
 
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -188,9 +189,22 @@ class PlayerUiState {
     var pathHintSeq: Int by mutableStateOf(0)
         private set
 
+    /**
+     * 提示的**到期时刻**（`SystemClock.elapsedRealtime()` 口径）。
+     *
+     * ⚠️ 不能用「组合里的 delay」当唯一计时器：进全屏页会走内核交接，控制器宿主
+     * `ComposeView` 被摘出 View 树 ⇒ 整棵组合销毁、`LaunchedEffect` 的 delay 被取消；
+     * 提示状态却留在本对象里，返回小窗重新组合后又原样画出来（真机表现：从大屏播放
+     * 很久返回，还在显示「正在播放缓存」）。到期时刻与组合生命周期解耦，重新组合时
+     * 先看有没有过期，过期就立即收起。
+     */
+    var pathHintDeadlineMs: Long by mutableStateOf(0L)
+        private set
+
     fun showPathHint(path: PlaybackPath) {
         pathHint = path
         pathHintSeq++
+        pathHintDeadlineMs = SystemClock.elapsedRealtime() + PATH_HINT_DURATION_MS
     }
 
     fun hidePathHint() {
@@ -219,7 +233,15 @@ class PlayerUiState {
     var episodeSheet: EpisodeSheetState? by mutableStateOf(null)
         private set
 
+    /**
+     * 打开选集面板。
+     *
+     * ⚠️ 必须顺手关掉投屏面板：两者都通过 `SheetHost` 的单槽渲染（投屏面板内部的
+     * `PlayerDialog` 也是一层 `AVBoxBottomSheet`）。若投屏面板还占着槽位就发选集请求，
+     * 选集会被覆盖/清掉 —— 真机表现为「先点投屏，再点全部，没有弹窗」。
+     */
     fun openEpisodeSheet(sheet: EpisodeSheetState) {
+        castSheet = null
         episodeSheet = sheet
         episodeSheetOpen = true
     }
@@ -261,7 +283,15 @@ class PlayerUiState {
         subtitleSearchSheet = null
     }
 
+    /**
+     * 打开投屏面板。
+     *
+     * 同样要关掉选集面板：投屏与选集都可能占住 `SheetHost` 的同一个槽位，
+     * 留着另一方会让后打开的那个显示不出来。
+     */
     fun openCastSheet(sheet: CastSheetState) {
+        episodeSheetOpen = false
+        episodeSheet = null
         castSheet = sheet
     }
 
@@ -299,6 +329,21 @@ class PlayerUiState {
 
     var lifecyclePaused: Boolean by mutableStateOf(false)
         private set
+
+    /**
+     * 用户是否主动暂停了播放（跨页面共享的**意图**，不是内核状态）。
+     *
+     * 由播放器的播放/暂停按钮写入，小窗返回时读它决定要不要继续播。
+     * ⚠️ 与 [lifecyclePaused] 分开：后者是「离开前台时是否在播」的临时标记，
+     * 会被各页面的 hostPause/hostResume 反复改写（两个 PlayContainer 共享同一个
+     * controller），拿它判断用户意图会互相污染（2026-12-12 反复出错的根因）。
+     */
+    var userPaused: Boolean by mutableStateOf(false)
+        private set
+
+    fun updateUserPaused(value: Boolean) {
+        userPaused = value
+    }
 
     var canChangePosition: Boolean by mutableStateOf(true)
         private set
@@ -558,6 +603,11 @@ class PlayerUiState {
     fun updateParseListVersion(value: Int) {
         parseListVersion = value
     }
+
+    companion object {
+        /** 路径提示的展示时长（毫秒）：状态写入到期时刻，渲染层按剩余时间计时。 */
+        const val PATH_HINT_DURATION_MS = 4000L
+    }
 }
 
 enum class LockVisibility { GONE, HIDDEN, SHOWN }
@@ -665,9 +715,14 @@ class EpisodeSheetState(
     val qualityOptions: List<String> = emptyList(),
     val qualitySelected: Int = 0,
     val onSelectQuality: ((Int) -> Unit)? = null,
-    val onToggleCacheMode: (() -> Unit)? = null,
+    /** 切「全部 / 缓存」：true = 切到仅缓存。带方向，两条路径的副作用不同。 */
+    val onSelectCacheMode: ((Boolean) -> Unit)? = null,
     /** 「全部剧集」正在联网拉取：缓存入口首次切全部有几秒空窗，必须有反馈。 */
     val loading: Boolean = false,
+    /** 「全部剧集」拉取失败（断网 / 源失效）：面板给失败态 + 重试，而不是一直转圈。 */
+    val loadFailed: Boolean = false,
+    /** 失败态的「重试」。 */
+    val onRetryLoad: (() -> Unit)? = null,
     /** true = 不透明（叠在视频上）；false = 磨砂（叠在页面内容上）。 */
     val opaque: Boolean = true,
     val onSelect: (Int) -> Unit,

@@ -78,6 +78,9 @@ open class BasePlayerView @JvmOverloads constructor(
 
     protected var playbackPosition = 0L
 
+    /** 内核尚未建立时收到的倍速请求，建好内核后补发一次。 */
+    private var pendingKernelSpeed: Float? = null
+
     private val zeroStartKeys = LinkedHashSet<String>()
 
     private var lastReportedPlayState = PlayState.IDLE
@@ -120,6 +123,9 @@ open class BasePlayerView @JvmOverloads constructor(
     }
 
     open fun start() {
+        // 只要真的起播（含自动起播 / 切集 / 换源），就清掉「用户暂停」意图，
+        // 否则下一次从小窗返回会误判成「暂停着离开」。
+        userPaused = false
         if (isInIdleState() || isInStartAbortState()) {
             startPlay()
             return
@@ -177,6 +183,10 @@ open class BasePlayerView @JvmOverloads constructor(
         kernelPlayer = player
         setInitOptions()
         player.initPlayer()
+        pendingKernelSpeed?.let {
+            player.setSpeed(it)
+            pendingKernelSpeed = null
+        }
         setOptions()
     }
 
@@ -449,11 +459,18 @@ open class BasePlayerView @JvmOverloads constructor(
         get() = kernelPlayer?.tcpSpeed ?: 0L
 
     open fun setSpeed(speed: Float) {
-        if (isInPlaybackState()) kernelPlayer?.setSpeed(speed)
+        // 不能在「非播放中」直接丢弃：起播前 / 切集重建内核的那几百毫秒里收到请求是常态，
+        // 丢掉会让倍速静默失效而上层仍显示已设置。内核自己会缓存参数并在 prepare 时补上。
+        val player = kernelPlayer
+        if (player == null) {
+            pendingKernelSpeed = speed
+            return
+        }
+        player.setSpeed(speed)
     }
 
     open val speed: Float
-        get() = if (isInPlaybackState()) kernelPlayer?.speed ?: 1f else 1f
+        get() = kernelPlayer?.speed ?: pendingKernelSpeed ?: 1f
 
     open fun isMute(): Boolean = false
 
@@ -651,8 +668,27 @@ open class BasePlayerView @JvmOverloads constructor(
 
     open fun isFullScreen(): Boolean = false
 
+    /**
+     * 用户是否主动暂停（跨页面共享的意图）。
+     *
+     * ⚠️ 必须存在**内核视图**上，不能存在 `PlayerUiState` 里：详情页小窗与播放页各有
+     * 自己的 `PlayContainer`，而每个容器都会 new 一个 `VideoPlayerController`
+     * （各有一份 `PlayerUiState`）⇒ 播放页里点暂停写在它的 state 上，
+     * 详情页 `reclaimHandover` 读自己那份永远是初始值，小窗返回就会误判
+     * （2026-12-12 反复改不动的真正原因）。内核视图是两侧共享的唯一实例。
+     */
+    @Volatile
+    var userPaused: Boolean = false
+        private set
+
     open fun togglePlay() {
-        if (isPlaying) pause() else start()
+        if (isPlaying) {
+            userPaused = true
+            pause()
+        } else {
+            userPaused = false
+            start()
+        }
     }
 
     open fun doScreenShot(): Bitmap? = activeRenderView?.doScreenShot()

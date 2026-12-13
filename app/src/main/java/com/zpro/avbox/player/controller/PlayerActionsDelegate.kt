@@ -87,6 +87,8 @@ internal class PlayerActionsDelegate(private val host: VideoPlayerController) : 
 
     override fun onPlayPauseClicked() {
         if (host.state.tipVisible && !host.isInPlaybackState()) return
+        // `togglePlay()` 内部会维护内核上的 `userPaused`（跨页面共享的意图），
+        // 不要在这里读 state 反推 —— 每个 PlayContainer 有独立的 PlayerUiState。
         host.videoView?.togglePlay()
         keepControlsAlive()
     }
@@ -244,8 +246,12 @@ internal class PlayerActionsDelegate(private val host: VideoPlayerController) : 
     }
 
     override fun onParamsClicked() {
+        AppLog.i("echo-params-click: enter preview=${host.state.previewMode} locked=${host.state.locked}")
         keepControlsAlive()
-        host.state.openParamsSheet(host.config.buildParamsSheet())
+        val built = host.config.buildParamsSheet()
+        AppLog.i("echo-params-click: built=${built != null}")
+        host.state.openParamsSheet(built)
+        AppLog.i("echo-params-click: state=${host.state.paramsSheet != null}")
     }
 
     override fun onInfoOsdClicked() {

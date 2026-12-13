@@ -1198,11 +1198,25 @@ class PlaybackController {
         this.progress.setPendingInherit(key, progress)
     }
 
+    /**
+     * 集名展示转换钩子（可选）。
+     *
+     * `player` 包不允许依赖 `data`（净化规则在 data 层），所以由宿主注入：
+     * `PlayContainer` 在容器初始化/净化开关切换时设置它，把「站点集名」换成展示名。
+     * null = 原样显示。
+     */
+    private var titleTransform: ((String?) -> String?)? = null
+
+    fun setTitleTransform(transform: ((String?) -> String?)?) {
+        titleTransform = transform
+    }
+
     fun publishTitle() {
         if (view == null) return
         val currentVod = vod() ?: return
         val vs = currentSeries(currentVod.playFlag, currentVod.playIndex) ?: return
-        view?.setTitle(currentVod.name + " " + vs.name)
+        val displayName = titleTransform?.invoke(vs.name) ?: vs.name
+        view?.setTitle(currentVod.name + " " + displayName)
     }
 
     private val starter: PlaybackStarter = PlaybackStarter(object : PlaybackStarter.Host {

@@ -296,6 +296,20 @@ class PlayerKernelView : BasePlayerView, DrawHandler.Callback {
         showFrameCover()
     }
 
+    /**
+     * 是否有「可以显示的画面」（暂停中也有最后一帧）。
+     *
+     * 用于 [com.zpro.avbox.player.PlaybackEngine.attach] 决定要不要盖黑幕：
+     * 暂停接管同一内容时必须保留最后一帧，不能盖。
+     */
+    fun hasRenderableFrame(): Boolean {
+        if (mediaPlayer == null) return false
+        return when (playState) {
+            PlayState.IDLE, PlayState.ERROR, PlayState.START_ABORT -> false
+            else -> true
+        }
+    }
+
     private fun showFrameCover() {
         var cover = frameCover
         if (cover == null) {

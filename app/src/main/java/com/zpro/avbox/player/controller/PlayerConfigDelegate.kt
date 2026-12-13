@@ -21,22 +21,13 @@ import kotlinx.coroutines.flow.combine
 import org.json.JSONException
 import org.json.JSONObject
 
-private const val SPEED_RETRY_MAX = 30
 private const val DECODE_PENDING_TIMEOUT_MS = 10000L
 
 internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
 
     private data class PendingDecode(val value: String, val at: Long, val generation: Int)
 
-    private var speedRetryCount = 0
-
     private val pendingDecode = MutableStateFlow<PendingDecode?>(null)
-
-    private val speedRetryRunnable by lazy { Runnable { applySpeedWhenReady() } }
-
-    fun cancelSpeedRetry() {
-        host.uiHandler.removeCallbacks(speedRetryRunnable)
-    }
 
     fun updatePlayerCfgState() {
         val cfg = host.playerConfig ?: return
@@ -66,7 +57,14 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
     }
 
     fun buildParamsSheet(): ParamsSheetState? {
-        val cfg = host.playerConfig ?: return null
+        // 诊断：区分「配置未就绪」与「面板构造失败」——前者会静默返回 null，
+        // 表现为点「参数」毫无反应、触摸穿透到下层页面。
+        val cfg = host.playerConfig
+        if (cfg == null) {
+            AppLog.i("echo-params-build: cfg=null skip")
+            return null
+        }
+        AppLog.i("echo-params-build: cfg ok keys=${cfg.keys().asSequence().joinToString(",")}")
         val speed = cfg.optDouble("sp", 1.0).toFloat()
         val playerType = cfg.optInt("pl", 2)
         val players = sheetPlayerOrder(PlayerCatalog.all())
@@ -137,6 +135,7 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
                 null
             },
         )
+        AppLog.i("echo-params-build: done")
     }
 
     internal fun refreshParamsSheet() {
@@ -233,19 +232,16 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
         host.listener?.replay(false)
     }
 
-    fun applySpeedWhenReady() {
-        if (host.isInPlaybackState()) {
-            speedRetryCount = 0
-            try {
-                host.playerConfig?.let { host.videoView?.setSpeed(it.getDouble("sp").toFloat()) }
-            } catch (e: JSONException) {
-                AppLog.e("VideoPlayerController", e)
-            }
-        } else if (speedRetryCount < SPEED_RETRY_MAX) {
-            speedRetryCount++
-            host.uiHandler.removeCallbacks(speedRetryRunnable)
-            host.uiHandler.postDelayed(speedRetryRunnable, 100)
-        }
+    /**
+     * 起播时把本剧的倍速下发给内核。
+     *
+     * 这里**不做「等播放状态就绪」的轮询**：以前的实现在 3s 内没等到就绪就放弃，慢源起播必丢倍速，
+     * 且计数到顶后连下一次起播也不再重试。内核（`PlayerEngine`）自身会缓存 PlaybackParameters
+     * 并在 prepare 前后补发，视图层也会暂存内核建立前的请求，所以直接下发即可。
+     */
+    fun applySpeedFromConfig() {
+        val cfg = host.playerConfig ?: return
+        host.videoView?.setSpeed(cfg.optDouble("sp", 1.0).toFloat())
     }
 
     fun markTimeStart() {

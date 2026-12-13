@@ -276,7 +276,11 @@ class PlaybackEngine(context: Context) : PlaybackHostApi, VideoCodecObserver {
         if (released) return
         if (liveMode) exitLiveState()
         pageRef = WeakReference(page)
-        if (!videoView.isPlaying) videoView.coverVideoFrame()
+        // ⚠️ 不要再按 `!isPlaying` 盖黑幕：`coverVideoFrame()` 铺的是**纯黑 View**（不是封面图），
+        // 而「暂停着从播放页返回小窗」正是 `isPlaying=false` ⇒ 整块画面被盖黑，
+        // 暂停返回永远看不到当前帧（2026-12-12 用户三次反馈「还是黑的」）。
+        // 只有**换了内容**（没有可显示的画面）才需要盖住；同一内容接管时保留解码器最后一帧。
+        if (!videoView.isPlaying && !videoView.hasRenderableFrame()) videoView.coverVideoFrame()
         val bridge = page.viewBridge()
         controller.attachViewBridge(bridge)
         controller.playerCfg()?.let { bridge.applyPlayerConfig(it) }

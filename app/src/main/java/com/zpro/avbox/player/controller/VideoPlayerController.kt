@@ -338,7 +338,6 @@ class VideoPlayerController(
         uiHandler.removeCallbacks(idleHideRunnable)
         uiHandler.removeCallbacks(lockHideRunnable)
         actions.cancelKeySeekCommit()
-        config.cancelSpeedRetry()
         uiHandler.removeCallbacks(tapConfirmRunnable)
     }
 
@@ -568,7 +567,7 @@ class VideoPlayerController(
     }
 
     override fun resetSpeed() {
-        config.applySpeedWhenReady()
+        config.applySpeedFromConfig()
     }
 
     override fun onBackPressed(): Boolean {

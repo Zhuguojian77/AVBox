@@ -8,11 +8,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.calculateStartPadding
@@ -35,6 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -48,7 +46,7 @@ import com.zpro.avbox.ui.components.ProvideTmdbPosterLookup
 import com.zpro.avbox.ui.components.SegmentOption
 import kotlinx.coroutines.flow.drop
 
-/** 顺序即展示顺序（缓存居中）；`AnimatedContent` 的滑动方向按 ordinal 判断，两者必须一致 */
+/** 分段顺序即展示顺序（缓存居中）；添加新分段时插在这里，不要改已有项的先后 */
 private enum class RecordsMode {
     History,
     Offline,
@@ -228,7 +226,10 @@ fun RecordsPage(
             }
         },
     ) { topPad, _ ->
-        Column(modifier = Modifier.fillMaxSize()) {
+        // 分段控件跟内容一起滚：放进各 Tab 的滚动容器里作「全宽首项」，
+        // 内容超一屏时整页滚动（顶栏仍是 Scaffold 上常驻的那条）。
+        // 加载态 / 空态不可滚，各 Tab 会把它当普通首元素常驻。
+        val segmentHeader: @Composable (Modifier) -> Unit = { headerModifier ->
             CapsuleSegmentedButton(
                 // 顺序即展示顺序：缓存放在中间一档（收藏与缓存互换）
                 options = listOf(
@@ -252,72 +253,70 @@ fun RecordsPage(
                 onOptionSelected = { mode = it },
                 // 与配置管理页顶部保持一致（surfaceBright、默认填充样式、无按压变形）
                 containerColor = MaterialTheme.colorScheme.surfaceBright,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp + navStart, end = 16.dp, top = topPad + 8.dp),
+                // 顶栏高度由这里补：列表在顶栏下方绘制，滚动时内容从顶栏下沿穿过。
+                modifier = headerModifier.padding(top = topPad + 8.dp),
             )
-            AnimatedContent(
-                targetState = mode,
-                transitionSpec = {
-                    val toRight = targetState.ordinal > initialState.ordinal
-                    (
-                        slideInHorizontally(spring(stiffness = Spring.StiffnessMedium)) { full ->
-                            if (toRight) full / 4 else -full / 4
-                        } + fadeIn(spring(stiffness = Spring.StiffnessMedium))
-                        ).togetherWith(
-                        slideOutHorizontally(spring(stiffness = Spring.StiffnessMedium)) { full ->
-                            if (toRight) -full / 4 else full / 4
-                        } + fadeOut(spring(stiffness = Spring.StiffnessMedium))
+        }
+        AnimatedContent(
+            targetState = mode,
+            transitionSpec = {
+                // 只能淡变，不能左右滑动：分段控件就在各 Tab 的滚动内容里（首项），
+                // 滑动会把它一起拖走（两个 Tab 的分段控件同时滑出/滑入），看着像控件在乱跑。
+                // 淡变时两侧的分段控件内容与位置一致 ⇒ 视觉上它就是静止的。
+                fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) togetherWith
+                    fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+            },
+            modifier = Modifier.fillMaxSize(),
+            label = "recordsSegment",
+        ) { m ->
+            when (m) {
+                RecordsMode.History -> ProvideTmdbPosterLookup(historyVm) {
+                    HistoryTab(
+                        vm = historyVm,
+                        listState = historyListState,
+                        editMode = historyEdit,
+                        selected = historySelected,
+                        onToggleSelected = { historyVm.toggleSelected(it) },
+                        onRequestDelete = { dialog = RecordsDialog.DeleteHistoryItem(it) },
+                        header = segmentHeader,
+                        navStart = navStart,
+                        navBottom = navBottom,
                     )
-                },
-                label = "recordsSegment",
-            ) { m ->
-                when (m) {
-                    RecordsMode.History -> ProvideTmdbPosterLookup(historyVm) {
-                        HistoryTab(
-                            vm = historyVm,
-                            listState = historyListState,
-                            editMode = historyEdit,
-                            selected = historySelected,
-                            onToggleSelected = { historyVm.toggleSelected(it) },
-                            onRequestDelete = { dialog = RecordsDialog.DeleteHistoryItem(it) },
-                            navStart = navStart,
-                            navBottom = navBottom,
-                        )
-                    }
+                }
 
-                    RecordsMode.Collect -> ProvideTmdbPosterLookup(collectVm) {
-                        CollectTab(
-                            vm = collectVm,
-                            listState = collectListState,
-                            editMode = collectEdit,
-                            selected = collectSelected,
-                            onToggleSelected = { collectVm.toggleSelected(it) },
-                            onRequestDelete = { dialog = RecordsDialog.DeleteCollectItem(it) },
-                            navStart = navStart,
-                            navBottom = navBottom,
-                        )
-                    }
+                RecordsMode.Collect -> ProvideTmdbPosterLookup(collectVm) {
+                    CollectTab(
+                        vm = collectVm,
+                        listState = collectListState,
+                        editMode = collectEdit,
+                        selected = collectSelected,
+                        onToggleSelected = { collectVm.toggleSelected(it) },
+                        onRequestDelete = { dialog = RecordsDialog.DeleteCollectItem(it) },
+                        header = segmentHeader,
+                        navStart = navStart,
+                        navBottom = navBottom,
+                    )
+                }
 
-                    RecordsMode.Offline -> ProvideTmdbPosterLookup(offlineVm) {
-                        OfflineTab(
-                            vm = offlineVm,
-                            listState = offlineListState,
-                            editMode = offlineEdit,
-                            selected = offlineSelected,
-                            onToggleSelected = { offlineVm.toggleSelected(it) },
-                            onRequestDelete = { dialog = RecordsDialog.DeleteOfflineGroup(it) },
-                            onOpenGroup = { card ->
-                                OfflineSeriesActivity.start(
-                                    context = context,
-                                    groupKey = card.group.groupKey,
-                                    title = card.group.vodName,
-                                )
-                            },
-                            navStart = navStart,
-                            navBottom = navBottom,
-                        )
-                    }
+                RecordsMode.Offline -> ProvideTmdbPosterLookup(offlineVm) {
+                    OfflineTab(
+                        vm = offlineVm,
+                        listState = offlineListState,
+                        editMode = offlineEdit,
+                        selected = offlineSelected,
+                        onToggleSelected = { offlineVm.toggleSelected(it) },
+                        onRequestDelete = { dialog = RecordsDialog.DeleteOfflineGroup(it) },
+                        onOpenGroup = { card ->
+                            OfflineSeriesActivity.start(
+                                context = context,
+                                groupKey = card.group.groupKey,
+                                title = card.group.vodName,
+                            )
+                        },
+                        header = segmentHeader,
+                        navStart = navStart,
+                        navBottom = navBottom,
+                    )
                 }
             }
         }
@@ -410,3 +409,14 @@ fun RecordsPage(
         )
     }
 }
+
+/**
+ * 分段控件的左右留白（加载态 / 空态专用）。
+ *
+ * 正常内容态它作为全宽 header item 在网格里，左右留白由网格 `contentPadding` 给；
+ * 加载态 / 空态不可滚动，得自己补上同一份留白。
+ */
+internal fun segmentHeaderInset(navStart: Dp): Modifier =
+    Modifier
+        .fillMaxWidth()
+        .padding(start = 16.dp + navStart, end = 16.dp)

@@ -15,11 +15,14 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -61,6 +64,8 @@ internal fun HistoryTab(
     selected: Set<String>,
     onToggleSelected: (String) -> Unit,
     onRequestDelete: (VodInfo) -> Unit,
+    /** 分段控件：内容态作为网格首项一起滚，加载/空态常驻在顶部。 */
+    header: @Composable (Modifier) -> Unit,
     navStart: Dp,
     navBottom: Dp,
 ) {
@@ -74,24 +79,32 @@ internal fun HistoryTab(
     val nowMsState = rememberMinuteTickState()
 
     when {
-        incognito -> LoadStateBox(
-            state = LoadState.Empty,
-            emptyText = stringResource(R.string.history_incognito),
-            errorText = "",
-            retryText = "",
-            emptyIconRes = R.drawable.ic_empty_record,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(bottom = navBottom),
-        )
+        incognito -> Column(modifier = Modifier.fillMaxSize()) {
+            header(segmentHeaderInset(navStart))
+            LoadStateBox(
+                state = LoadState.Empty,
+                emptyText = stringResource(R.string.history_incognito),
+                errorText = "",
+                retryText = "",
+                emptyIconRes = R.drawable.ic_empty_record,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(bottom = navBottom),
+            )
+        }
 
-        loading -> Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(bottom = navBottom),
-            contentAlignment = Alignment.Center,
-        ) {
-            ContainedLoadingIndicator(Modifier.size(64.dp))
+        loading -> Column(modifier = Modifier.fillMaxSize()) {
+            header(segmentHeaderInset(navStart))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(bottom = navBottom),
+                contentAlignment = Alignment.Center,
+            ) {
+                ContainedLoadingIndicator(Modifier.size(64.dp))
+            }
         }
 
         else -> AnimatedContent(
@@ -104,16 +117,20 @@ internal fun HistoryTab(
             label = "historyContent",
         ) { content ->
             if (content.items.isEmpty()) {
-                LoadStateBox(
-                    state = LoadState.Empty,
-                    emptyText = stringResource(R.string.history_empty),
-                    errorText = "",
-                    retryText = "",
-                    emptyIconRes = R.drawable.ic_empty_record,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(bottom = navBottom),
-                )
+                Column(modifier = Modifier.fillMaxSize()) {
+                    header(segmentHeaderInset(navStart))
+                    LoadStateBox(
+                        state = LoadState.Empty,
+                        emptyText = stringResource(R.string.history_empty),
+                        errorText = "",
+                        retryText = "",
+                        emptyIconRes = R.drawable.ic_empty_record,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(bottom = navBottom),
+                    )
+                }
             } else {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val columns = WindowSize.rowColumns((maxWidth - 32.dp - navStart).value.toInt(), 3)
@@ -124,12 +141,15 @@ internal fun HistoryTab(
                         contentPadding = PaddingValues(
                             start = 16.dp + navStart,
                             end = 16.dp,
-                            top = 12.dp,
                             bottom = 8.dp + navBottom,
                         ),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        // 分段控件是首项 ⇒ 整页一起滚（顶栏下的 topPad 由它自己补）。
+                        item(key = "recordsSegment", span = { GridItemSpan(maxLineSpan) }) {
+                            header(Modifier.fillMaxWidth())
+                        }
                         items(content.items, key = { HistoryViewModel.key(it) }) { item ->
                             val itemKey = HistoryViewModel.key(item)
                             HistoryRow(
@@ -156,10 +176,9 @@ internal fun HistoryTab(
                                     if (editMode) {
                                         onToggleSelected(itemKey)
                                     } else {
-                                        // 历史不再区分在线/离线：统一进详情页，用小屏播放区续播。
-                                        // `entry` 决定选集列表默认模式，`autoPlay` 让详情页直接起播。
-                                        // 历史记录统一进详情页续播：不再按「上次从哪个入口播」决定选集视图，
-                                        // 一律默认展示全部剧集（用户想看缓存可以自己切）。
+                                        // 统一进详情页续播：`autoPlay` 让详情页直接起播。
+                                        // 若详情加载失败而本地有这一组缓存，详情页会自己转去缓存播放
+                                        //（见 `DetailViewModel.tryPlayCacheWhenEmpty`），所以这里不预判。
                                         context.jumpToDetail(
                                             id = item.id,
                                             sourceKey = item.sourceKey,

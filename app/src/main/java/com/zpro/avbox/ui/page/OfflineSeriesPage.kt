@@ -65,7 +65,11 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -182,6 +186,9 @@ fun OfflineSeriesScreen(
     val selectedIds by vm.selected.collectAsStateWithLifecycle()
     var confirmDeleteEpisode by remember { mutableStateOf<OfflineEpisodeRow?>(null) }
     var confirmDeleteSelected by remember { mutableStateOf(false) }
+    // 拖动期间的临时顺序（null = 没有正在进行的拖拽）。
+    // 提到这里是为了让顶栏的「一键反转」能判断「手势未提交」，避免反转与拖拽打架。
+    var dragOrder by remember { mutableStateOf<List<Int>?>(null) }
 
     // 多选集合随列表收缩：某集被删掉后自动剔除，选空则退出多选（同记录页）。
     LaunchedEffect(rows) {
@@ -193,8 +200,7 @@ fun OfflineSeriesScreen(
     }
 
     AppTopBarScaffold(
-        // 顶栏固定不折叠：列表滚动时标题栏保持原位
-        collapseEnabled = false,
+        // 顶栏固定不折叠（现为共享组件默认值）：列表滚动时标题栏保持原位
         titleContent = {
             Text(
                 text = title.ifEmpty { stringResource(R.string.offline_tab) },
@@ -220,11 +226,19 @@ fun OfflineSeriesScreen(
                 if (rows.isNotEmpty()) {
                     when {
                         reorderMode -> {
-                            // 拖拽模式下只留「完成」：删除收起来，避免拖拽时误触
+                            // 拖拽模式下收起点删除，避免拖拽时误触；「完成」后面跟「一键反转」。
                             ManageActionIcon(
                                 iconRes = R.drawable.ic_check,
                                 contentDescription = stringResource(R.string.common_done),
                                 onClick = { vm.exitReorder() },
+                            )
+                            // 一键反转：把当前展示顺序整体倒置（先拖再转也是眼前那列的镜像）。
+                            // 拖拽进行中禁用 —— 手势未提交时反转会让正在拖的那行跳位。
+                            ManageActionIcon(
+                                iconRes = R.drawable.ic_episode_order_reverse,
+                                contentDescription = stringResource(R.string.offline_reorder_reverse),
+                                enabled = rows.size > 1 && dragOrder == null,
+                                onClick = { vm.reverseOrder() },
                             )
                         }
                         selectMode -> {
@@ -281,9 +295,9 @@ fun OfflineSeriesScreen(
             var dragAccum by remember { mutableStateOf(0f) }
 
             // 拖动期间维护一份临时顺序：库负责手势识别、让位动画与自动滚动，这里只管数据。
-            var order by remember { mutableStateOf<List<Int>?>(null) }
-            val displayRows = remember(rows, order) {
-                val current = order
+            // 状态提升到页面级（`dragOrder`），顶栏「一键反转」要据此禁用。
+            val displayRows = remember(rows, dragOrder) {
+                val current = dragOrder
                 if (current == null) {
                     rows
                 } else {
@@ -313,7 +327,7 @@ fun OfflineSeriesScreen(
                 val current = displayRows.map { it.episode.episodeIndex }.toMutableList()
                 val moved = current.removeAt(fromPos)
                 current.add(toPos, moved)
-                order = current
+                dragOrder = current
                 haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
             }
             Box(modifier = Modifier.fillMaxSize()) {
@@ -353,14 +367,21 @@ fun OfflineSeriesScreen(
                         showPauseAll = hasRunnable,
                         allDone = allDone,
                         onPlayAll = {
+                            // 离开本页去播放：多选/拖拽是就地编辑态，留着会让返回后
+                            // 顶栏按钮与勾选残留，用户还得手动退出一次（需求：进播放页自动退出）。
                             val index = rows.firstOrNull {
                                 it.episode.status == OfflineEpisode.STATUS_DONE
                             }?.episode?.episodeIndex
-                            if (index != null) onPlay(groupKey, index)
+                            if (index != null) {
+                                vm.exitTransientModes()
+                                onPlay(groupKey, index)
+                            }
                         },
                         onCoverClick = {
                             // 头部卡片本身带全量标识：sourceKey / vodId / 片名 / 封面。
+                            // 进详情页同样属于「离开本页的导航」，先退出就地编辑态。
                             val header = rows.first().episode
+                            vm.exitTransientModes()
                             onOpenDetail(header.sourceKey, header.vodId, title, header.vodPic)
                         },
                         onResumeAll = { vm.resumeAll() },
@@ -397,8 +418,8 @@ fun OfflineSeriesScreen(
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     },
                                     onDragStopped = {
-                                        order?.let { vm.applyReorder(it) }
-                                        order = null
+                                        dragOrder?.let { vm.applyReorder(it) }
+                                        dragOrder = null
                                     },
                                     dragGestureDetector = clampedDragDetector(
                                         listState = listState,
@@ -436,21 +457,8 @@ fun OfflineSeriesScreen(
                     }
                 }
             }
-            // 顶栏底衬：盖住列表滚到顶栏下方的那一段。
-            //
-            // 为什么画在这里而不是给 AppTopBarScaffold 加参数 —— 改共享组件签名会让
-            // 该页的 Compose 合成类结构变化，真机上曾直接 NoClassDefFoundError 闪退；
-            // 页面内自己盖一层，既不影响其他页面，也没有跨模块的类结构风险。
-            //
-            // 用**纯色实心**而不是渐变：这一页的列表行是整块卡片，渐变到任何程度的
-            // 半透明都会让卡片文字透上来；实心块边界就是清晰的顶栏下沿。
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(topPad)
-                    .align(Alignment.TopCenter)
-                    .background(MaterialTheme.colorScheme.surfaceContainer),
-            )
+            // 顶栏底衬交给 AppTopBarScaffold 的模糊渐变（TopScrim）：
+            // 这里不再自绘纯色块，否则会把共享组件那层模糊整块盖掉。
             }
             }
         }
@@ -721,8 +729,21 @@ private fun EpisodeCacheRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val status = statusText(row)
+                val watchedPercent = row.watchedPercent
                 Text(
-                    text = statusText(row),
+                    text = if (watchedPercent == null) {
+                        AnnotatedString(status)
+                    } else {
+                        // 「已观看 10%」紧跟状态文案后面拼在同一行，不靠右对齐
+                        buildAnnotatedString {
+                            append(status)
+                            append(" · ")
+                            withStyle(SpanStyle(color = MaterialTheme.colorScheme.primary)) {
+                                append(stringResource(R.string.offline_watched_percent, watchedPercent))
+                            }
+                        }
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (episode.status == OfflineEpisode.STATUS_FAILED) {
                         MaterialTheme.colorScheme.error

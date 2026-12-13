@@ -6,10 +6,13 @@ import com.zpro.avbox.api.ApiConfig
 import com.zpro.avbox.api.TmdbPoster
 import com.zpro.avbox.bean.TmdbPosterCache
 import com.zpro.avbox.data.AppGraph
+import com.zpro.avbox.data.EpisodeProgress
 import com.zpro.avbox.data.OfflineEpisode
 import com.zpro.avbox.offline.OfflineLive
 import com.zpro.avbox.offline.OfflineTaskManager
 import com.zpro.avbox.offline.OfflineEpisodeOrder
+import com.zpro.avbox.util.HistoryHelper
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,6 +31,8 @@ data class OfflineEpisodeRow(
      * 「等待中」的时钟图标再跳成箭头（暂停→继续时闪一下）。为 true 时按下载中渲染。
      */
     val hasSlot: Boolean = false,
+    /** 该集的观看百分比（0~100，null = 没看过）：来自 [EpisodeProgress]。 */
+    val watchedPercent: Int? = null,
 ) {
     /**
      * 已下载字节：**优先取实时进度**。
@@ -137,6 +142,9 @@ class OfflineSeriesViewModel : ViewModel(), TmdbPosterCache {
 
     private var latest: List<OfflineEpisode> = emptyList()
 
+    /** 集级观看百分比快照（`owner\u0001集标识` → 百分比），随 [EpisodeProgress] 刷新。 */
+    private var watched: Map<String, Int> = emptyMap()
+
     private var groupKey: String = ""
 
     /** 整组被删除（或无任何缓存条目）时回调，宿主用来关闭页面。 */
@@ -162,6 +170,18 @@ class OfflineSeriesViewModel : ViewModel(), TmdbPosterCache {
 
     fun exitReorder() {
         _reorderMode.value = false
+    }
+
+    /**
+     * 一次性退出「多选 / 拖拽」这类就地编辑态。
+     *
+     * 用于离开本页的导航（点封面进详情、点播放全部进播放页）：两种情况都会离开当前页，
+     * 编辑态留着会让返回时顶栏还停在完成/删除那一排、勾选也还在，用户得再手动退一次。
+     * 两个模式互斥，这里只按需清空，避免把另一个模式的选中集无谓地重置掉。
+     */
+    fun exitTransientModes() {
+        if (_selectedMode.value) exitSelect()
+        if (_reorderMode.value) exitReorder()
     }
 
     /** 多选删除模式（右上角按钮开启），交互逻辑与记录页一致。 */
@@ -211,6 +231,23 @@ class OfflineSeriesViewModel : ViewModel(), TmdbPosterCache {
         publish()
     }
 
+    /**
+     * 一键反转当前展示顺序（拖拽模式右上角按钮）。
+     *
+     * 以**当前展示顺序**（已叠加自定义顺序）为基准整体倒置后落盘，
+     * 所以「先拖两下再反转」的结果也是用户眼前那一列的镜像，不会跳回原始顺序。
+     * 集本身不动 —— `episodeIndex` 同时是源站集号、缓存目录名与播放 key，
+     * 这里只改展示/连播顺序（与 [applyReorder] 同一条链路）。
+     */
+    fun reverseOrder() {
+        val current = _rows.value.map { it.episode.episodeIndex }
+        if (current.size < 2) return
+        val reversed = current.reversed()
+        customOrder = reversed
+        persistOrder(reversed)
+        publish()
+    }
+
     private fun loadOrder() {
         customOrder = OfflineEpisodeOrder.load(groupKey)
     }
@@ -256,6 +293,12 @@ class OfflineSeriesViewModel : ViewModel(), TmdbPosterCache {
                 }
             }
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            EpisodeProgress.percents.collect { map ->
+                watched = if (HistoryHelper.isIncognito()) emptyMap() else map
+                withContext(Dispatchers.Main) { publish() }
+            }
+        }
     }
 
     private fun publish() {
@@ -269,11 +312,34 @@ class OfflineSeriesViewModel : ViewModel(), TmdbPosterCache {
         }
         val running = OfflineTaskManager.runningIds.value
         val rows = ordered(episodes).map { episode ->
-            OfflineEpisodeRow(episode, live[episode.id], hasSlot = episode.id in running)
+            OfflineEpisodeRow(
+                episode = episode,
+                live = live[episode.id],
+                hasSlot = episode.id in running,
+                watchedPercent = watchedPercentOf(episode),
+            )
         }
         _doneCount.value = episodes.count { it.status == OfflineEpisode.STATUS_DONE }
         _totalBytes.value = rows.sumOf { it.liveBytes }
         _rows.value = rows
+    }
+
+    /**
+     * 这一集看过多少。
+     *
+     * 缓存条目的集名是**下载当时的快照**（可能已被净化成 `S04E02`），而进度是按源站
+     * 集名记的 ⇒ 优先用集号对齐（两侧都能算出同一个集号），集号拿不到才退回集名。
+     */
+    private fun watchedPercentOf(episode: OfflineEpisode): Int? {
+        if (watched.isEmpty()) return null
+        val owner = EpisodeProgress.owner(episode.sourceKey, episode.vodId)
+        val byNumber = EpisodeProgress.token(episode.episodeName)
+        if (byNumber.isNotEmpty()) {
+            watched[EpisodeProgress.key(owner, byNumber)]?.let { return it }
+        }
+        val name = episode.episodeName?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (name.isEmpty()) return null
+        return watched[EpisodeProgress.key(owner, "n:" + name)]
     }
 
     fun pause(episodeId: Int) = OfflineTaskManager.pause(episodeId)

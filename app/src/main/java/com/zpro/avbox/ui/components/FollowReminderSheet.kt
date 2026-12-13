@@ -3,6 +3,8 @@ package com.zpro.avbox.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,13 +13,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,12 +27,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.res.painterResource
+
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.zpro.avbox.R
-import com.zpro.avbox.ui.theme.cardContainer
+import com.zpro.avbox.ui.player.SheetSettingsRow
+import com.zpro.avbox.ui.player.SheetSettingsRowMinHeight
+import com.zpro.avbox.ui.player.SheetSettingsTitleSize
+import androidx.compose.ui.text.font.FontWeight
+import com.zpro.avbox.ui.components.SettingsCard
+import com.zpro.avbox.ui.components.SettingsCardPosition
 
 private val ReminderHours = 0..23
 
@@ -66,133 +70,118 @@ fun FollowReminderSheet(
         confirmText = stringResource(R.string.common_save),
         onConfirm = { onSave(selectedDays, selectedHour) },
     ) {
-        // 标题行已经贴住内容，第一段不再自带顶部留白
-        ReminderSectionTitle(titleRes = R.string.follow_update_day, topPadding = 0.dp)
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        // 与播放页设置面板同一套卡片行：统一最小高度、统一标题字号、统一内边距。
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            WeekdayRes.forEachIndexed { index, nameRes ->
-                WeekdayChip(
-                    label = stringResource(nameRes),
-                    selected = index in selectedDays,
-                    onClick = {
-                        selectedDays = if (index in selectedDays) {
-                            if (selectedDays.size > 1) selectedDays - index else selectedDays
-                        } else {
-                            selectedDays + index
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-
-        ReminderGroupDivider()
-        ReminderSectionTitle(titleRes = R.string.follow_reminder_time)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-        ) {
-            Surface(
-                onClick = { timeMenuOpen = true },
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.cardContainer,
-                modifier = Modifier.fillMaxWidth(),
+            // ① 更新日：标题一行、七个星期按钮一行
+            SheetSettingsRow(
+                title = stringResource(R.string.follow_update_day),
+                position = SettingsCardPosition.FIRST,
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_follow_update_time),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp),
+                    WeekdayRes.forEachIndexed { index, nameRes ->
+                        WeekdayChip(
+                            label = stringResource(nameRes),
+                            selected = index in selectedDays,
+                            onClick = {
+                                selectedDays = if (index in selectedDays) {
+                                    if (selectedDays.size > 1) selectedDays - index else selectedDays
+                                } else {
+                                    selectedDays + index
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            sheetStyle = true,
+                        )
+                    }
+                }
+            }
+
+            // ② 更新时间：点击展开小时菜单
+            SettingsCard(position = SettingsCardPosition.MIDDLE) {
+                Box {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = SheetSettingsRowMinHeight)
+                            .clickable { timeMenuOpen = true }
+                            .padding(horizontal = 16.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.follow_reminder_time),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = SheetSettingsTitleSize,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = timeText,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = SheetSettingsTitleSize,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.Filled.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .rotate(if (timeMenuOpen) 90f else 0f),
+                        )
+                    }
+                    Box(modifier = Modifier.align(Alignment.BottomEnd)) {
+                        AVBoxOptionMenu(
+                            expanded = timeMenuOpen,
+                            options = hourOptions,
+                            selectedIndex = selectedHour,
+                            onSelect = { index ->
+                                timeMenuOpen = false
+                                selectedHour = index
+                            },
+                            onDismissRequest = { timeMenuOpen = false },
+                            modifier = Modifier.heightIn(max = HourMenuMaxHeight),
+                        )
+                    }
+                }
+            }
+
+            // ③ 更新规则：标题在左、规则文字在右（同一字号、同一行高）
+            SettingsCard(position = SettingsCardPosition.LAST) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = SheetSettingsRowMinHeight)
+                        .padding(horizontal = 16.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.follow_reminder_rule),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = SheetSettingsTitleSize,
+                        fontWeight = FontWeight.Medium,
                     )
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        text = timeText,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        text = stringResource(R.string.follow_summary, daysText, timeText),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = SheetSettingsTitleSize,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.End,
                         modifier = Modifier.weight(1f),
                     )
-                    Icon(
-                        imageVector = Icons.Filled.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .size(22.dp)
-                            .rotate(if (timeMenuOpen) 90f else 0f),
-                    )
                 }
-            }
-            Box(modifier = Modifier.align(Alignment.BottomEnd)) {
-                AVBoxOptionMenu(
-                    expanded = timeMenuOpen,
-                    options = hourOptions,
-                    selectedIndex = selectedHour,
-                    onSelect = { index ->
-                        timeMenuOpen = false
-                        selectedHour = index
-                    },
-                    onDismissRequest = { timeMenuOpen = false },
-                    modifier = Modifier.heightIn(max = HourMenuMaxHeight),
-                )
-            }
-        }
-
-        ReminderGroupDivider()
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.cardContainer,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, top = 12.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_follow_update_week),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    text = stringResource(R.string.follow_summary, daysText, timeText),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
             }
         }
 
         Spacer(Modifier.height(24.dp))
     }
-}
-
-@Composable
-private fun ReminderSectionTitle(titleRes: Int, topPadding: Dp = 16.dp) {
-    Text(
-        text = stringResource(titleRes),
-        style = MaterialTheme.typography.titleMedium,
-        color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, top = topPadding),
-    )
-}
-
-@Composable
-private fun ReminderGroupDivider() {
-    HorizontalDivider(
-        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-        thickness = 1.dp,
-        color = MaterialTheme.colorScheme.outlineVariant,
-    )
 }

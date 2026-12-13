@@ -8,6 +8,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,6 +73,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.zpro.avbox.R
+import com.zpro.avbox.ui.player.SheetSelectRowHeight
+import com.zpro.avbox.ui.player.SheetSettingsGroup
+import com.zpro.avbox.ui.player.SheetSettingsTitleSize
+import com.zpro.avbox.ui.player.SheetSmallButtonFontWeight
+import com.zpro.avbox.ui.player.SheetSmallButtonTextSize
+import com.zpro.avbox.ui.player.settingsCardPosition
 import com.zpro.avbox.bean.LiveChannelGroup
 import com.zpro.avbox.player.core.PlayState
 import com.zpro.avbox.ui.components.AVBoxAlertDialog
@@ -603,59 +611,72 @@ private fun EpgSheet(
         }
         val canCatchup = epg.canCatchup
         val now = Date()
-        LazyColumn(
-            modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp),
-            contentPadding = PaddingValues(bottom = 16.dp),
+        // 与播放页设置面板同一套卡片语言：分组圆角 + 统一行高 + 统一字号
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .heightIn(max = 520.dp)
+                .verticalScroll(rememberScrollState()),
         ) {
-            itemsIndexed(epgList) { index, item ->
-                val isNow = item.startdateTime != null && item.enddateTime != null &&
-                        !now.before(item.startdateTime) && !now.after(item.enddateTime)
-                val clickable = item.startdateTime != null && !now.before(item.startdateTime) &&
-                        (canCatchup || (item.enddateTime != null && !now.after(item.enddateTime)))
-                val selected = index == epg.lookBackIndex
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = clickable) {
-                            if (onRowClicked(index)) dismissAnimated()
+            SheetSettingsGroup {
+                epgList.forEachIndexed { index, item ->
+                    val isNow = item.startdateTime != null && item.enddateTime != null &&
+                            !now.before(item.startdateTime) && !now.after(item.enddateTime)
+                    val clickable = item.startdateTime != null && !now.before(item.startdateTime) &&
+                            (canCatchup || (item.enddateTime != null && !now.after(item.enddateTime)))
+                    val selected = index == epg.lookBackIndex
+                    SettingsCard(position = settingsCardPosition(index, epgList.size)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = SheetSelectRowHeight)
+                                .clickable(enabled = clickable) {
+                                    if (onRowClicked(index)) dismissAnimated()
+                                }
+                                .padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = item.start + "-" + item.end,
+                                fontSize = SheetSmallButtonTextSize,
+                                fontWeight = SheetSmallButtonFontWeight,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = item.title.orEmpty(),
+                                fontSize = SheetSettingsTitleSize,
+                                fontWeight = if (selected || isNow) FontWeight.Medium else FontWeight.Normal,
+                                color = when {
+                                    selected -> MaterialTheme.colorScheme.primary
+                                    isNow -> MaterialTheme.colorScheme.onSurface
+                                    clickable -> MaterialTheme.colorScheme.onSurface
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            when {
+                                selected -> Text(
+                                    text = stringResource(R.string.live_replaying),
+                                    fontSize = SheetSmallButtonTextSize,
+                                    fontWeight = SheetSmallButtonFontWeight,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                isNow -> Text(
+                                    text = stringResource(R.string.live_now_playing),
+                                    fontSize = SheetSmallButtonTextSize,
+                                    fontWeight = SheetSmallButtonFontWeight,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
                         }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = item.start + "-" + item.end,
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = item.title.orEmpty(),
-                        fontSize = 14.sp,
-                        fontWeight = if (selected || isNow) FontWeight.Bold else FontWeight.Normal,
-                        color = when {
-                            selected -> MaterialTheme.colorScheme.primary
-                            isNow -> MaterialTheme.colorScheme.onSurface
-                            clickable -> MaterialTheme.colorScheme.onSurface
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    when {
-                        selected -> Text(
-                            text = stringResource(R.string.live_replaying),
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        isNow -> Text(
-                            text = stringResource(R.string.live_now_playing),
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
                     }
                 }
             }
+            Spacer(Modifier.height(16.dp))
         }
     }
 }

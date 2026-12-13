@@ -99,7 +99,7 @@ private val CacheBadgeIconSize = 14.dp
  *
  * 两个几何约束（否则图标会被裁掉或落到折角外）：
  */
-private val CacheCornerBadgeSize = 24.dp
-private val CacheCornerBadgeCorner = 6.dp
-private val CacheCornerBadgeIconSize = 11.dp
-private val CacheCornerBadgeIconInset = 1.dp
+private val CacheCornerBadgeSize = 26.dp
+private val CacheCornerBadgeCorner = 12.dp
+private val CacheCornerBadgeIconSize = 12.dp
+private val CacheCornerBadgeIconInset = 1.5.dp

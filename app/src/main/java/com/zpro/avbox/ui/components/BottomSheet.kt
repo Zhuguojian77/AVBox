@@ -4,6 +4,7 @@ import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -51,6 +53,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
@@ -265,10 +269,59 @@ private val SheetMaxWidth = 640.dp
 
 private const val SheetMaxHeightFraction = 0.9f
 
+/**
+ * 底部上弹面板的最小高度（占可用高度比例）。
+ *
+ * 面板高度原本完全由内容撑开，只有上限没有下限：筛选只有一组标签、或提示类面板
+ * 内容很少时，面板会贴成窄条停在屏幕最底部，按钮离手指很远、也不像一个"面板"。
+ * 这里给一个下限把它拉到可用高度的一半，内容多的面板仍按内容增长（上限 90%）。
+ * 只作用于底部上弹（[SheetVariant.BOTTOM]）：居中对话框与右侧滑入的尺寸语义不同。
+ */
+private const val SheetMinHeightFraction = 0.5f
+
 // 侧滑面板宽度占屏宽的比例（原 0.34，按要求先后两次各加宽 10%）
 private const val SHEET_END_WIDTH_FRACTION = 0.4114f
 
 private const val SHEET_SLIDE_DURATION_MS = 280
+
+/**
+ * 底部上弹 / 侧边滑入的**入场**时长。
+ *
+ * 比退场长：入场是"呈现"，慢一点更从容；退场是"让路"，要快。
+ */
+private const val SHEET_ENTER_DURATION_MS = 300
+
+/**
+ * 入场曲线：`cubic-bezier(0.4, 0, 0.2, 1)`="FastOutSlowIn"，Material 标准缓动。
+ *
+ * 与同源的那个 app 对齐 —— 它的面板入场走 `AnimatedVisibility` 默认值，
+ * 即 Compose 的 `FastOutSlowInEasing`，未单独指定 curve。
+ *
+ * 形态：起步略缓（不是全速冲出）→ 中段最快 → 收尾缓停。
+ * 相比 `ease-out(0, 0, 0.58, 1)`，起始有一点缓冲，观感更"有质感"、不突兀。
+ */
+private val SheetEnterEasing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
+
+/**
+ * 面板默认底色（未显式传 `containerColor` 时使用）。
+ *
+ * 不用 M3 的 `BottomSheetDefaults.ContainerColor`（= `surfaceContainerLow`）：
+ * 那个色阶是给浅色 M3 体系调的，套到本项目偏亮的主题上偏白，
+ * 面板内的**白色按钮**（`surfaceBright` / 白字）压上去对比度不足、按钮"陷进"面板里。
+ *
+ * 这里在 `surfaceContainerLow` 基础上把明度压一档（浅色）/ 提一档（深色）：
+ * - 浅色：压暗一点点，白按钮浮起来；压太多会显脏，0.02 是实测的平衡点；
+ * - 深色：略提亮，避免和纯黑背景糊成一片。
+ *
+ * ⚠️ 只用普通 Color 运算，不依赖 `isSystemInDarkTheme()` —— 主题可能被用户
+ * 强制成浅/深，用系统判断会和实际配色不一致。
+ */
+private fun sheetContainerColor(scheme: ColorScheme): Color {
+    val base = scheme.surfaceContainerLow
+    val delta = if (base.luminance() < 0.5f) 0.06f else -0.02f
+    return lerp(base, if (delta > 0f) Color.White else Color.Black, kotlin.math.abs(delta))
+}
+
 
 private const val DIALOG_FADE_DURATION_MS = 220
 private const val DIALOG_ENTER_SCALE = 0.90f
@@ -436,7 +489,19 @@ private fun SheetOverlay(
     val focusManager = LocalFocusManager.current
 
     LaunchedEffect(Unit) {
-        collapse.animateTo(0f, tween(durationMs))
+        if (centered) {
+            // 居中对话框：淡入 + 缩放，用 tween 更可控
+            collapse.animateTo(0f, tween(durationMs))
+        } else {
+            // 底部上弹与侧边滑入**共用**这条曲线：先快后慢、时长比退场长
+            collapse.animateTo(
+                0f,
+                tween(
+                    durationMillis = SHEET_ENTER_DURATION_MS,
+                    easing = SheetEnterEasing,
+                ),
+            )
+        }
         entered = true
     }
 
@@ -535,11 +600,13 @@ private fun SheetSurface(
     var panelWidthPx by remember { mutableIntStateOf(0) }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val panelMaxHeight = maxHeight * SheetMaxHeightFraction
+        // 下限不超过上限：横屏 / 小窗等可用高度很小的情况下不会把面板顶到超出屏幕。
+        val panelMinHeight = minOf(maxHeight * SheetMinHeightFraction, panelMaxHeight)
         val panelMaxWidth = minOf(SheetMaxWidth, maxWidth * SHEET_END_WIDTH_FRACTION)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = 1f - collapse.value }
+                .graphicsLayer { alpha = (1f - collapse.value).coerceIn(0f, 1f) }
                 .background(scrimColor)
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
@@ -587,7 +654,9 @@ private fun SheetSurface(
                             else -> Modifier
                                 .widthIn(max = SheetMaxWidth)
                                 .fillMaxWidth()
-                                .heightIn(max = panelMaxHeight)
+                                // 内容少的底部面板也要有体量：给最小高度拉到可用高度的一半，
+                                // 否则它会缩成贴底窄条，按钮离手很远也难按。
+                                .heightIn(min = panelMinHeight, max = panelMaxHeight)
                         },
                     )
                     .graphicsLayer {
@@ -596,7 +665,7 @@ private fun SheetSurface(
                             val scale = DIALOG_ENTER_SCALE + (1f - DIALOG_ENTER_SCALE) * progress
                             scaleX = scale
                             scaleY = scale
-                            alpha = progress
+                            alpha = progress.coerceIn(0f, 1f)
                         } else if (fromEnd) {
                             translationX = collapse.value * size.width
                         } else {
@@ -616,7 +685,7 @@ private fun SheetSurface(
                                     },
                                 )
                                 .background(
-                                    containerColor ?: BottomSheetDefaults.ContainerColor,
+                                    containerColor ?: sheetContainerColor(MaterialTheme.colorScheme),
                                 )
 
                             // 弹窗与底部面板统一走磨砂：液态玻璃的折射/高光在
@@ -624,13 +693,13 @@ private fun SheetSurface(
                             centered -> Modifier.frostedSurface(
                                 backdrop = dialogBackdrop,
                                 shape = ContinuousDialog,
-                                fallbackColor = containerColor ?: BottomSheetDefaults.ContainerColor,
+                                fallbackColor = containerColor ?: sheetContainerColor(MaterialTheme.colorScheme),
                             )
 
                             !fromEnd -> Modifier.frostedSurface(
                                 backdrop = dialogBackdrop,
                                 shape = ContinuousSheetTop,
-                                fallbackColor = containerColor ?: BottomSheetDefaults.ContainerColor,
+                                fallbackColor = containerColor ?: sheetContainerColor(MaterialTheme.colorScheme),
                             )
 
                             // 侧滑面板：播放页的（opaque=true）在上面已走实色分支；
@@ -638,7 +707,7 @@ private fun SheetSurface(
                             else -> Modifier.frostedSurface(
                                 backdrop = dialogBackdrop,
                                 shape = ContinuousSheetStart,
-                                fallbackColor = containerColor ?: BottomSheetDefaults.ContainerColor,
+                                fallbackColor = containerColor ?: sheetContainerColor(MaterialTheme.colorScheme),
                             )
                         },
                     )
@@ -654,7 +723,7 @@ private fun SheetSurface(
                 color = if (dialogBackdrop != null && !opaque) {
                     Color.Transparent
                 } else {
-                    containerColor ?: BottomSheetDefaults.ContainerColor
+                    containerColor ?: sheetContainerColor(MaterialTheme.colorScheme)
                 },
             ) {
                 CompositionLocalProvider(

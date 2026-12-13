@@ -65,9 +65,9 @@ import com.zpro.avbox.ui.ConfigManageActivity
 import com.zpro.avbox.ui.components.AVBoxAlertDialog
 import com.zpro.avbox.ui.components.AVBoxBottomSheet
 import com.zpro.avbox.ui.components.CapsuleSegmentedButton
-import com.zpro.avbox.ui.components.LoadState
 import com.zpro.avbox.ui.components.AppTopBarScaffold
-import com.zpro.avbox.ui.components.LoadStateBox
+import com.zpro.avbox.ui.components.EmptyStateView
+import com.zpro.avbox.ui.components.ProvideTmdbPosterLookup
 import com.zpro.avbox.ui.components.LocalSheetDismiss
 import com.zpro.avbox.ui.components.LocalSheetDismissThen
 import com.zpro.avbox.ui.components.SegmentOption
@@ -78,7 +78,6 @@ import com.zpro.avbox.ui.components.clearFocusOnDrag
 import com.zpro.avbox.ui.components.RowLeadingIcon
 import com.zpro.avbox.ui.components.SettingsOptionRow
 import com.zpro.avbox.ui.components.SettingsSwitch
-import com.zpro.avbox.ui.components.SettingsSwitchRow
 import com.zpro.avbox.ui.components.TopBarActionBox
 import com.zpro.avbox.ui.components.glassSurface
 import com.zpro.avbox.ui.theme.cardContainer
@@ -282,30 +281,41 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
                         testing = tmdbTesting,
                     )
                 } else if (configItems.isEmpty()) {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        if (!vodMode) {
-                            FollowVodCard(
-                                checked = liveFollow,
-                                subtitle = if (activeUrl.isEmpty()) {
-                                    stringResource(R.string.config_no_vod_source)
-                                } else {
-                                    stringResource(R.string.config_current_vod_source, vodBadge)
-                                },
-                                onFollow = { vm.followLiveNow() },
-                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 12.dp),
+                    // 直播段没有源时不算"空"：首项「跟随点播源」永远可选项，
+                    // 再盖一层「暂无直播源」只会让页面看起来是坏掉的（2026-12-12 用户要求）。
+                    if (vodMode) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = 24.dp, start = 24.dp, end = 24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            EmptyStateView(
+                                title = stringResource(R.string.config_empty_subscribe),
+                                iconRes = R.drawable.ic_empty_record,
                             )
                         }
-                        LoadStateBox(
-                            state = LoadState.Empty,
-                            emptyText = stringResource(
-                                if (vodMode) R.string.config_empty_subscribe
-                                else R.string.config_empty_live_source
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 24.dp,
+                                bottom = 8.dp,
                             ),
-                            errorText = "",
-                            retryText = "",
-                            emptyIconRes = R.drawable.ic_empty_record,
-                            modifier = Modifier.fillMaxWidth().weight(1f),
-                        )
+                        ) {
+                            item(key = "Live#follow") {
+                                FollowVodCard(
+                                    checked = liveFollow,
+                                    subtitle = if (activeUrl.isEmpty()) {
+                                        stringResource(R.string.config_no_vod_source)
+                                    } else {
+                                        stringResource(R.string.config_current_vod_source, vodBadge)
+                                    },
+                                    onFollow = { vm.followLiveNow() },
+                                )
+                            }
+                        }
                     }
                 } else {
                     val ordered = remember(configItems, activeUrl, liveActiveUrl, liveFollow, vodMode) {
@@ -420,7 +430,9 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
             },
             confirmButton = {
                 val dismissThen = LocalSheetDismissThen.current
-                TextButton(onClick = { dismissThen { vm.enableAndSwitch() } }) {
+                // 必须把 pending 捕获进闭包：dismissThen 先跑 onDismissRequest（清空 pendingSwitch）
+                // 再跑附加动作，那时 VM 里已经读不到这次待切换的目标了。
+                TextButton(onClick = { dismissThen { vm.enableAndSwitch(pending) } }) {
                     Text(stringResource(R.string.dialog_source_disabled_confirm))
                 }
             },
@@ -512,6 +524,15 @@ private fun RepoSwitchSheet(
     }
 }
 
+/**
+ * 「跟随点播源」= 直播源列表里的一条伪源卡。
+ *
+ * 形态与下方 [SubscribeCard] 严格一致（同样的 `Surface` + 28dp 圆角 + `cardContainer` +
+ * 左侧 24dp 图标 + 标题/副标题两行 + 右侧 `SettingsSwitch`），只是开关态由 `liveFollow` 决定。
+ *
+ * ⚠️ 开关**只处理"开"**：`liveFollow` 是默认态（直播地址为空即视为跟随点播源），
+ * 取消跟随没有独立语义 —— 要指定别的直播源就直接点那张源卡。
+ */
 @Composable
 private fun FollowVodCard(
     checked: Boolean,
@@ -519,16 +540,44 @@ private fun FollowVodCard(
     onFollow: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    SettingsCard(position = SettingsCardPosition.SINGLE, modifier = modifier) {
-        SettingsSwitchRow(
-            title = stringResource(R.string.live_follow_vod_source),
-            leadingIconRes = R.drawable.ic_subscribe_source,
-            subtitle = subtitle,
-            subtitleMaxLines = 1,
-            checked = checked,
-            onCheckedChange = { next -> if (next) onFollow() },
-            modifier = Modifier.padding(vertical = 6.dp),
-        )
+    val shape = RoundedCornerShape(28.dp)
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = shape,
+        color = MaterialTheme.colorScheme.cardContainer,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .combinedClickable(onClick = onFollow, onLongClick = {})
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RowLeadingIcon(R.drawable.ic_subscribe_source, enabled = true)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.live_follow_vod_source),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            SettingsSwitch(
+                checked = checked,
+                onCheckedChange = { next -> if (next) onFollow() },
+            )
+        }
     }
 }
 

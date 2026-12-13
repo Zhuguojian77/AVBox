@@ -375,12 +375,32 @@ class ConfigManageViewModel(
         }
     }
 
-    fun enableAndSwitch() {
-        val pending = _pendingSwitch.value ?: return
-        _pendingSwitch.value = null
+    /**
+     * 确认「仍要启用」并切到该源。
+     *
+     * ⚠️ [pending] 必须由调用方传入，不能在这里读 `_pendingSwitch`：按钮走的是
+     * `LocalSheetDismissThen`，它**先**执行 `onDismissRequest`（= [cancelPendingSwitch]，
+     * 已把 `_pendingSwitch` 清空）**再**执行附加动作。早先在这里读 `_pendingSwitch`
+     * 会拿到 null 直接 return ⇒ 点「仍要启用」完全无反应。
+     */
+    fun enableAndSwitch(pending: PendingSwitch) {
+        if (_pendingSwitch.value == pending) _pendingSwitch.value = null
         BootGuard.enableSource(pending.item.url)
         _disabledUrls.value = _disabledUrls.value - pending.item.url
-        if (pending.vod) switchToVod(pending.item) else switchToLive(pending.item)
+        if (pending.vod) {
+            if (_activeUrl.value == pending.item.url) {
+                // 已经是当前源，只是装载时 jar 被 BootGuard 跳过 ⇒ 没有真实切换，
+                // 必须强制重跑一轮「配置 + jar」加载，否则界面毫无变化。
+                AppBootstrap.retry()
+            } else {
+                switchToVod(pending.item)
+            }
+        } else if (!_liveFollow.value && _liveActiveUrl.value == pending.item.url) {
+            // 同上：live 源未变，置失效让下次加载重新走（含被跳过的 live jar）
+            ApiConfig.get().invalidateLiveConfig()
+        } else {
+            switchToLive(pending.item)
+        }
     }
 
     fun followLiveNow() {

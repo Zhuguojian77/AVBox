@@ -43,6 +43,13 @@ object OfflineSegmentedDownloader {
      * 设备实测（同一集内、2MB 段）：单连接 0.38MB/s、4 段 1.0MB/s、8 段 2.4MB/s、
      * 16 段 3.35MB/s，且 16 段拼接结果与串行基准逐字节一致。
      * 再加会受源站限流与移动网络带宽约束，收益不确定。
+     *
+     * **对进程内代理（回环地址）同样用 16，不额外降速**。okio 的
+     * `AsyncTimeout.enter` 断言是该代理自身线程的竞态（`online-video-pump` 在读、
+     * `NanoHttpd` 线程在同一条流上 `close()`），真机日志显示它在**纯 resolve 阶段**
+     * （单线程、还没开始下载）就已出现 —— 与段并发度无因果关系。降并发只会把速度
+     * 压回 0.38MB/s，却挡不住那个竞态；进程不被杀由
+     * [com.zpro.avbox.boot.BootGuard.isRecoverableVendorFailure] 兜底。
      */
     private const val PARALLEL_SEGMENTS = 16
 
@@ -98,8 +105,11 @@ object OfflineSegmentedDownloader {
     /**
      * 探测资源总长。
      *
-     * 只认 `Content-Range` 里的总长：实测那条进程内代理即使对 `bytes=0-0`
-     * 也会回 200 + 完整的 `Content-Range`，而 `Content-Length` 与 chunked 并存不可信。
+     * 优先认 `Content-Range` 里的总长（实测那条进程内代理对 `bytes=0-0` 也会回 200
+     * + 完整的 `Content-Range`）。**拿不到时回退 `Content-Length`**：2026-12 真机
+     * 夸父盘只回 `Content-Range: bytes 0`（无斜杠总长）且 `Content-Length` 为 -1，
+     * 于是这里返回 null ⇒ 分段路径静默失败 ⇒ 进度条全程没有百分比。
+     * 那种情况下用 `Content-Length` 仍然可能拿到可信总长的源。
      */
     private fun probeTotal(
         url: String,
@@ -110,10 +120,20 @@ object OfflineSegmentedDownloader {
             val request = OfflineHttp.buildRequest(url, headers, 0L, true)
             OfflineHttp.execute(request, owner).use { response ->
                 if (response.code != 200 && response.code != 206) return null
-                val total = OfflineProgressiveDownloader.totalFromContentRange(
+                val rangeTotal = OfflineProgressiveDownloader.totalFromContentRange(
                     response.header("Content-Range")
                 )
-                if (total > 0L) total else null
+                if (rangeTotal > 0L) return rangeTotal
+                // 回退：服务端无视 Range 回了整份（200）时，Content-Length 就是总长。
+                // 206 且无总长时不采用 —— 那只是本段的长度，不是整份。
+                if (response.code == 200) {
+                    val length = response.body?.contentLength() ?: -1L
+                    if (length > 0L) return length
+                }
+                AppLog.i("echo-offline-seg: probe no total code=" + response.code
+                        + " range=" + (response.header("Content-Range") ?: "-")
+                        + " length=" + (response.body?.contentLength() ?: -1L))
+                null
             }
         } catch (th: Throwable) {
             AppLog.i("echo-offline-seg: probe failed " + th.message)

@@ -6,6 +6,7 @@ import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import okhttp3.Call
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -34,6 +35,26 @@ object OfflineHttp {
     /** owner -> 该集当前在途的 Call（HLS 分片并发时会有多条） */
     private val byOwner = ConcurrentHashMap<Owner, MutableSet<Call>>()
 
+    /**
+     * 离线下载专用的单主机并发上限。
+     *
+     * 不复用宿主 `itvClient` 的 `Dispatcher`：它被设成 `maxRequestsPerHost = 10`
+     * （`HttpClients.init`，为播放/搜索留的余量），而离线 HLS 的分片**全部**发往同一个
+     * 主机（要么源站，要么 `127.0.0.1:9978` 的进程内代理），会直接排在 10 之后
+     * —— 表现为「并发调到 16 但吞吐不动」。
+     *
+     * 取 32 而不是正好等于 `THREADS`：给「分片请求 + 偶发的 m3u8/探针请求」留余量。
+     * 分片并发本身是 `OfflineHlsDownloader.THREADS`（24）/
+     * `OfflineSegmentedDownloader.PARALLEL_SEGMENTS`（16），同一时刻只会有一路在跑
+     * （全局单集串行），所以 32 够用且不会失控。
+     *
+     * ⚠️ 与 `OfflineHlsDownloader.THREADS` 是**联动**的：调大那个必须同时调大这里，
+     * 否则并发会被这一层悄悄截断，看起来「改了没效果」。
+     *
+     * 副作用是有意的：离线下载不再占用播放侧的并发额度，播放/搜索不会被下载挤掉。
+     */
+    private const val MAX_REQUESTS_PER_HOST = 32
+
     @Volatile
     private var client: OkHttpClient? = null
 
@@ -45,7 +66,13 @@ object OfflineHttp {
             if (cached != null) return cached
             val base = HttpClients.itvClient() ?: HttpClients.defaultClient
                 ?: OkHttpClient.Builder().build()
+            // 独立 Dispatcher：与播放侧隔离，否则共享的 maxRequestsPerHost 会把并发卡在 10
+            val dispatcher = Dispatcher().apply {
+                maxRequests = MAX_REQUESTS_PER_HOST * 2
+                maxRequestsPerHost = MAX_REQUESTS_PER_HOST
+            }
             val created = base.newBuilder()
+                .dispatcher(dispatcher)
                 .connectTimeout(20, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
                 .writeTimeout(30, TimeUnit.SECONDS)

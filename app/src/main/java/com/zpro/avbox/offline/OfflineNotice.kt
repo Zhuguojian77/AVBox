@@ -20,6 +20,20 @@ object OfflineNotice {
     }
 
     /**
+     * 剧集名净化开关。默认开启。
+     *
+     * 只影响**展示与下载命名**：`VodInfo.seriesMap` 与已入库的
+     * `OfflineEpisode.episodeName` 都是快照，关掉开关不会改写它们
+     *（用户要求：下载时用什么名字，就永久是什么名字）。
+     */
+    fun cleanEpisodeName(): Boolean =
+        KV.get(KVKeys.EPISODE_NAME_CLEAN, KVKeys.EPISODE_NAME_CLEAN_DEFAULT)
+
+    fun setCleanEpisodeName(value: Boolean) {
+        KV.put(KVKeys.EPISODE_NAME_CLEAN, value)
+    }
+
+    /**
      * 构造待入队的下载条目。同一集重复入队时复用已有行（重置为等待态）。
      */
     fun buildEpisode(

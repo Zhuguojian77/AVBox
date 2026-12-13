@@ -35,4 +35,13 @@ data class OfflineNotifyGroup(
     val episodeDownloadedBytes: Long = 0L,
     /** 当前这一集的声明总长；0 表示未知（进度条转圈） */
     val episodeTotalBytes: Long = 0L,
+    /**
+     * 当前这一集的完成比例（0~1）；**< 0 表示无法确定**，通知应回退到不确定进度条。
+     *
+     * 为什么不能只靠 [episodeDownloadedBytes] / [episodeTotalBytes]：HLS 没有整集总长，
+     * 那个 total 是「已完成分片长度之和」，随下载单调增长，两者相除恒在 100% 附近
+     * 抖动（真机症状：通知进度条一上来就快满、随后来回弹）。
+     * 分片类任务用 `segmentsDone / segmentsTotal` 才是真进度。
+     */
+    val episodeFraction: Float = -1f,
 )

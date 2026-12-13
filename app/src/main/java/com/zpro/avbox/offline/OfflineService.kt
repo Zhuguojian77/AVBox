@@ -214,15 +214,7 @@ class OfflineService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
         if (single && group != null) {
             builder.setContentIntent(groupContentIntent(group))
-            if (group.episodeTotalBytes > 0) {
-                val percent = (group.episodeDownloadedBytes * 100 / group.episodeTotalBytes)
-                    .coerceIn(0L, 100L).toInt()
-                builder.setProgress(100, percent, false)
-            } else if (group.running) {
-                builder.setProgress(0, 0, true)
-            } else {
-                builder.setProgress(0, 0, false)
-            }
+            applyProgress(builder, group)
             builder.addAction(
                 0,
                 getString(
@@ -267,15 +259,7 @@ class OfflineService : Service() {
             .setShowWhen(false)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-        if (group.episodeTotalBytes > 0) {
-            val percent = (group.episodeDownloadedBytes * 100 / group.episodeTotalBytes)
-                .coerceIn(0L, 100L).toInt()
-            builder.setProgress(100, percent, false)
-        } else if (group.running) {
-            builder.setProgress(0, 0, true)
-        } else {
-            builder.setProgress(0, 0, false)
-        }
+        applyProgress(builder, group)
         builder.addAction(
             0,
             getString(
@@ -291,6 +275,30 @@ class OfflineService : Service() {
             ),
         )
         return builder.build()
+    }
+
+    /**
+     * 给通知设置进度条。
+     *
+     * 优先级：**分片比例 > 字节比例 > 不确定进度**。
+     *
+     * HLS 没有整集总长，它的 `episodeTotalBytes` 是「已完成分片长度之和」，
+     * 与已下载字节同步增长 ⇒ 相除恒在 100% 附近（真机症状：进度条一上来就快满、
+     * 随后来回弹）。所以只要拿到分片比例就用它，字节比例只服务直链。
+     */
+    private fun applyProgress(builder: NotificationCompat.Builder, group: OfflineNotifyGroup) {
+        val fraction = group.episodeFraction
+        if (fraction >= 0f) {
+            builder.setProgress(100, (fraction * 100).toInt().coerceIn(0, 100), false)
+            return
+        }
+        if (group.episodeTotalBytes > 0L) {
+            val percent = (group.episodeDownloadedBytes * 100 / group.episodeTotalBytes)
+                .coerceIn(0L, 100L).toInt()
+            builder.setProgress(100, percent, false)
+            return
+        }
+        builder.setProgress(0, 0, group.running)
     }
 
     private fun groupContentIntent(group: OfflineNotifyGroup): PendingIntent? {

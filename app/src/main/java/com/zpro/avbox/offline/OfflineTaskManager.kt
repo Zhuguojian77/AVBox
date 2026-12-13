@@ -35,10 +35,19 @@ data class OfflineLive(
     /** 瞬时速度（字节/秒），0 表示还测不出或已停止 */
     val bytesPerSecond: Long = 0,
 ) {
+    /**
+     * 完成比例（0~1）。
+     *
+     * ⚠️ **分片优先于字节**。HLS 没有整集总长，`totalBytes` 只能填「已完成分片的
+     * 长度之和」（[OfflineHlsDownloader] 的 `declaredBytes`），它随下载单调增长；
+     * 若按 `downloadedBytes / totalBytes` 算，分子分母一起涨 ⇒ 比例恒在 100% 附近
+     * 抖动（真机症状：通知进度条一开始就快满、随后来回弹）。
+     * 分片数才是 HLS 的真实进度口径，所以有分片计数时一律用它。
+     */
     val fraction: Float
         get() = when {
-            totalBytes > 0 -> (downloadedBytes.toFloat() / totalBytes).coerceIn(0f, 1f)
             segmentsTotal > 0 -> (segmentsDone.toFloat() / segmentsTotal).coerceIn(0f, 1f)
+            totalBytes > 0 -> (downloadedBytes.toFloat() / totalBytes).coerceIn(0f, 1f)
             else -> 0f
         }
 }
@@ -348,7 +357,14 @@ object OfflineTaskManager {
         }
     }
 
-    /** 入队（可多集）。已有同集条目会被重置为等待态并排到队尾。 */
+    /**
+     * 入队（可多集）。已有同集条目会被重置为等待态并排到队尾。
+     *
+     * ⚠️ **同一批内按传入顺序分配排队序号**（`now + i`），不要全用同一个 `now`：
+     * `OfflineQueue.pickNext` 在序号相同时按集号升序取下一个，于是「倒序下载」
+     * 会悄悄退回正序执行 —— 用户勾的是倒序，缓存页也是倒序，只有下载先后不对。
+     * 这里让序号随列表位置递增，`pickNext` 就会严格按调用方给的顺序跑。
+     */
     fun enqueue(episodes: List<OfflineEpisode>) {
         if (episodes.isEmpty()) return
         AppLog.i("echo-offline-task: enqueue count=" + episodes.size +
@@ -356,7 +372,7 @@ object OfflineTaskManager {
         ioScope.launch {
             val now = System.currentTimeMillis()
             try {
-                for (episode in episodes) {
+                episodes.forEachIndexed { position, episode ->
                     val id = episode.id
                     if (id > 0) {
                         pauseIds.remove(id)
@@ -366,14 +382,15 @@ object OfflineTaskManager {
                         retryAt.remove(id)
                     }
                     episode.status = OfflineEpisode.STATUS_WAITING
-                    if (episode.createTime <= 0) episode.createTime = now
+                    if (episode.createTime <= 0) episode.createTime = now + position
                     episode.updateTime = now
                     if (episode.id > 0) {
                         AppGraph.offlineRepository.update(episode)
                     } else {
                         episode.id = AppGraph.offlineRepository.insert(episode).toInt()
                     }
-                    queueAt[episode.id] = now
+                    // 进程重启后只有库里的 createTime 可用，所以两者都按位置递增。
+                    queueAt[episode.id] = now + position
                 }
             } catch (th: Throwable) {
                 AppLog.e("echo-offline-task", th)
@@ -463,6 +480,8 @@ object OfflineTaskManager {
                         OfflineEpisode.STATUS_RESOLVING,
                         OfflineEpisode.STATUS_DOWNLOADING,
                         -> {
+                            // 同 pauseAll：先落库再清 live，否则 HLS 的进度会归零
+                            persistLiveProgress(episode)
                             episode.status = OfflineEpisode.STATUS_PAUSED
                             episode.updateTime = now
                             AppGraph.offlineRepository.update(episode)
@@ -528,6 +547,51 @@ object OfflineTaskManager {
         }
     }
 
+    /**
+     * 把「实时进度」写进**已从库里读出的实体**（不自己再查库、不自己提交）。
+     *
+     * 为什么暂停前必须先做这一步：暂停收尾会 [clearAllLive] / [clearGroupLive] 清掉实时流，
+     * 而 UI 在实时流缺失时回退读 `OfflineEpisode.downloadedBytes`；这个字段只在暂停
+     * **收尾函数**里写，而收尾函数跑在下载线程上、要等它察觉 `pauseIds` 才执行 ——
+     * `pauseAll` 清 live 的时刻往往比它早（真机表现：点「全部暂停」进度条立刻归零，
+     * 单集暂停因为只清自己那一条、且收尾紧跟其后，看着是好的）。
+     *
+     * 调用方随后会 `update(entity)`，所以这里只改字段，不落库。
+     */
+    /**
+     * 把「当前进度」写进**已从库里读出的实体**（不自己再查库、不自己提交）。
+     *
+     * 为什么暂停前必须先做这一步：暂停收尾会 [clearAllLive] / [clearGroupLive] 清掉实时流，
+     * 而 UI 在实时流缺失时回退读 `OfflineEpisode.downloadedBytes`。那个字段原本只在
+     * 下载**收尾函数**里写，而收尾跑在下载线程上、要等它察觉 `pauseIds` 才执行，
+     * `pauseAll` 清 live 的时刻往往更早 ⇒ 中间窗口里进度条归零。
+     *
+     * ## 三种数据源，优先级从高到低
+     *
+     * 1. **磁盘实际占用**（[OfflineStorage.dirSize]）——最可信。HLS 的分片已经落盘，
+     *    即使 `_live` 里还没有任何一条进度（刚开始下载）也能算出真实值；
+     * 2. `_live` 的实时字节——次之，用于直链那种「单文件写到一半」的场景；
+     * 3. 保守起见不回退到 0：两者都拿不到时保留库里原值（宁可显示旧值也不显示 0）。
+     *
+     * 调用方随后会 `update(entity)`，所以这里只改字段，不落库。
+     */
+    private fun persistLiveProgress(episode: OfflineEpisode) {
+        val id = episode.id
+        val dir = episode.localDir?.takeIf { it.isNotEmpty() }?.let { File(it) }
+        val onDisk = if (dir != null) OfflineStorage.dirSize(dir) else 0L
+        val value = _live.value[id]
+        val liveBytes = value?.downloadedBytes ?: 0L
+        val best = maxOf(onDisk, liveBytes)
+        if (best > 0L) episode.downloadedBytes = best
+        // 分母同样要保住：HLS 的分片总字节在收尾前就可能已经知道
+        val liveTotal = value?.totalBytes ?: 0L
+        if (liveTotal > episode.totalBytes) episode.totalBytes = liveTotal
+        val estimate = estimatedTotals[id] ?: 0L
+        if (episode.totalBytes <= 0L && estimate > 0L) {
+            episode.totalBytes = maxOf(estimate, episode.downloadedBytes)
+        }
+    }
+
     /** 暂停全部（通知栏汇总条的「暂停全部」，语义跨所有剧集）。 */
     fun pauseAll() {
         AppLog.i("echo-offline-task: pauseAll")
@@ -545,6 +609,9 @@ object OfflineTaskManager {
                         OfflineEpisode.STATUS_DOWNLOADING,
                         -> {
                             pauseIds.add(episode.id)
+                            // 先把实时进度落库再清 live：否则清空实时流后 UI 只能读库里的
+                            // `downloadedBytes`，而 HLS 途中从不写它 ⇒ 进度条归零。
+                            persistLiveProgress(episode)
                             episode.status = OfflineEpisode.STATUS_PAUSED
                             episode.updateTime = now
                             AppGraph.offlineRepository.update(episode)
@@ -563,7 +630,18 @@ object OfflineTaskManager {
         }
     }
 
-    /** 暂停/完成后清掉该组的实时进度：否则卡片会留着「下载中」的网速/进度残值。 */
+    /**
+     * 暂停/完成后清掉该组的实时进度：否则卡片会留着「下载中」的网速/进度残值。
+     *
+     * ⚠️ **只清速度，不清进度**。早先这里是整条移除（`_live - ids`），于是暂停瞬间
+     * UI 从「有 live」跳到「无 live」，只能回退读库里的 `downloadedBytes`；而
+     * `resumeGroup` 把状态改回 WAITING 时并不会重建 live，要等下载线程重新上报第一个
+     * 分片才恢复 ⇒ 这中间进度条读的是 0/陈旧值（真机症状：暂停后归零，继续也不回来，
+     * 必须重新解析才「恢复」）。
+     *
+     * 现在保留 `downloadedBytes` / `totalBytes`，只把速度归零，进度条数值原地不动。
+     * 真正的清理交给下一次任务开始时的新快照（`publishLive` 会整体替换该条目）。
+     */
     private fun clearGroupLive(groupKey: String) {
         ioScope.launch {
             try {
@@ -572,24 +650,35 @@ object OfflineTaskManager {
                     .map { it.id }
                     .toSet()
                 if (ids.isEmpty()) return@launch
-                _live.update { current -> current - ids }
-                for (id in ids) {
-                    speedSamples.remove(id)
-                    lastSpeeds.remove(id)
-                    speedTickers.remove(id)
-                }
+                zeroSpeed(ids)
             } catch (th: Throwable) {
                 AppLog.d("echo-offline-task", "clear group live failed")
             }
         }
     }
 
-    /** 暂停全部时清掉实时进度：否则一级卡片会留着「下载中」的网速/进度残值。 */
+    /** 暂停全部时清速度（进度值保留，理由见 [clearGroupLive]）。 */
     private fun clearAllLive() {
-        _live.update { emptyMap() }
-        speedSamples.clear()
-        lastSpeeds.clear()
-        speedTickers.clear()
+        zeroSpeed(_live.value.keys.toList())
+    }
+
+    /** 把指定集的实时速度归零，**保留已下载/总字节**。 */
+    private fun zeroSpeed(ids: Collection<Int>) {
+        if (ids.isEmpty()) return
+        val targets = ids.toHashSet()
+        _live.update { current ->
+            if (current.isEmpty()) return@update current
+            val next = HashMap<Int, OfflineLive>(current.size)
+            for ((key, item) in current) {
+                next[key] = if (targets.contains(key)) item.copy(bytesPerSecond = 0L) else item
+            }
+            next
+        }
+        for (id in targets) {
+            speedSamples.remove(id)
+            lastSpeeds.remove(id)
+            speedTickers.remove(id)
+        }
     }
 
     /** 全部开始（通知栏汇总条的「继续」）：跨所有剧集，且全部重新排队到队尾。 */
@@ -1071,6 +1160,8 @@ object OfflineTaskManager {
                 // 用整组聚合会让进度条与用户看到的当前集完全对不上。
                 episodeDownloadedBytes = episodeProgressOf(runningEpisode, live),
                 episodeTotalBytes = episodeTotalOf(runningEpisode, live),
+                // 分片类任务用分片比例；其余（直链）返回 -1，通知走字节比例
+                episodeFraction = episodeFractionOf(runningEpisode, live),
             )
         }
         .sortedBy { it.title }
@@ -1091,6 +1182,19 @@ object OfflineTaskManager {
         return if (episode.totalBytes > 0) episode.totalBytes else 0L
     }
 
+    /**
+     * 当前集的完成比例；**-1 表示该集没有可信的分片进度**，调用方应回退到字节比例。
+     *
+     * HLS 的 `totalBytes` 是「已完成分片长度之和」，与 `downloadedBytes` 同步增长，
+     * 相除恒在 100% 附近 ⇒ 通知进度条一上来就快满、随后来回弹。只有分片计数才是真进度。
+     */
+    private fun episodeFractionOf(episode: OfflineEpisode?, live: Map<Int, OfflineLive>): Float {
+        if (episode == null) return -1f
+        val item = live[episode.id] ?: return -1f
+        if (item.segmentsTotal <= 0) return -1f
+        return item.fraction
+    }
+
     private fun processTask(task: OfflineEpisode) {
         val id = task.id
         if (pauseIds.contains(id)) {
@@ -1109,6 +1213,9 @@ object OfflineTaskManager {
         task.status = OfflineEpisode.STATUS_RESOLVING
         task.errMsg = null
         task.updateTime = System.currentTimeMillis()
+        // 集名里的体积提示先算好：有些源（夸父盘）给不出真实总长，进度条要靠它当分母。
+        // 这里 task 已在手，不必查库；进度回调只读缓存。
+        estimatedTotals[id] = OfflineStorage.estimateSizeFromName(task.episodeName)
         persist(task)
         postChanged()
         AppLog.i("echo-offline-task: resolve start id=" + id + " " + task.episodeName)
@@ -1226,9 +1333,12 @@ object OfflineTaskManager {
             return
         }
         if (segmented != null && segmented.failure != null) {
-            // 分段路径自己判定失败：交给统一失败处理（会自动重试）
-            target.delete()
-            runBlocking { File(dir, "segment-state").delete() }
+            // 分段路径自己判定失败：交给统一失败处理（会自动重试）。
+            // ⚠️ 不能删产物与 segment-state —— 段是按偏移写的，文件里是**不连续**的碎片，
+            // 但每一段的进度都精确记在 segment-state 里，重试时能逐段续上。删掉会把
+            // 已经下好的几十 MB 全部作废（真机表现为「暂停→继续」进度回到 0）。
+            // 只有进度文件本身不可用时该路径才会返回 failure，此时留着产物也无害：
+            // 下一次会走 resetTarget 重新规划。
             failTask(task, segmented.failure ?: OfflineFailure.HTTP_FAILED)
             return
         }
@@ -1274,6 +1384,13 @@ object OfflineTaskManager {
         task.downloadedBytes = if (target.exists()) target.length() else 0
         // 总量未知（0）时保留库里原值：清成 0 会让「已下载 x / 总量」退化成「已下载 x」
         if (totalBytes > 0) task.totalBytes = totalBytes
+        // 分母兜底：暂停后 UI 会回退读库，totalBytes 为 0 就只能显示不确定进度
+        val liveTotal = _live.value[id]?.totalBytes ?: 0L
+        if (liveTotal > task.totalBytes) task.totalBytes = liveTotal
+        val estimate = estimatedTotals[id] ?: 0L
+        if (task.totalBytes <= 0L && estimate > 0L) {
+            task.totalBytes = maxOf(estimate, task.downloadedBytes)
+        }
         task.updateTime = System.currentTimeMillis()
         persist(task)
         // 暂停后速度归零并丢掉采样点：继续时从头采样，不会算出跨暂停的假速度
@@ -1567,6 +1684,13 @@ object OfflineTaskManager {
             pauseIds.remove(id)
             task.status = OfflineEpisode.STATUS_PAUSED
             task.downloadedBytes = OfflineStorage.dirSize(dir)
+            // 分母也要落库：否则「继续」后 UI 回退读库时 totalBytes 为 0 ⇒ 只能显示不确定进度
+            val liveTotal = _live.value[id]?.totalBytes ?: 0L
+            if (liveTotal > task.totalBytes) task.totalBytes = liveTotal
+            val estimate = estimatedTotals[id] ?: 0L
+            if (task.totalBytes <= 0L && estimate > 0L) {
+                task.totalBytes = maxOf(estimate, task.downloadedBytes)
+            }
             task.updateTime = System.currentTimeMillis()
             persist(task)
             clearSpeed(id)
@@ -1691,13 +1815,34 @@ object OfflineTaskManager {
     }
 
     private fun publishLive(id: Int, value: OfflineLive) {
-        val measured = withSpeed(id, value)
+        val measured = withSpeed(id, normalizeTotal(id, value))
         _live.update { it + (id to measured) }
         persistLiveBytes(id, measured)
         ensureSpeedTicker(id)
         // 通知里的「已缓存 x/y 集 + 速度」也要跟着走（内部有节流）
         refreshGroupsSnapshot()
     }
+
+    /**
+     * 真实总长拿不到时，用**集名里的体积提示**兜底当分母。
+     *
+     * 真机现场（夸父盘）：`Content-Range` 只有 `bytes 0`、`Content-Length` 为 -1，
+     * 于是 `totalBytes` 恒为 0 ⇒ [OfflineLive.fraction] 永远算 0 ⇒ 进度条全程没有
+     * 百分比、也没法显示「已下载 / 总大小」。
+     *
+     * 只读 [estimatedTotals]（任务启动时已算好），**不在进度回调里查库**：这个函数
+     * 跑在下载线程上，`runBlocking` 查库会卡住整个下载循环。只在 `totalBytes <= 0`
+     * 时介入，不覆盖真实值；估算值小于已下载时放大到已下载（避免 >100%）。
+     */
+    private fun normalizeTotal(id: Int, value: OfflineLive): OfflineLive {
+        if (value.totalBytes > 0L) return value
+        val estimate = estimatedTotals[id] ?: return value
+        if (estimate <= 0L) return value
+        return value.copy(totalBytes = maxOf(estimate, value.downloadedBytes))
+    }
+
+    /** 集名体积提示（按集 id 预先算好，供 [normalizeTotal] 用）。 */
+    private val estimatedTotals = java.util.concurrent.ConcurrentHashMap<Int, Long>()
 
     /**
      * 保底每秒刷一次速度。

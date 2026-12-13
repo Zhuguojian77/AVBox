@@ -148,6 +148,34 @@ object OfflineStorage {
 
     fun formatSize(bytes: Long): String = formatSizeText(bytes)
 
+    /**
+     * 从集名里解析体积提示，例如 `[701.98MB] D.陡.坡…E180.mp3` → 736,113,131 字节。
+     *
+     * 用途：夸父盘一类的源对 `Range` 只回 `Content-Range: bytes 0`（无总长）且
+     * `Content-Length` 为 -1，真实总量拿不到 ⇒ 进度条全程没有百分比。集名里的体积
+     * 是列表接口给出的提示值，虽然不精确（差个零头），但足以显示一个**近似**进度。
+     *
+     * 只认行首的方括号块，避免把剧名/年份里的数字误当体积；无匹配返回 0。
+     */
+    fun estimateSizeFromName(episodeName: String?): Long {
+        val name = episodeName?.trim().orEmpty()
+        if (name.isEmpty()) return 0L
+        val match = SIZE_HINT.find(name) ?: return 0L
+        val value = match.groupValues[1].toDoubleOrNull() ?: return 0L
+        if (value <= 0.0) return 0L
+        val unit = match.groupValues[2].uppercase()
+        val scale = when (unit) {
+            "KB" -> 1024.0
+            "MB" -> 1024.0 * 1024.0
+            "GB" -> 1024.0 * 1024.0 * 1024.0
+            else -> return 0L
+        }
+        val bytes = (value * scale).toLong()
+        return if (bytes > 0L) bytes else 0L
+    }
+
+    private val SIZE_HINT = Regex("^\\s*\\[\\s*([0-9]+(?:\\.[0-9]+)?)\\s*(KB|MB|GB)\\s*\\]", RegexOption.IGNORE_CASE)
+
     /** 网速文案（纯函数，可单测）：`1.2 MB/s`、`860 KB/s`；0 表示测不出，返回空串。 */
     fun formatSpeedText(bytesPerSecond: Long): String {
         if (bytesPerSecond <= 0) return ""

@@ -73,4 +73,25 @@ class OfflineStorageTest {
         assertTrue(OfflineStorage.SEGMENT_PREFIX == "seg_")
         assertTrue(OfflineStorage.PARTS_DIR_NAME.isNotEmpty())
     }
+
+    @Test
+    fun estimateSizeFromName_readsLeadingBracketHint() {
+        // 真机夸父盘集名格式；这类源拿不到真实总长，进度条靠它当分母
+        assertEquals(
+            (701.98 * 1024 * 1024).toLong(),
+            OfflineStorage.estimateSizeFromName("[701.98MB] D.陡.坡.沧.琼.念.反（2022） E180.mp3"),
+        )
+        assertEquals((2.74 * 1024 * 1024 * 1024).toLong(), OfflineStorage.estimateSizeFromName("[2.74GB] 八-仙 4K.mkv"))
+        assertEquals((512.0 * 1024).toLong(), OfflineStorage.estimateSizeFromName("[512KB] a.mp4"))
+    }
+
+    @Test
+    fun estimateSizeFromName_ignoresNonLeadingHints() {
+        // 剧名/年份里的数字不能被当体积
+        assertEquals(0L, OfflineStorage.estimateSizeFromName("斗破第4季1080P 第24集.mp4"))
+        assertEquals(0L, OfflineStorage.estimateSizeFromName("D.陡.坡（2022）E180.mp3"))
+        assertEquals(0L, OfflineStorage.estimateSizeFromName(null))
+        assertEquals(0L, OfflineStorage.estimateSizeFromName(""))
+        assertEquals(0L, OfflineStorage.estimateSizeFromName("[0MB] zero.mp4"))
+    }
 }

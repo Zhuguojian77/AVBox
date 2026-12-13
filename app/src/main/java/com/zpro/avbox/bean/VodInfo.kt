@@ -27,6 +27,17 @@ data class VodInfo(
     val playFlag: String? = null,
     val playIndex: Int = 0,
     val playNote: String = "",
+    /**
+     * 播放时的**站点原始集名**（未净化），只用于历史续播的集名匹配。
+     *
+     * 与 [playNote] 分开保存的原因：
+     * - `playNote` 是**展示名**，会跟随「净化」开关（可能被压成 `缩写 S04E02 [351MB]`）；
+     * - 续播匹配要和源站 `seriesMap` 里的全名做精确/包含比对，
+     *   拿净化名去比永远对不上，会退化成只能靠集号，跨线路折算直接失效。
+     *
+     * 空值表示这条记录来自旧版本（那时 `playNote` 就是原始名），读取时按 `playNote` 兜底。
+     */
+    val playNoteRaw: String = "",
     val sourceKey: String? = null,
     val sourceName: String = "",
     val sourceUnavailable: Boolean = false,

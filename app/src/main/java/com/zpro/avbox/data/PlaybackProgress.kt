@@ -72,8 +72,10 @@ object PlaybackProgress {
         val id = currentKey(vod) ?: return
         WatchProgressStore.noteDuration(id, durationMs.toLong())
         markWatched(vod, positionMs)
-        if (WatchProgressRules.decide(positionMs.toLong(), durationMs.toLong()) == WatchDecision.SKIP) return
         val percent = calcPercent(positionMs, durationMs) ?: return
+        // 集级百分比不受续播阈值（30 秒 / 30%）限制：缓存页的「已观看 10%」正是要显示这种早期进度。
+        EpisodeProgress.save(vod, percent)
+        if (WatchProgressRules.decide(positionMs.toLong(), durationMs.toLong()) == WatchDecision.SKIP) return
         val now = System.currentTimeMillis()
         if (id == lastKey && (percent == lastSavedPercent || now - lastSavedAt < MIN_INTERVAL_MS)) return
         lastKey = id
@@ -88,8 +90,9 @@ object PlaybackProgress {
         watchedToken = ""
         sampleToken = ""
         advancedMs = 0
-        if (WatchProgressRules.decide(positionMs.toLong(), durationMs.toLong()) == WatchDecision.SKIP) return false
         val percent = calcPercent(positionMs, durationMs) ?: return false
+        EpisodeProgress.save(vod, percent)
+        if (WatchProgressRules.decide(positionMs.toLong(), durationMs.toLong()) == WatchDecision.SKIP) return false
         if (id == lastKey && percent == lastSavedPercent) return false
         val now = System.currentTimeMillis()
         if (!write(id, percent, durationMs, now)) return false
@@ -101,6 +104,7 @@ object PlaybackProgress {
 
     fun markFinished(vod: VodInfo?) {
         val id = currentKey(vod) ?: return
+        EpisodeProgress.save(vod, 100)
         if (id == lastKey && lastSavedPercent == 100) return
         val now = System.currentTimeMillis()
         if (!write(id, 100, 0, now)) return

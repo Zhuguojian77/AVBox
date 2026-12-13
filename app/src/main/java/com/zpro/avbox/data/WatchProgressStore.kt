@@ -147,6 +147,7 @@ object WatchProgressStore {
             if (cleared.isNotEmpty()) PlaybackPorts.ports?.onProgressKeysCleared(cleared)
             PlaybackProgress.forget(owner)
             EpisodeTotals.remove(owner)
+            EpisodeProgress.remove(owner)
         }
     }
 
@@ -190,6 +191,7 @@ object WatchProgressStore {
             AppLog.i("echo-progress clear-all titles=" + titles + " eps=" + keys.size + " stale=" + stale.size)
             PlaybackProgress.forgetAll()
             EpisodeTotals.removeAll()
+            EpisodeProgress.clearAll()
         }
     }
 
@@ -247,6 +249,7 @@ object WatchProgressStore {
         if (!currentOwner.isNullOrEmpty()) keep.add(currentOwner)
         PlaybackProgress.retain(keep)
         EpisodeTotals.retain(keep)
+        EpisodeProgress.retain(keep)
         val evicted = WatchProgressIndex.pickEvictions(entries, WatchProgressIndex.MAX_TITLES)
             .filter { it != justSavedOwner && it != currentOwner }
         if (evicted.isEmpty()) return
@@ -257,6 +260,7 @@ object WatchProgressStore {
             AppLog.i("echo-progress evict owner=" + owner + " eps=" + keys.size)
             PlaybackProgress.forget(owner)
             EpisodeTotals.remove(owner)
+            EpisodeProgress.remove(owner)
         }
     }
 

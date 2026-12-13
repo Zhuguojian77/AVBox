@@ -5,6 +5,8 @@ import com.zpro.avbox.event.UiEvents
 
 import com.zpro.avbox.bean.VodInfo
 import com.zpro.avbox.util.AppLog
+import com.zpro.avbox.util.KV
+import com.zpro.avbox.util.KVKeys
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlinx.coroutines.runBlocking
@@ -74,12 +76,36 @@ object HistoryWriter {
     private fun writeNow(sourceKey: String, info: VodInfo) {
         try {
             runBlocking {
-                AppGraph.historyRepository.insertVodRecord(sourceKey, info, originOf(info))
+                AppGraph.historyRepository.insertVodRecord(sourceKey, displayOf(info), originOf(info))
             }
         } catch (th: Throwable) {
             AppLog.e("HistoryWriter", "echo-history insert failed: " + th, th)
             return
         }
         UiEvents.post(UiChange.HistoryChanged)
+    }
+
+    /**
+     * 落库前把**展示名**换成当时的样子，同时把站点原始全名另存到 `playNoteRaw`。
+     *
+     * 历史卡片的副标题是 `playNote`，用户要求「记录这条时播放时是啥就显示啥」：
+     * - 净化开关开着 → `playNote` 存净化名（`S04E02[351MB]`）；
+     * - 关掉 → 存站点原名。
+     * 之后切换开关**不会**回改已存记录，只有下一次播放写入才带新口径。
+     *
+     * ⚠️ 但续播匹配必须用**原始全名**（`playNoteRaw`）：`resolveHistoryResume`
+     * 要与源站 `seriesMap` 的全名做精确 / 包含比对，净化名永远匹配不上，
+     * 会退化成只能按集号（`第4季` 与 `第02集` 里季号还可能被误读）。
+     */
+    private fun displayOf(info: VodInfo): VodInfo {
+        val note = info.playNote
+        if (note.isEmpty()) return info
+        // 原始全名单独留一份（净化名只用于展示）。旧记录 `playNoteRaw` 为空时按 `playNote` 兜底。
+        val raw = info.playNoteRaw.ifEmpty { note }
+        if (!KV.get(KVKeys.EPISODE_NAME_CLEAN, KVKeys.EPISODE_NAME_CLEAN_DEFAULT)) {
+            return info.copy(playNote = note, playNoteRaw = raw)
+        }
+        val cleaned = EpisodeNameCleaner.clean(note)
+        return info.copy(playNote = cleaned, playNoteRaw = raw)
     }
 }

@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -44,8 +46,7 @@ import com.zpro.avbox.bean.Movie
 import com.zpro.avbox.bean.TmdbPosterCache
 import com.zpro.avbox.util.SearchSettingsState
 import com.zpro.avbox.ui.components.AppTopBarScaffold
-import com.zpro.avbox.ui.components.LoadState
-import com.zpro.avbox.ui.components.LoadStateBox
+import com.zpro.avbox.ui.components.EmptyStateView
 import com.zpro.avbox.ui.components.ProvideTmdbPosterLookup
 import com.zpro.avbox.ui.components.SearchField
 import com.zpro.avbox.ui.components.VodCardMenu
@@ -201,15 +202,17 @@ fun SearchScreen(vm: SearchViewModel = rememberSearchViewModel()) {
 
 @Composable
 private fun SearchEmptyBox(topPad: Dp, text: String) {
-    LoadStateBox(
-        state = LoadState.Empty,
-        emptyText = text,
-        errorText = "",
-        retryText = "",
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(top = topPad),
-    )
+            .padding(top = topPad, start = 24.dp, end = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        EmptyStateView(
+            title = text,
+            icon = Icons.Rounded.SearchOff,
+        )
+    }
 }
 
 @Composable

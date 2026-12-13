@@ -46,7 +46,6 @@ import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.material3.pulltorefresh.pullToRefresh
@@ -90,13 +89,14 @@ import com.zpro.avbox.ui.SearchActivity
 import com.zpro.avbox.ui.components.AVBoxBottomSheet
 import com.zpro.avbox.ui.components.AVBoxOptionMenuAction
 import com.zpro.avbox.ui.components.AppTopBarScaffold
+import com.zpro.avbox.ui.components.EmptyStateAction
+import com.zpro.avbox.ui.components.EmptyStateView
 import com.zpro.avbox.ui.components.HeroSpotlight
 import com.zpro.avbox.ui.components.HomeBackdrop
 import com.zpro.avbox.ui.components.HomeHeroBackdrop
-import com.zpro.avbox.ui.components.LoadState
+import com.zpro.avbox.ui.components.LoadFailureState
 import com.zpro.avbox.ui.components.ProvideTmdbPosterLookup
 import com.zpro.avbox.ui.components.homeHeroBackdropSupported
-import com.zpro.avbox.ui.components.LoadStateBox
 import com.zpro.avbox.ui.components.LocalSheetDismiss
 import com.zpro.avbox.ui.components.SearchField
 import com.zpro.avbox.ui.components.SearchSettingsSheet
@@ -301,22 +301,40 @@ fun HomePage(
                         .padding(top = topPad, bottom = navBottom),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_empty_record),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(64.dp),
+                    EmptyStateView(
+                        title = stringResource(R.string.home_no_source),
+                        message = stringResource(R.string.home_no_source_hint),
+                        iconRes = R.drawable.ic_empty_record,
+                        primaryAction = EmptyStateAction(
+                            label = stringResource(R.string.config_add_subscribe),
+                            onClick = { ConfigManageActivity.start(context) },
+                        ),
+                        modifier = Modifier.padding(horizontal = 24.dp),
+                    )
+                }
+            }
+            // 分类完全没拉到（断网 / 站点挂掉）时整页给缺省页：
+            // 以前这里只留一行「加载失败」+ 重试，下面是整片空白。
+            sorts.isEmpty() && rec.state != HomeViewModel.PartitionState.Ready &&
+                rec.state != HomeViewModel.PartitionState.Loading -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = topPad, bottom = navBottom),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (sortLoadFailed) {
+                        LoadFailureState(
+                            title = stringResource(R.string.common_load_failed_network),
+                            onRetry = { vm.retrySort() },
+                            modifier = Modifier.padding(horizontal = 24.dp),
                         )
-                        Spacer(Modifier.size(12.dp))
-                        Text(
-                            text = stringResource(R.string.home_no_source),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    } else {
+                        EmptyStateView(
+                            title = stringResource(R.string.common_empty_content),
+                            iconRes = R.drawable.ic_empty_record,
+                            modifier = Modifier.padding(horizontal = 24.dp),
                         )
-                        TextButton(onClick = { ConfigManageActivity.start(context) }) {
-                            Text(stringResource(R.string.config_add_subscribe))
-                        }
                     }
                 }
             }
@@ -376,12 +394,10 @@ fun HomePage(
                                     .background(MaterialTheme.colorScheme.surfaceContainer),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                LoadStateBox(
-                                    state = LoadState.Error(),
-                                    emptyText = "",
-                                    errorText = stringResource(R.string.home_load_timeout),
-                                    retryText = stringResource(R.string.common_retry),
+                                LoadFailureState(
+                                    title = stringResource(R.string.common_load_failed_network),
                                     onRetry = { vm.loadHome() },
+                                    modifier = Modifier.padding(horizontal = 24.dp),
                                 )
                             }
                         }
@@ -417,22 +433,17 @@ fun HomePage(
                 }
                 if (sortLoadFailed) {
                     item(key = "sort_error") {
-                        Row(
+                        Box(
                             modifier = Modifier
                                 .fillParentMaxWidth()
                                 .padding(start = navStart)
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = stringResource(R.string.common_load_failed_network),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
+                            LoadFailureState(
+                                onRetry = { vm.retrySort() },
+                                compact = true,
+                                modifier = Modifier.fillMaxWidth(),
                             )
-                            TextButton(onClick = { vm.retrySort() }) {
-                                Text(text = stringResource(R.string.common_retry))
-                            }
                         }
                     }
                 }
@@ -532,17 +543,15 @@ fun HomePage(
             ) {
                 if (filtered.isEmpty()) {
                     item {
-                        LoadStateBox(
-                            state = LoadState.Empty,
-                            emptyText = stringResource(
+                        EmptyStateView(
+                            title = stringResource(
                                 if (query.isEmpty()) R.string.config_empty_subscribe else R.string.home_site_search_empty,
                             ),
-                            errorText = "",
-                            retryText = "",
-                            emptyIconRes = R.drawable.ic_empty_record,
+                            iconRes = R.drawable.ic_empty_record,
+                            compact = true,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(160.dp),
+                                .padding(vertical = 12.dp),
                         )
                     }
                 }
@@ -705,31 +714,22 @@ private fun PartitionSection(
                 }
             }
 
-            HomeViewModel.PartitionState.Empty -> Text(
-                text = stringResource(R.string.common_empty_content),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp),
+            HomeViewModel.PartitionState.Empty -> EmptyStateView(
+                title = stringResource(R.string.common_empty_content),
+                compact = true,
+                card = false,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
             )
 
-            HomeViewModel.PartitionState.Error -> {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.common_load_failed_network),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = { onRetry?.invoke() }) {
-                        Text(text = stringResource(R.string.common_retry))
-                    }
-                }
-            }
+            HomeViewModel.PartitionState.Error -> LoadFailureState(
+                onRetry = onRetry,
+                compact = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+            )
 
             HomeViewModel.PartitionState.Ready -> LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),

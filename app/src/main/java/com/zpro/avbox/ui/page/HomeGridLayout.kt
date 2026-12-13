@@ -36,7 +36,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.runtime.Composable
@@ -64,7 +63,9 @@ import com.zpro.avbox.R
 import com.zpro.avbox.bean.Movie
 import com.zpro.avbox.bean.MovieSort
 import com.zpro.avbox.ui.WindowSize
+import com.zpro.avbox.ui.components.EmptyStateView
 import com.zpro.avbox.ui.components.FilterSheet
+import com.zpro.avbox.ui.components.LoadFailureState
 import com.zpro.avbox.ui.components.SkeletonBox
 import com.zpro.avbox.ui.components.VodCard
 import com.zpro.avbox.ui.components.VodCardStyle
@@ -193,7 +194,7 @@ fun HomeGridLayout(
                         item(key = "no_sort", span = { GridItemSpan(maxLineSpan) }) {
                             if (sortLoadFailed) {
                                 HomeGridHint(
-                                    text = stringResource(R.string.common_load_failed_network),
+                                    failed = true,
                                     onRetry = { vm.retrySort() },
                                 )
                             } else {
@@ -220,7 +221,7 @@ fun HomeGridLayout(
                         span = { GridItemSpan(maxLineSpan) },
                     ) {
                         HomeGridHint(
-                            text = stringResource(R.string.common_load_failed_network),
+                            failed = true,
                             onRetry = { vm.retryPartition(tabPartition) },
                         )
                     }
@@ -305,20 +306,29 @@ private fun HomeGridSkeleton(titleLine: Dp) {
 }
 
 @Composable
-private fun HomeGridHint(text: String, onRetry: (() -> Unit)? = null) {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+private fun HomeGridHint(
+    text: String? = null,
+    onRetry: (() -> Unit)? = null,
+    failed: Boolean = false,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 32.dp, bottom = 24.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (onRetry != null) {
-            TextButton(onClick = onRetry) {
-                Text(text = stringResource(R.string.common_retry))
-            }
+        if (failed) {
+            LoadFailureState(
+                onRetry = onRetry,
+                compact = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            EmptyStateView(
+                title = text.orEmpty(),
+                compact = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

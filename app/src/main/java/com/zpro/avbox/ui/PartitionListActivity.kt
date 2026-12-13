@@ -53,6 +53,7 @@ import com.zpro.avbox.ui.base.BaseActivity
 import com.zpro.avbox.ui.components.SheetHostScaffold
 import com.zpro.avbox.bean.Movie
 import com.zpro.avbox.bean.MovieSort
+import com.zpro.avbox.ui.components.EmptyStateView
 import com.zpro.avbox.ui.components.FilterSheet
 import com.zpro.avbox.ui.components.LoadState
 import com.zpro.avbox.ui.components.LoadStateBox
@@ -266,15 +267,17 @@ private fun PartitionListScreen(mode: String, videosJson: String?, onBack: () ->
                 loadingContent = { ContainedLoadingIndicator(Modifier.size(64.dp)) },
             )
 
-            ui.state == PartitionListViewModel.State.Empty -> LoadStateBox(
-                state = LoadState.Empty,
-                emptyText = stringResource(R.string.common_empty_content),
-                errorText = "",
-                retryText = "",
+            ui.state == PartitionListViewModel.State.Empty -> Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = topPad),
-            )
+                    .padding(top = topPad, start = 24.dp, end = 24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                EmptyStateView(
+                    title = stringResource(R.string.common_empty_content),
+                    iconRes = R.drawable.ic_empty_record,
+                )
+            }
 
             else -> ProvideTmdbPosterLookup(vm) {
                 VideoGrid(

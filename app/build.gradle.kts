@@ -9,7 +9,9 @@ plugins {
 
 android {
     namespace = "com.zpro.avbox"
+    // Compose 1.13 的 foundation-layout 要求 compileSdk >= 37.1（本机装的是 37.2）
     compileSdk = libs.versions.compileSdk.get().toInt()
+    compileSdkMinor = libs.versions.compileSdkMinor.get().toInt()
     ndkVersion = libs.versions.ndk.get()
 
     defaultConfig {

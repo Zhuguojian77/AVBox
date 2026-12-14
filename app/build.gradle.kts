@@ -207,46 +207,69 @@ configurations.configureEach {
     exclude(group = "io.antmedia", module = "rtmp-client")
 }
 
-val launchDebugApp = tasks.register("launchDebugApp") {
+/**
+ * `:app:installDebug` 只装到「adb 名称带 IP」的设备。
+ *
+ * 同一台手机同时以 `192.168.x.x:<port>`（无线 adb）和 `adb-xxx._adb-tls-connect._tcp`（mDNS）
+ * 两条连接出现时，AGP 会把它们当两台设备各装一遍；接在 USB 上的其它设备也会被一起装上。
+ * 所以这里停用 AGP 的安装动作，改由 adb 按序列号只装 IP 那一台：找不到带 IP 的设备就失败，
+ * 绝不回落到别的设备上（想固定某台可照旧设 `ANDROID_SERIAL`）。
+ */
+val sdkDir = android.sdkDirectory
+val debugApkFile = layout.buildDirectory.file("outputs/apk/debug/AVBox_debug.apk")
+val ipv4 = Regex("""\d{1,3}(?:\.\d{1,3}){3}""")
+
+val installDebugOnIpDevice = tasks.register("installDebugOnIpDevice") {
+    group = "install"
+    description = "把 debug 包只安装到 adb 名称带 IP 地址的设备"
+    dependsOn("assembleDebug")
     doLast {
         val adbName = if (System.getProperty("os.name").lowercase().contains("windows")) "adb.exe" else "adb"
-        val adb = File(android.sdkDirectory, "platform-tools/$adbName")
-        val component = "${android.namespace ?: "com.zpro.avbox"}/.ui.MainActivity"
+        val adb = File(sdkDir, "platform-tools/$adbName")
+        if (!adb.exists()) {
+            throw GradleException("installDebug: 找不到 adb（${adb.absolutePath}），检查 local.properties 的 sdk.dir")
+        }
+
+        val devices = ProcessBuilder(adb.absolutePath, "devices")
+            .redirectErrorStream(true)
+            .start()
+            .let { process ->
+                val text = process.inputStream.bufferedReader().use { it.readText() }
+                process.waitFor()
+                text.lineSequence()
+                    .map { it.trim() }
+                    .map { it.split(' ', '\t').filter { part -> part.isNotBlank() } }
+                    .filter { it.size >= 2 && it[1] == "device" }
+                    .map { it[0] }
+                    .toList()
+            }
 
         val serial = System.getenv("ANDROID_SERIAL")?.takeIf { it.isNotBlank() }
-            ?: ProcessBuilder(adb.absolutePath, "devices")
-                .redirectErrorStream(true)
-                .start()
-                .let { process ->
-                    val text = process.inputStream.bufferedReader().use { it.readText() }
-                    process.waitFor()
-                    val devices = text.lineSequence()
-                        .map { it.trim() }
-                        .filter { it.endsWith("\tdevice") }
-                        .map { it.substringBefore('\t') }
+            ?: devices.firstOrNull { ipv4.containsMatchIn(it) }
+            ?: throw GradleException(
+                "installDebug: 未找到名称带 IP 的设备（当前连接：${devices.ifEmpty { listOf("无") }.joinToString()}）"
+            )
+        if (serial !in devices) {
+            throw GradleException("installDebug: ANDROID_SERIAL=$serial 未连接（当前连接：${devices.joinToString()}）")
+        }
 
-                    // 1. 优先取带 192.168. 的 IP 设备（排除 _adb-tls-connect 这类）
-                    devices.firstOrNull { it.contains("192.168.") && !it.contains("_adb-tls-connect") }
-                        // 2. 其次取带 192.168. 的（即使带 tls 后缀也算）
-                        ?: devices.firstOrNull { it.contains("192.168.") }
-                        // 3. 再退回到原来的逻辑：非 tls 连接设备
-                        ?: devices.firstOrNull { !it.contains("_adb-tls-connect") }
-                        // 4. 最后任意一个
-                        ?: devices.firstOrNull()
-                }
+        val apk = debugApkFile.get().asFile
+        if (!apk.exists()) {
+            throw GradleException("installDebug: 未找到 ${apk.absolutePath}，assembleDebug 未产出 APK")
+        }
 
-        if (serial == null) throw GradleException("launchDebugApp: 未找到任何已连接的设备")
-
-        val args = mutableListOf(adb.absolutePath)
-        args.addAll(listOf("-s", serial))
-        args.addAll(listOf("shell", "am", "start", "-n", component))
-
-        println("launchDebugApp: 使用设备 $serial")
-        val exitCode = ProcessBuilder(args).inheritIO().start().waitFor()
-        if (exitCode != 0) throw GradleException("launchDebugApp failed with exit code $exitCode")
+        println("installDebug: 只安装到 $serial（跳过 ${devices - serial}）")
+        val exitCode = ProcessBuilder(adb.absolutePath, "-s", serial, "install", "-r", "-t", apk.absolutePath)
+            .inheritIO()
+            .start()
+            .waitFor()
+        if (exitCode != 0) throw GradleException("installDebug: adb install 失败，退出码 $exitCode")
     }
 }
 
 tasks.matching { it.name == "installDebug" }.configureEach {
-    // finalizedBy(launchDebugApp)
+    // AGP 的安装动作会给所有连接设备各装一遍，这里交给 installDebugOnIpDevice 单装 IP 设备
+    enabled = false
+    finalizedBy(installDebugOnIpDevice)
 }
+

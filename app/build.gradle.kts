@@ -18,8 +18,8 @@ android {
         applicationId = "com.zpro.avbox"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 37
-        versionName = "1.3.4"
+        versionCode = 38
+        versionName = "1.3.5"
         multiDexEnabled = true
         ndk {
             abiFilters += setOf("arm64-v8a")

@@ -1,10 +1,10 @@
 package com.zpro.avbox.ui.components
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,23 +27,61 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
-
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.zpro.avbox.R
 import com.zpro.avbox.ui.player.SheetSettingsRow
 import com.zpro.avbox.ui.player.SheetSettingsRowMinHeight
 import com.zpro.avbox.ui.player.SheetSettingsTitleSize
-import androidx.compose.ui.text.font.FontWeight
 import com.zpro.avbox.ui.components.SettingsCard
 import com.zpro.avbox.ui.components.SettingsCardPosition
 
 private val ReminderHours = 0..23
 
-private val HourMenuMaxHeight = 280.dp
+/** 整点按钮每行个数：沿用「更新日」那排同款小按钮，但一行排六个（24 项正好四行排满）。 */
+private const val HourPerRow = 6
 
 private const val ReminderSheetHeightFraction = 0.6f
+
+/**
+ * 卡内展开的整点按钮：**与「更新日」同款小按钮，一行六个**。
+ *
+ * 24 项正好四行排满（6 × 4），不留空位、也不需要内部滚动，面板高度可预期。
+ *
+ * 复用 `WeekdayChip(sheetStyle = true)`：底色、圆角、字号、字重都跟更新日一模一样。
+ */
+@Composable
+private fun HourChipRows(
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        options.chunked(HourPerRow).forEachIndexed { rowIndex, row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                row.forEachIndexed { columnIndex, label ->
+                    val index = rowIndex * HourPerRow + columnIndex
+                    WeekdayChip(
+                        label = label,
+                        selected = index == selectedIndex,
+                        onClick = { onSelect(index) },
+                        modifier = Modifier.weight(1f),
+                        sheetStyle = true,
+                    )
+                }
+                // 末行不满时用等宽占位顶住，否则 weight 会把最后几格摊宽。
+                repeat(HourPerRow - row.size) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun FollowReminderSheet(
@@ -104,15 +142,19 @@ fun FollowReminderSheet(
                 }
             }
 
-            // ② 更新时间：点击展开小时菜单
+            // ② 更新时间：点一下在卡内**内联展开**整点列表
+            //
+            // ⚠️ 不要改用 `AVBoxOptionMenu`（DropdownMenu）：那是独立 Popup 窗口，
+            // 打开时会让详情页小窗播放器的 SurfaceView 掉帧/变黑（用户实测反馈）。
+            // 规范也一直是「点一下内联展开」（见 avbox-mobile-ui-spec §4 追剧提醒面板）。
             SettingsCard(position = SettingsCardPosition.MIDDLE) {
-                Box {
+                Column {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = SheetSettingsRowMinHeight)
-                            .clickable { timeMenuOpen = true }
+                            .clickable { timeMenuOpen = !timeMenuOpen }
                             .padding(horizontal = 16.dp),
                     ) {
                         Text(
@@ -138,18 +180,18 @@ fun FollowReminderSheet(
                                 .rotate(if (timeMenuOpen) 90f else 0f),
                         )
                     }
-                    Box(modifier = Modifier.align(Alignment.BottomEnd)) {
-                        AVBoxOptionMenu(
-                            expanded = timeMenuOpen,
-                            options = hourOptions,
-                            selectedIndex = selectedHour,
-                            onSelect = { index ->
-                                timeMenuOpen = false
-                                selectedHour = index
-                            },
-                            onDismissRequest = { timeMenuOpen = false },
-                            modifier = Modifier.heightIn(max = HourMenuMaxHeight),
-                        )
+                    if (timeMenuOpen) {
+                        // 与上面的标题行同样左右 16dp 内缩，网格两边才和「更新日」那排对齐。
+                        Box(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
+                            HourChipRows(
+                                options = hourOptions,
+                                selectedIndex = selectedHour,
+                                onSelect = { index ->
+                                    selectedHour = index
+                                    timeMenuOpen = false
+                                },
+                            )
+                        }
                     }
                 }
             }

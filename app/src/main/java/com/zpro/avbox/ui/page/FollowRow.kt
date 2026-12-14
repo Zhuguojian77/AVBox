@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProgressIndicatorDefaults
@@ -37,7 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -56,10 +54,6 @@ import com.zpro.avbox.ui.components.joinedDaysText
 import com.zpro.avbox.ui.theme.SuccessGreen
 import com.zpro.avbox.ui.theme.cardContainer
 import kotlin.math.roundToInt
-
-private val ScheduleIconSize = 16.dp
-
-private val ScheduleTextIndent = 22.dp
 
 private val FollowCardCorner = 22.dp
 
@@ -180,13 +174,6 @@ internal fun FollowRow(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_follow_update_time),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(ScheduleIconSize),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = scheduleText,
                         style = MaterialTheme.typography.bodyMedium,
@@ -195,9 +182,9 @@ internal fun FollowRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                // 更新时段那一行的文字仍缩进，与上面已去掉图标的文本起点对齐。
                 if (days.isNotEmpty() && scopedDay == null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Spacer(modifier = Modifier.width(ScheduleTextIndent))
                         Text(
                             text = stringResource(R.string.following_update_time, hourText),
                             style = MaterialTheme.typography.bodyMedium,

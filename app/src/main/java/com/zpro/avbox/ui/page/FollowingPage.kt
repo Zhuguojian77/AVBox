@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -138,128 +139,130 @@ fun FollowingPage(
             }
         },
     ) { topPad, _ ->
-        Column(modifier = Modifier.fillMaxSize()) {
-            if (items.isNotEmpty()) {
-                WeekdayFilterBar(
-                    topPad = topPad,
-                    navStart = navStart,
-                    items = items,
-                    today = today,
-                    selectedDay = selectedDay,
-                    onSelectDay = { vm.selectDay(it) },
-                )
-                val currentDay = selectedDay
-                Text(
-                    text = if (currentDay == null) {
-                        stringResource(R.string.following_section_week, visible.size)
-                    } else {
-                        stringResource(R.string.following_section_day, dayLabels[currentDay], visible.size)
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp + navStart, end = 16.dp, top = 12.dp, bottom = 4.dp),
-                )
+        when {
+            loading -> Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                ContainedLoadingIndicator(Modifier.size(64.dp))
             }
-            when {
-                loading -> Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    ContainedLoadingIndicator(Modifier.size(64.dp))
-                }
 
-                items.isEmpty() -> LoadStateBox(
-                    state = LoadState.Empty,
-                    emptyText = stringResource(R.string.following_empty),
-                    errorText = "",
-                    retryText = "",
-                    emptyIconRes = R.drawable.ic_tab_following,
-                    modifier = Modifier.fillMaxSize(),
+            items.isEmpty() -> LoadStateBox(
+                state = LoadState.Empty,
+                emptyText = stringResource(R.string.following_empty),
+                errorText = "",
+                retryText = "",
+                emptyIconRes = R.drawable.ic_tab_following,
+                modifier = Modifier.fillMaxSize(),
+            )
+
+            visible.isEmpty() -> Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = stringResource(R.string.following_day_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-
-                visible.isEmpty() -> Column(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Text(
-                        text = stringResource(R.string.following_day_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TextButton(onClick = { vm.selectDay(null) }) {
-                        Text(stringResource(R.string.following_view_week))
-                    }
+                TextButton(onClick = { vm.selectDay(null) }) {
+                    Text(stringResource(R.string.following_view_week))
                 }
+            }
 
-                else -> BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                    val columns = WindowSize.rowColumns((maxWidth - 32.dp - navStart).value.toInt(), 3)
-                    ProvideTmdbPosterLookup(vm) {
-                        LazyVerticalGrid(
-                            state = listState,
-                            columns = GridCells.Fixed(columns),
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(
-                                start = 16.dp + navStart,
-                                end = 16.dp,
-                                top = 8.dp,
-                                bottom = 8.dp + navBottom,
-                            ),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            items(visible, key = { it.follow.id }) { entry ->
-                                val follow = entry.follow
-                                FollowRow(
-                                    follow = follow,
-                                    history = entry.history,
-                                    totalEpisodes = episodeTotals[EpisodeTotals.key(follow.sourceKey, follow.vodId)],
-                                    playedPercent = playedPercents[PlaybackProgress.key(follow.sourceKey, follow.vodId)],
-                                    watched = FollowListRules.isWatched(entry, selectedDay),
-                                    editMode = editMode,
-                                    selected = follow.id in selected,
-                                    selectedDay = selectedDay,
-                                    today = today,
-                                    modifier = Modifier.animateItem(
-                                        fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                        placementSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                        fadeOutSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                    ),
-                                    onClick = {
-                                        if (editMode) {
-                                            vm.toggleSelected(follow.id)
-                                        } else {
-                                            val cid = follow.cid.orEmpty()
-                                            when {
-                                                cid.isEmpty() || cid == AppGraph.followRepository.currentCid() ->
-                                                    context.jumpToDetail(
-                                                        follow.vodId, follow.sourceKey, follow.name, follow.pic,
+            else -> BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val columns = WindowSize.rowColumns((maxWidth - 32.dp - navStart).value.toInt(), 3)
+                val currentDay = selectedDay
+                ProvideTmdbPosterLookup(vm) {
+                    LazyVerticalGrid(
+                        state = listState,
+                        columns = GridCells.Fixed(columns),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 16.dp + navStart,
+                            end = 16.dp,
+                            bottom = 8.dp + navBottom,
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        // 星期筛选条与分区标题都是**网格首项**（跨满整行）⇒ 整页一起滚，
+                        // 头部不再固定。与收藏页「分段控件是首项」同一处理。
+                        item(key = "following_weekday", span = { GridItemSpan(maxLineSpan) }) {
+                            WeekdayFilterBar(
+                                topPad = topPad,
+                                items = items,
+                                today = today,
+                                selectedDay = selectedDay,
+                                onSelectDay = { vm.selectDay(it) },
+                            )
+                        }
+                        item(key = "following_section", span = { GridItemSpan(maxLineSpan) }) {
+                            Text(
+                                text = if (currentDay == null) {
+                                    stringResource(R.string.following_section_week, visible.size)
+                                } else {
+                                    stringResource(R.string.following_section_day, dayLabels[currentDay], visible.size)
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                // 上下对称：网格自身的 12dp 项间距两侧相同，标题再带不对称内边距
+                                // 就会变成「上面 24 / 下面 16」。这里统一 4dp，两侧都是 16dp。
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                            )
+                        }
+                        items(visible, key = { it.follow.id }) { entry ->
+                            val follow = entry.follow
+                            FollowRow(
+                                follow = follow,
+                                history = entry.history,
+                                totalEpisodes = episodeTotals[EpisodeTotals.key(follow.sourceKey, follow.vodId)],
+                                playedPercent = playedPercents[PlaybackProgress.key(follow.sourceKey, follow.vodId)],
+                                watched = FollowListRules.isWatched(entry, selectedDay),
+                                editMode = editMode,
+                                selected = follow.id in selected,
+                                selectedDay = selectedDay,
+                                today = today,
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                    placementSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                    fadeOutSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                ),
+                                onClick = {
+                                    if (editMode) {
+                                        vm.toggleSelected(follow.id)
+                                    } else {
+                                        val cid = follow.cid.orEmpty()
+                                        when {
+                                            cid.isEmpty() || cid == AppGraph.followRepository.currentCid() ->
+                                                context.jumpToDetail(
+                                                    follow.vodId, follow.sourceKey, follow.name, follow.pic,
+                                                )
+
+                                            SubscribeList.vodUrls().contains(cid) ->
+                                                scope.launch {
+                                                    reopenViaSubscription(
+                                                        context = context,
+                                                        cid = cid,
+                                                        sourceKey = follow.sourceKey,
+                                                        vodId = follow.vodId,
+                                                        name = follow.name,
+                                                        pic = follow.pic,
                                                     )
+                                                }
 
-                                                SubscribeList.vodUrls().contains(cid) ->
-                                                    scope.launch {
-                                                        reopenViaSubscription(
-                                                            context = context,
-                                                            cid = cid,
-                                                            sourceKey = follow.sourceKey,
-                                                            vodId = follow.vodId,
-                                                            name = follow.name,
-                                                            pic = follow.pic,
-                                                        )
-                                                    }
-
-                                                else -> context.jumpToSearch(follow.name.orEmpty())
-                                            }
+                                            else -> context.jumpToSearch(follow.name.orEmpty())
                                         }
-                                    },
-                                    onLongClick = {
-                                        if (editMode) vm.toggleSelected(follow.id) else vm.enterEdit(follow.id)
-                                    },
-                                    onWatchedChange = { vm.setWatched(follow.id, it) },
-                                )
-                            }
+                                    }
+                                },
+                                onLongClick = {
+                                    if (editMode) vm.toggleSelected(follow.id) else vm.enterEdit(follow.id)
+                                },
+                                onWatchedChange = { vm.setWatched(follow.id, it) },
+                            )
                         }
                     }
                 }
@@ -280,7 +283,6 @@ fun FollowingPage(
 @Composable
 private fun WeekdayFilterBar(
     topPad: Dp,
-    navStart: Dp,
     items: List<FollowEntry>,
     today: Int,
     selectedDay: Int?,
@@ -290,9 +292,10 @@ private fun WeekdayFilterBar(
     val labels = WeekdayRes.map { stringResource(it) }
     Row(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
+        // 已作为网格首项：左右缩进由网格的 contentPadding 承担，这里只补顶栏下方的留白。
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp + navStart, end = 16.dp, top = topPad + 8.dp),
+            .padding(top = topPad + 8.dp),
     ) {
         WeekdayChip(
             label = stringResource(R.string.following_week),

@@ -38,7 +38,8 @@ import com.zpro.avbox.bean.Movie
 import com.zpro.avbox.ui.components.VodCard
 import com.zpro.avbox.ui.components.VodCardStyle
 import com.zpro.avbox.ui.components.clearFocusOnDrag
-import com.zpro.avbox.ui.theme.filterChipColors
+import com.zpro.avbox.ui.theme.ChipNoBorder
+import com.zpro.avbox.ui.theme.filterChipColorsOnWhite
 
 @Composable
 internal fun SearchListResults(
@@ -83,7 +84,8 @@ internal fun SearchListResults(
                                     onClick = { onSelectSource(null) },
                                     label = { Text(stringResource(R.string.common_all)) },
                                     shape = RoundedCornerShape(20.dp),
-                                    colors = MaterialTheme.colorScheme.filterChipColors(),
+                                    colors = MaterialTheme.colorScheme.filterChipColorsOnWhite(),
+                                    border = ChipNoBorder,
                                 )
                             }
                             items(done, key = { "filter_${it.sourceKey}" }) { result ->
@@ -96,7 +98,8 @@ internal fun SearchListResults(
                                     },
                                     label = { Text(result.sourceName) },
                                     shape = RoundedCornerShape(20.dp),
-                                    colors = MaterialTheme.colorScheme.filterChipColors(),
+                                    colors = MaterialTheme.colorScheme.filterChipColorsOnWhite(),
+                                    border = ChipNoBorder,
                                 )
                             }
                         }

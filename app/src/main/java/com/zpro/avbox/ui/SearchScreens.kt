@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -64,6 +63,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.zpro.avbox.R
 import com.zpro.avbox.bean.Movie
 import com.zpro.avbox.util.SearchSettingsState
@@ -206,6 +206,9 @@ internal fun LayoutSwitchCard(
 
 internal val SearchRailWidth = 140.dp
 
+/** 列表视图右侧网格的列数上限（卡片按等分宽度铺，宽屏也不无限变宽）。 */
+private const val SearchRowMaxColumns = 3
+
 private val SearchRailFilterHeight = 44.dp
 
 @Composable
@@ -248,7 +251,7 @@ internal fun RailResults(
             modifier = Modifier
                 .width(SearchRailWidth)
                 .clearFocusOnDrag(focusManager),
-            contentPadding = PaddingValues(start = 12.dp, end = 10.dp, top = topPad + 8.dp, bottom = 12.dp),
+            contentPadding = PaddingValues(start = 12.dp, end = 8.dp, top = topPad + 8.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             item(key = "rail_filter") {
@@ -274,22 +277,31 @@ internal fun RailResults(
                 )
             }
         }
-        VerticalDivider(
-            modifier = Modifier.padding(top = topPad + 8.dp, bottom = 12.dp),
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-        )
+        // 不再画竖分隔线：左栏与右栏靠各自的圆角卡片自然分开，
+        // 中间那条线在一片卡片底上只是噪音（用户要求去掉）。
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .clearFocusOnDrag(focusManager),
         ) {
-            val columns = WindowSize.rowColumns((maxWidth - 22.dp).value.toInt(), 3)
+            // 左右内边距与卡片之间的横向间距取同一个值：上下间距由 LazyColumn 的
+            // verticalArrangement 承担，三处相等才不会出现「横向比纵向松」。
+            val cardSpacing = 8.dp
+            val columns = WindowSize.rowColumns(
+                availableWidthDp = (maxWidth - cardSpacing * (SearchRowMaxColumns + 1)).value.toInt(),
+                maxColumns = SearchRowMaxColumns,
+            )
             val pageRows = remember(rows, columns) { rows.chunked(columns) }
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 10.dp, end = 12.dp, top = topPad + 8.dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(
+                    start = cardSpacing,
+                    end = cardSpacing,
+                    top = topPad + cardSpacing,
+                    bottom = cardSpacing,
+                ),
+                verticalArrangement = Arrangement.spacedBy(cardSpacing),
             ) {
                 if (running) {
                     item(key = "rail_progress") {
@@ -306,7 +318,7 @@ internal fun RailResults(
                         chunk.joinToString("|") { "${it.second.sourceKey.orEmpty()}:${it.second.id.orEmpty()}" }
                     },
                 ) { chunk ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(cardSpacing)) {
                         chunk.forEach { (siteName, video) ->
                             SearchResultRow(
                                 video = video,
@@ -458,6 +470,17 @@ internal fun SearchRailItem(
     }
 }
 
+private val SearchResultRowPadding = 8.dp
+
+private val SearchResultPosterWidth = 66.dp
+
+/** 封面高 = 宽 × 3/2（2:3 海报比例）。行高也用它钉死，原因见 [SearchResultRow]。 */
+private val SearchResultPosterHeight = 99.dp
+
+private val SearchResultPosterShape = RoundedCornerShape(10.dp)
+
+private val SearchResultTextGap = 10.dp
+
 @Composable
 internal fun SearchResultRow(
     video: Movie.Video,
@@ -475,75 +498,86 @@ internal fun SearchResultRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(96.dp)
-                .background(MaterialTheme.colorScheme.cardContainer),
-            verticalAlignment = Alignment.CenterVertically,
+                .background(MaterialTheme.colorScheme.cardContainer)
+                // 卡内留白压到 8dp：卡片本身已经很矮，内边距一大就只剩两条缝。
+                // 封面因此不再顶到卡边，与右侧文字处在同一内缩边界上。
+                .padding(SearchResultRowPadding)
+                // ⚠️ 行高必须显式钉死：卡片躺在 LazyColumn 里，纵向约束是无限高，
+                // 只靠封面 aspectRatio 撑的话，右列 fillMaxHeight / weight 全都失效，
+                // 分类标签会停在 meta 后面而不是贴到封面底边。
+                .height(SearchResultPosterHeight),
+            // 顶部对齐：文字列跟着封面顶边起排，不再垂直居中（居中会让首行低于封面）。
+            verticalAlignment = Alignment.Top,
         ) {
-            VodPoster(
-                name = video.name,
-                pic = video.pic,
-                year = video.year,
-                sourceKey = video.sourceKey,
-                tmdbCacheOnly = true,
-                altName = video.en,
+            Box(
                 modifier = Modifier
-                    .width(68.dp)
-                    .fillMaxHeight(),
-            )
+                    .width(SearchResultPosterWidth)
+                    .fillMaxHeight()
+                    .clip(SearchResultPosterShape),
+            ) {
+                VodPoster(
+                    name = video.name,
+                    pic = video.pic,
+                    year = video.year,
+                    sourceKey = video.sourceKey,
+                    tmdbCacheOnly = true,
+                    altName = video.en,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             Column(
                 modifier = Modifier
                     .weight(1f)
+                    // 与封面等高（列高已由上面的 height 钉死），分类标签才不会浮在文字中途。
                     .fillMaxHeight()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.Center,
+                    .padding(start = SearchResultTextGap),
             ) {
                 Text(
                     text = video.name ?: "",
-                    style = MaterialTheme.typography.titleSmall,
+                    // titleSmall 默认 14sp 偏小，卡片里它是主信息，提到 15sp 与下方 13sp 拉开层次。
+                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (!video.note.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = video.note.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val meta = searchMetaText(video)
-                    if (meta.isNotEmpty()) {
-                        Text(
-                            text = meta,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                    } else {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                    if (siteName != null) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = siteName,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .widthIn(max = 90.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f))
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
+                val meta = searchMetaText(video)
+                if (meta.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                if (siteName != null) {
+                    // 分类（站点名）= 文字列最下边靠右的标签，宽度随文字走、不设上限，
+                    // 太长时由外层列宽兜住并省略。
+                    // 这里不压在海报上，所以用主题色标签底而不是半透明黑，深浅主题都能自适应。
+                    Text(
+                        text = siteName,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
                 }
             }
         }

@@ -69,6 +69,8 @@ import com.zpro.avbox.ui.components.LoadFailureState
 import com.zpro.avbox.ui.components.SkeletonBox
 import com.zpro.avbox.ui.components.VodCard
 import com.zpro.avbox.ui.components.VodCardStyle
+import com.zpro.avbox.ui.theme.filterChipNeutralContainer
+import com.zpro.avbox.ui.theme.filterChipNeutralLabel
 import com.kyant.capsule.ContinuousCapsule
 import kotlinx.coroutines.flow.first
 
@@ -484,10 +486,12 @@ private fun HomeFilterChip(
     Text(
         text = text,
         style = MaterialTheme.typography.labelLarge,
+        // 未选中不再固定白底：深色主题下纯白胶囊会亮成一片、压过选中态，
+        // 统一走 filterChipNeutral* 与筛选弹窗的 chip 保持一致。
         color = if (selected) {
             MaterialTheme.colorScheme.onPrimary
         } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
+            MaterialTheme.colorScheme.filterChipNeutralLabel()
         },
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -498,7 +502,7 @@ private fun HomeFilterChip(
                 if (selected) {
                     MaterialTheme.colorScheme.primary
                 } else {
-                    MaterialTheme.colorScheme.surfaceBright
+                    MaterialTheme.colorScheme.filterChipNeutralContainer()
                 }
             )
             .clickable(onClick = onClick)

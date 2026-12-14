@@ -69,7 +69,8 @@ import com.zpro.avbox.ui.theme.PaletteStyles
 import com.zpro.avbox.ui.theme.PresetSeeds
 import com.zpro.avbox.ui.theme.ThemeMode
 import com.zpro.avbox.ui.theme.ThemeSource
-import com.zpro.avbox.ui.theme.filterChipColors
+import com.zpro.avbox.ui.theme.ChipNoBorder
+import com.zpro.avbox.ui.theme.filterChipColorsOnCard
 import com.materialkolor.PaletteStyle
 import kotlin.math.roundToInt
 
@@ -486,7 +487,8 @@ private fun VariantSelectorRow(
                     onClick = { onStyleSelected(style) },
                     enabled = enabled,
                     label = { Text(stringResource(labelRes)) },
-                    colors = MaterialTheme.colorScheme.filterChipColors(),
+                    colors = MaterialTheme.colorScheme.filterChipColorsOnCard(),
+                    border = ChipNoBorder,
                 )
             }
         }

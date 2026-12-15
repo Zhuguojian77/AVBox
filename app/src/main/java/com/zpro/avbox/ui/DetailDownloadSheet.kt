@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -136,6 +137,13 @@ internal fun DetailDownloadSheet(vm: DetailViewModel) {
         mutableStateOf(
             if (total <= 0) 0 else (position / groupCount).coerceIn(0, (groups.size - 1).coerceAtLeast(0)),
         )
+    }
+    // 打开弹窗即定位到当前集（不只是高亮分组 chip）：网格铺的是整条剧集，
+    // 不滚动会停在第一集，长剧集要手动翻很久。滚动位置用**展示位置**换算，
+    // 倒序时集号与位置互补，直接拿集号会落到对称的那一集。
+    LaunchedEffect(flag, info.id, info.reverseSort, episodes.size) {
+        val position = displayIndices.indexOf(playIndex)
+        if (position >= 0) gridState.scrollToItem(position)
     }
     val maxNameLength = remember(episodes) { episodes.maxOfOrNull { it.name?.length ?: 0 } ?: 0 }
     val columns = when {

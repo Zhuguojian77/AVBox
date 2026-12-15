@@ -78,4 +78,36 @@ class PlaybackAttemptStateTest {
     fun skipEndLatch_notRearmedByBeginNewPlay() {
         assertFalse(PlaybackAttemptState(skipEndPending = false).beginNewPlay().skipEndPending)
     }
+
+    @Test
+    fun localProxyReResolve_onlyForLocalProxySession() {
+        assertFalse(PlaybackAttemptState().shouldReResolveForLocalProxy())
+        assertTrue(PlaybackAttemptState(localProxySession = true).shouldReResolveForLocalProxy())
+    }
+
+    @Test
+    fun localProxyReResolve_onlyOncePerSession() {
+        val done = PlaybackAttemptState(localProxySession = true, hasReResolvedLocalProxy = true)
+        assertFalse(done.shouldReResolveForLocalProxy())
+    }
+
+    @Test
+    fun localProxyReResolve_survivesBeginNewPlay() {
+        // 重新解析走的是 play(false) → beginNewPlay()，护栏必须存活，否则会无限重试
+        val st = PlaybackAttemptState(localProxySession = true, hasReResolvedLocalProxy = true)
+        assertFalse(st.beginNewPlay().shouldReResolveForLocalProxy())
+    }
+
+    @Test
+    fun localProxyReResolve_clearedBySessionBoundary() {
+        val st = PlaybackAttemptState(localProxySession = true, hasReResolvedLocalProxy = true)
+        assertFalse(st.beginSession().hasReResolvedLocalProxy)
+    }
+
+    @Test
+    fun localProxyReResolve_clearedByUserSelfRescue() {
+        // 用户手动重试要允许再解析一次
+        val st = PlaybackAttemptState(localProxySession = true, hasReResolvedLocalProxy = true)
+        assertFalse(st.userSelfRescue().hasReResolvedLocalProxy)
+    }
 }

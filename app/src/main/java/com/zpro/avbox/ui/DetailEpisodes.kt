@@ -210,8 +210,7 @@ internal fun EpisodeRow(
                 // 统一走封面卡片：没有 TMDB 剧照时铺当前海报，
                 // 不再回落成「按钮」样式的纯文字卡片。
                 EpisodeCard(
-                    // 展示名走净化（未开开关时原样返回）；缓存标识仍按**原始集名**匹配，
-                    // 因为库里的 episodeName 是下载当时的快照，可能与当前净化结果不同。
+                    // 展示名走净化（未开开关时原样返回）；缓存标识见下面 cached 的说明。
                     name = vm.displayEpisodeName(ep.name) ?: (sourceIndex + 1).toString(),
                     episodeNumber = episodeNumbers.getOrNull(position)?.takeIf { it > 0 } ?: (sourceIndex + 1),
                     episode = episodeMeta?.getOrNull(position),
@@ -220,7 +219,7 @@ internal fun EpisodeRow(
                     posterYear = info.year,
                     posterAltName = info.en,
                     posterTmdbPath = posterTmdbPath,
-                    // 缓存标识按集名判断（与选集面板同一口径）。
+                    // 缓存标识按集名判断：`cachedNames` 是下载时另存的**源站原名**，不受净化影响。
                     cached = ep.name != null && ep.name in cachedNames,
                     selected = sourceIndex == playIndex,
                     onClick = { vm.onEpisodeClick(sourceIndex) },

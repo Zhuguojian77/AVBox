@@ -572,6 +572,24 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         rebuildPlaylist()
     }
 
+    /**
+     * 播放页接手详情页**已经加载好**的内容（播放页入参里的完整 `VodInfo`）。
+     *
+     * 播放页是独立 Activity + 独立 VM，早先进页只传 id / sourceKey：入参里本来就有全量
+     * 剧集，却要等详情接口再回来一次。这段空窗里 `rebuildPlaylist()` 只能走离线兜底，
+     * 于是「选集」面板会被默认打到「缓存」列；用户点「全部」还会因为 `vodInfo` 为空
+     * 再拉一次详情（报障：详情页明明已经加载过了）。
+     *
+     * 这里直接把内容装进 VM。`initFromIntent()` 触发的后台详情刷新**照常进行**
+     * （换源候选、清晰度选项都依赖它），回来后按原逻辑覆盖。
+     */
+    fun adoptPlaybackContent(info: VodInfo) {
+        if (info.seriesMap.isNullOrEmpty()) return
+        if (!vodInfo?.seriesMap.isNullOrEmpty()) return
+        // publishVodInfo 会刷新离线索引并重建选集列表（见 observeOfflineIndices）。
+        publishVodInfo(info)
+    }
+
     fun pushTargetFromIntent(intent: Intent?) {
         val target = parseTarget(intent) ?: return
         if (!navStack.push(target)) return
@@ -693,7 +711,16 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             _offlineCachedIndices.value = emptySet()
             _offlineQueuedIndices.value = emptySet()
             observeOfflineIndices()
-        } else if (selectionChanged || orderChanged) {
+        } else if (selectionChanged) {
+            // 只是换了集号、顺序没变 ⇒ 不要整条重建：几百集时重建要重新净化一遍集名，
+            // 「点某一集」就会卡一下。这里只改当前集号（顺序类输入都没动）。
+            val current = _playlist.value
+            if (current != null) {
+                _playlist.value = current.copy(currentNumber = info.playIndex.coerceAtLeast(0))
+            } else {
+                rebuildPlaylist()
+            }
+        } else if (orderChanged) {
             rebuildPlaylist()
         }
     }
@@ -848,20 +875,37 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     }
 
     /**
-     * 当前线路已缓存完成的**集名**集合。
+     * 当前线路已缓存完成的**源站集名**集合。
      *
      * 缓存标识一律按集名判断：倒序会把 `seriesMap` 整体翻转，
      * 下标（`episodeIndex` / `playIndex`）与「哪一集」的对应关系随之改变。
      */
     fun cachedEpisodeNames(): Set<String> {
         val flag = vodInfo?.playFlag ?: return emptySet()
+        return cachedEpisodeNamesOf(flag)
+    }
+
+    /**
+     * 指定线路已缓存完成的**源站集名**集合（不依赖 `vodInfo`）。
+     *
+     * ⚠️ 取的是 `episodeNameRaw`（下载时另存的源站原名），不是 `episodeName`：
+     * 后者是下载当时的显示名（净化开着就是 `E01`），跟 `seriesMap` 对不上。
+     * 4→5 之前的旧行没有原名，只能回落到 `episodeName`。
+     *
+     * 播放页的兜底面板在详情还没回来时也要给「全部剧集」的已缓存集打标，
+     * 那时 `vodInfo` 为空、问不出 `playFlag`，只能由调用方传当前播放的线路进来。
+     */
+    fun cachedEpisodeNamesOf(flag: String?): Set<String> {
+        val id = vodId
+        if (id.isEmpty()) return emptySet()
         return offlineEpisodes.value
             .asSequence()
             .filter {
-                it.sourceKey == sourceKey && it.vodId == vodId && it.flag == flag &&
+                it.sourceKey == sourceKey && it.vodId == id && it.flag == flag &&
                     it.status == OfflineEpisode.STATUS_DONE
             }
-            .mapNotNull { it.episodeName?.takeIf { name -> name.isNotEmpty() } }
+            .mapNotNull { it.episodeNameRaw ?: it.episodeName }
+            .filter { it.isNotEmpty() }
             .toSet()
     }
 
@@ -1092,11 +1136,12 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         val useNames = cachedNames.isNotEmpty() && series.any { it.name != null }
         return series.mapIndexed { index, ep ->
             val isCached = if (useNames) {
+                // `cachedNames` 是下载时另存的**源站原名**（`episodeNameRaw`），与这里同口径。
                 ep.name != null && ep.name in cachedNames
             } else {
                 index in cached
             }
-            // 展示名走净化；`cached` 判定仍用**原始集名**（库里的快照不受开关影响）。
+            // 展示名走净化；`cached` 判定用源站原名，两者互不影响。
             EpisodeItem(name = displayEpisodeName(ep.name), number = index, cached = isCached)
         }
     }
@@ -1322,6 +1367,8 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
                     // ⚠️ 集名按**下载当时**的净化开关取值并落库。之后关掉开关只影响界面，
                     // 已入库的 `episodeName` 不被改写（用户要求的边界）。
                     episodeName = displayEpisodeName(series.name),
+                    // 另存一份源站原始名：缓存角标 / 续播对齐要用它，展示名被净化过不能比。
+                    rawEpisodeName = series.name,
                     rawUrl = series.url,
                     existing = existing[index],
                     now = now,
@@ -1839,7 +1886,9 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         val playable = OfflinePlayback.doneEpisodes(done)
         if (playable.isEmpty()) return false
         val targetName = historyResumeEpisode
-        val startIndex = playable.firstOrNull { it.episodeName == targetName }?.episodeIndex
+        // `targetName` 是历史记录里的**源站原名**（`playNoteRaw`），只能跟 `episodeNameRaw` 比；
+        // `episodeName` 是下载当时的显示名（可能已净化），旧行没有原名时才回落。
+        val startIndex = playable.firstOrNull { (it.episodeNameRaw ?: it.episodeName) == targetName }?.episodeIndex
             ?: playable.firstOrNull { it.episodeIndex == vodInfo?.playIndex }?.episodeIndex
             ?: playable.first().episodeIndex
         val groupKey = playable.first().groupKey()

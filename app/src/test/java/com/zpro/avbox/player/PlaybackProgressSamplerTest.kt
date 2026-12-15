@@ -102,4 +102,26 @@ class PlaybackProgressSamplerTest {
         assertFalse(ProgressSampling.lineSwitchMigrate(true, "src|1|线路1|0", "src|1|线路1|0", 120_000L))
         assertFalse(ProgressSampling.lineSwitchMigrate(true, "src|1|线路1|0", "src|1|线路2|0", 0L))
     }
+
+    @Test
+    fun durationMismatch_toleratesSmallDiff() {
+        // 不到 5% 的差异（不同清晰度/不同源的正常时长差）不算串集
+        assertFalse(ProgressSampling.durationMismatch(1_482_539L, 1_482_539L))
+        assertFalse(ProgressSampling.durationMismatch(1_482_539L, 1_500_000L))
+        assertFalse(ProgressSampling.durationMismatch(1_482_539L, 1_430_000L))
+    }
+
+    @Test
+    fun durationMismatch_detectsWrongContent() {
+        // 真机那次：53 集 24:42 (1482539) 被换成 22:38 (1358934)
+        assertTrue(ProgressSampling.durationMismatch(1_482_539L, 1_358_934L))
+        assertTrue(ProgressSampling.durationMismatch(1_358_934L, 1_482_539L))
+    }
+
+    @Test
+    fun durationMismatch_ignoresUnknownDurations() {
+        assertFalse(ProgressSampling.durationMismatch(0L, 1_482_539L))
+        assertFalse(ProgressSampling.durationMismatch(1_482_539L, 0L))
+        assertFalse(ProgressSampling.durationMismatch(-1L, -1L))
+    }
 }

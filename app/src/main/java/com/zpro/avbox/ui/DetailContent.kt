@@ -111,6 +111,7 @@ internal fun DetailContent(
         if (episodes.isNotEmpty()) {
             item(key = "episodes") {
                 // 缓存标识按集名判断（与选集面板同一口径），避免倒序后下标错位。
+                // VM 取的是下载时另存的**源站原名**，直接比集名即可。
                 // 订阅 cacheEpoch 让下载完成/删除后角标能刷新。
                 val epoch by vm.cacheEpoch.collectAsState()
                 val cachedNames = remember(info.playFlag, info.id, epoch) {

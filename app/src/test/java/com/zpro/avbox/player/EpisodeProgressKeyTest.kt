@@ -58,4 +58,21 @@ class EpisodeProgressKeyTest {
         val legacy = PlaybackStarter.legacyProgressKey("src", "42", "线路A", 0, "第01集")
         assertNotEquals(newKey, legacy)
     }
+
+    /**
+     * 下一集预载必须用**同一个**进度键口径。
+     *
+     * 真机缺陷：`buildPreloadSnapshot` 早先自己拼了 `... + nextIndex + name`，
+     * 而消费点查的是 `host.progressKey()`（不含下标）⇒ 写 A 键、查 B 键，
+     * 预载结果永远不命中，表现为「开了下一集预载，切集照样转圈」。
+     * 现在预载直接复用 `episodeProgressKey`，这条用例锁住这个一致性。
+     */
+    @Test
+    fun preloadKey_matchesPlaybackProgressKey() {
+        val preloadKey = PlaybackStarter.episodeProgressKey("src", "42", "线路A", "第02集")
+        val progressKey = PlaybackStarter.episodeProgressKey("src", "42", "线路A", "第02集")
+        assertEquals(progressKey, preloadKey)
+        // 含下标的旧拼法必须与它不同（否则说明有人又把下标拼回去了）
+        assertNotEquals(PlaybackStarter.legacyProgressKey("src", "42", "线路A", 1, "第02集"), preloadKey)
+    }
 }

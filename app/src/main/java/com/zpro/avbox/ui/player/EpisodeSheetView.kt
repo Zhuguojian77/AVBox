@@ -321,11 +321,12 @@ internal fun EpisodeSheetView(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     gridItemsIndexed(episodes, key = { _, item -> item.number }) { _, item ->
+                        val selected = item.number == (list?.currentNumber ?: -1)
                         // 缓存标识用**实底角标**压在芯片左上角：走 Box 叠层而不是塞进 label，
                         // 这样它不占文字宽度（以前内联图标会挤掉集名，长集名更容易被截断）。
                         Box(modifier = Modifier.fillMaxWidth()) {
                             FilterChip(
-                                selected = item.number == (list?.currentNumber ?: -1),
+                                selected = selected,
                                 onClick = {
                                     onSelect(item.number)
                                     dismissAnimated()
@@ -352,8 +353,10 @@ internal fun EpisodeSheetView(
                             )
                             if (item.cached) {
                                 // 贴边角标：与芯片左上圆角重合，不内缩、不占文字宽度。
+                                // 选中态（主题色实底）改用次要色容器色阶，避免和底色同明度看不清。
                                 CacheCornerBadge(
                                     modifier = Modifier.align(Alignment.TopStart),
+                                    chipSelected = selected,
                                 )
                             }
                         }

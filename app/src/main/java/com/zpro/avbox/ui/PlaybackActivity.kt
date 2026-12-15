@@ -203,6 +203,10 @@ class PlaybackActivity : BaseActivity(), PageHost {
         // 才由 `loadOnlinePlaylist` 拉；在线入口则由这里的 `initFromIntent` 正常拉一次。
         vm.initFromIntent(buildDetailIntent())
         vm.setEntryCacheMode(cacheMode)
+        // 详情页/历史页已经把全量剧集交过来了（`EXTRA_VOD`）：直接装进 VM。
+        // 否则详情请求回来之前，选集面板只能走离线兜底 → 默认显示成「缓存」列，
+        // 点「全部」还会再拉一次详情（用户报：详情页明明已经加载过）。
+        startVod?.let { vm.adoptPlaybackContent(it) }
         vm.setPlaylistListener { refreshSheetFromVm() }
         startPlayback()
         watchPlayerCfg()
@@ -593,7 +597,7 @@ class PlaybackActivity : BaseActivity(), PageHost {
         )
     }
 
-    /** 详情未就绪时的兜底：直接列播放器的本地集。 */
+    /** 详情未就绪时的兜底：直接列播放器当前的剧集。 */
     private fun cacheFallbackSheet(): EpisodeSheetState? {
         val playing = playContainer?.scheduler?.vod() ?: return null
         val list = playing.seriesMap?.get(playing.playFlag).orEmpty()
@@ -601,16 +605,32 @@ class PlaybackActivity : BaseActivity(), PageHost {
         val title = playing.name?.takeIf { it.isNotEmpty() }
             ?.let { getString(R.string.detail_episodes_of, it) }
             ?: getString(R.string.detail_episodes)
+        // ⚠️ 只有**缓存入口**起播时，播放器里的列表才是「整列都来自本地文件」的压缩排列；
+        // 在线 / 历史入口拿到的是源站全量，只能按离线下完的集逐条打标。
+        // 早先这里无条件 `cached = true` + `cacheMode = true`：详情还没回来的那几秒里，
+        // 面板会先显示「缓存列 + 满屏缓存角标」（用户报「实际当前没有缓存」），
+        // 等 VM 推来真实列表又整体翻回「全部」。
+        val cacheEntry = entryKind == PlaybackEntryKind.Cache
+        // 「全部剧集」也要给已缓存的集打标，与 VM 的全量视图同口径：按**源站集名**匹配
+        // （`cachedEpisodeNamesOf` 取的是下载时另存的原名，倒序 / 压缩排列下集号不可靠）。
+        // 缓存入口整列都是本地文件，直接全标。
+        val cachedNames = if (cacheEntry) emptySet() else vm.cachedEpisodeNamesOf(playing.playFlag)
         return EpisodeSheetState(
             playlist = EpisodePlaylist(
                 items = list.mapIndexed { index, ep ->
-                    EpisodeItem(name = ep.name, number = index, cached = true)
+                    EpisodeItem(
+                        name = ep.name,
+                        number = index,
+                        cached = cacheEntry || (ep.name != null && ep.name in cachedNames),
+                    )
                 },
                 currentNumber = playing.playIndex.coerceAtLeast(0),
-                cacheMode = true,
+                cacheMode = cacheEntry,
             ),
             title = title,
-            canSwitchToCache = true,
+            // 「全部 / 缓存」是否有意义取决于**真实**缓存：在线入口等详情时就已能问出来，
+            // 这样切换芯片不会先冒出来、几秒后又消失。
+            canSwitchToCache = cacheEntry || vm.hasAnyCachedEpisode(),
             onSelectCacheMode = { toCache ->
                 vm.selectCacheMode(toCache)
                 if (!toCache) adoptOnlineContentWhenReady()

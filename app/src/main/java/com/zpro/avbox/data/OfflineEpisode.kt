@@ -43,6 +43,17 @@ class OfflineEpisode : Serializable {
     @ColumnInfo(name = "episodeName")
     var episodeName: String? = null
 
+    /**
+     * **源站原始集名**（未净化）。
+     *
+     * [episodeName] 是下载当时的显示名（净化开着就是 `E01` 这种缩写），只适合展示与文件命名；
+     * 与 `VodInfo.seriesMap` 对齐（缓存角标、续播匹配）必须用源站原名，两者不能混用。
+     * 4→5 之前入库的旧行没有这份快照，读取方要回落到 [episodeName]。
+     */
+    @JvmField
+    @ColumnInfo(name = "episodeNameRaw")
+    var episodeNameRaw: String? = null
+
     /** 线路内的集数下标 */
     @JvmField
     @ColumnInfo(name = "episodeIndex")

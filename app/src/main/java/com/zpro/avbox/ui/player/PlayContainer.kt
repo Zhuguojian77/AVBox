@@ -26,6 +26,7 @@ import com.zpro.avbox.player.PlaybackHostApi
 import com.zpro.avbox.player.PlaybackPage
 import com.zpro.avbox.player.PlaybackService
 import com.zpro.avbox.player.PlaybackSession
+import com.zpro.avbox.player.PlaybackStarter
 import com.zpro.avbox.player.PlaybackViewBridge
 import com.zpro.avbox.player.PreloadCoordinator
 import com.zpro.avbox.player.VideoOrientation
@@ -208,10 +209,26 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
         // 以前这里先判断面板打开与否，关着就直接 return，于是倒序/缓存顺序只在
         // 用户打开过一次选集面板后才生效。
         scheduler.updateEpisodePlaylist(sheet.playlist)
-        if (playerController.getUiState().episodeSheet != null) {
-            playerController.getUiState().openEpisodeSheet(withOpacity(sheet))
-        }
+        val ui = playerController.getUiState()
+        val showing = ui.episodeSheet ?: return
+        // ⚠️ 内容没变就不要再推一次：一次「缓存 → 全部」在 VM 侧会连着重建好几轮
+        // （切视图 + 取全量 + 兜底重建），每次推都会让整个选集栅格重新组合一遍可见芯片，
+        // 几百集时叠起来就是切换那一下的卡顿。回调都是 VM/Activity 绑定的稳定闭包，
+        // 数据相同就继续用面板里那份即可。
+        if (sameSheetContent(showing, sheet)) return
+        ui.openEpisodeSheet(withOpacity(sheet))
     }
+
+    /** 面板「显示内容」是否一致（回调不参与比较，见 [refreshEpisodeSheet]）。 */
+    private fun sameSheetContent(current: EpisodeSheetState, next: EpisodeSheetState): Boolean =
+        current.playlist == next.playlist &&
+            current.title == next.title &&
+            current.canSwitchToCache == next.canSwitchToCache &&
+            current.qualityOptions == next.qualityOptions &&
+            current.qualitySelected == next.qualitySelected &&
+            current.loading == next.loading &&
+            current.loadFailed == next.loadFailed &&
+            current.opaque == next.opaque
 
     /** 点播放区：只切播放器控件（标题/时间/进度条）显隐。 */
     fun toggleControls() {
@@ -901,13 +918,20 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
             if (episodes == null || vod.playIndex < 0 || vod.playIndex + 1 >= episodes.size) return null
             val next = episodes[vod.playIndex + 1]
             if (next == null || TextUtils.isEmpty(next.url)) return null
-            val nextIndex = vod.playIndex + 1
-            val nextKey = vod.sourceKey + vod.id + vod.playFlag + nextIndex + next.name
-            val nextSubtKey = vod.sourceKey + "-" + vod.id + "-" + vod.playFlag + "-" + nextIndex + "-" + next.name + "-subt"
+            // ⚠️ 预载键必须与切集后 `PlaybackStarter` 设的进度键**逐字一致**：
+            // 消费点用的是 `host.progressKey()`，而它已改成「不含 playIndex」的口径
+            // （见 `PlaybackStarter.episodeProgressKey`）。这里早先还自己拼了一遍
+            // `... + nextIndex + name`，于是预载写进 A 键、切集查 B 键，永远不命中
+            // —— 真机表现就是「开了下一集预载，看完切集照样转圈加载」。
+            val nextKey = PlaybackStarter.episodeProgressKey(vod.sourceKey, vod.id, vod.playFlag, next.name)
+            val nextSubtKey = nextKey + "-subt"
             val cfg = scheduler.playerCfg()
             val startSkipMs = if (cfg == null) 0L else cfg.optInt("st", 0) * 1000L
             val mediaPlayer = kernelView?.mediaPlayer
             val exoKernel = mediaPlayer is ExoPlayer
+            // 当前这集是否走进程内代理：是的话预载解析会把代理游标挪走，正在播的流会串内容。
+            // 判据直接取起播时按解析结果写下的标记，跟重试/超时那侧同一个口径。
+            val currentLocalProxy = scheduler.attemptState().localProxySession
             return PreloadCoordinator.Snapshot(
                 hostContext,
                 scheduler.sourceKey(),
@@ -918,6 +942,7 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
                 nextSubtKey,
                 startSkipMs,
                 exoKernel,
+                currentLocalProxy,
             )
         } catch (th: Throwable) {
             AppLog.i("echo-preload-skip: snapshot error " + th)

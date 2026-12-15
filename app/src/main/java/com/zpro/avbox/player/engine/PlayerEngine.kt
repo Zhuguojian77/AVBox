@@ -1031,12 +1031,24 @@ class PlayerEngine(
         if (retriedAsHls || !isParsingError(error)) {
             return false
         }
+        // ⚠️ 本地代理（爬虫 jar 在进程内起的 HTTP 服务）不做 HLS 重试：
+        // ①它的内容由「当前资源」游标决定、路径不参与选择，换解封装器救不回坏数据；
+        // ②这里返回 true 会把错误吞掉（不再通知 errorListeners），
+        //   挡住 retryAfterStartedError 的重新解析 —— 那才是这类源唯一正确的恢复路径。
+        if (SourcePolicy.isLocalProxyUrl(path)) {
+            AppLog.i("echo-Exo skip hls retry for local proxy: $path")
+            return false
+        }
         retriedAsHls = true
-        AppLog.i("echo-Exo retry as HLS: $path")
+        // 续播点必须取**当前播放位置**：startPositionMs 是本次起播时的位置（续播点），
+        // 播了几十分钟后再出错会直接跳回那个位置 —— 真机实测 11:42 的进度被拉回 2:56。
+        val resumeMs = exo.currentPosition.takeIf { it > 0L } ?: startPositionMs
+        AppLog.i("echo-Exo retry as HLS: $path pos=$resumeMs")
         val hlsSource = mediaSources.hlsMediaSource(path, copyHeaders(currentHeaders)) ?: return false
         mediaSource = hlsSource
         retryAsHlsListener?.invoke()
-        exo.setMediaSource(hlsSource, startPositionMs)
+        startPositionMs = resumeMs
+        exo.setMediaSource(hlsSource, resumeMs)
         startPositionApplied = true
         exo.prepare()
         exo.playWhenReady = true

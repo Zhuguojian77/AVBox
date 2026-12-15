@@ -1,6 +1,7 @@
 package com.zpro.avbox.data
 
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 剧集名「净化」规则（纯函数，可直接单测）。
@@ -122,10 +123,19 @@ object EpisodeNameCleaner {
 
     private val MultiSpace = Regex("\\s{2,}")
 
+    /** 括号字符 / 分隔符：`stripNoise`、`bareEpisodeOf` 每次净化都会用到，必须预编译。 */
+    private val BracketChars = Regex("[\\[\\]()【】{}]")
+    private val DotUnderscore = Regex("[._]+")
+    private val SpacedDash = Regex("\\s*-\\s*")
+
     /** 独立的数字 token（1~3 位）⇒ 当作集数，如 `01_4K`、`此看 K 22-4K`。 */
     private val BareEpisodePattern = Regex("\\d{1,3}")
 
     private class SizeHit(val raw: String, val tag: String)
+
+    /** 名字 → 净化结果（纯函数）。选集列表几百集时，同一批名字会被反复净化。 */
+    private val cleanCache: MutableMap<String, String> = ConcurrentHashMap()
+    private const val CleanCacheLimit = 2048
 
     /**
      * 净化一个名字。
@@ -136,7 +146,15 @@ object EpisodeNameCleaner {
     fun clean(name: String?): String {
         val raw = name?.trim().orEmpty()
         if (raw.isEmpty()) return raw
+        cleanCache[raw]?.let { return it }
+        val cleaned = cleanUncached(raw)
+        // 上限到了整体清空：缓存只省重复计算，不是正确性依赖。
+        if (cleanCache.size >= CleanCacheLimit) cleanCache.clear()
+        cleanCache[raw] = cleaned
+        return cleaned
+    }
 
+    private fun cleanUncached(raw: String): String {
         val size = findSize(raw)
         val subtitle = findBy(SubtitlePattern, raw).orEmpty()
         val episode = findEpisode(raw)
@@ -174,7 +192,7 @@ object EpisodeNameCleaner {
         val rest = stripNoise(text, sizeRaw)
             .replace(ResolutionPattern, " ")
             .replace(SubtitlePattern, " ")
-            .replace(Regex("[\\[\\]()【】{}]"), " ")
+            .replace(BracketChars, " ")
             .replace(MultiSpace, " ")
             .trim()
         if (rest.isEmpty()) return null
@@ -279,8 +297,8 @@ object EpisodeNameCleaner {
         for (pattern in NoiseTokens) body = body.replace(pattern, " ")
         body = body.replace(NoiseWords, " ")
         // 点/下划线/连字符是名字里的分隔符（`Some.Show.1080p`），统一压成空格。
-        body = body.replace(Regex("[._]+"), " ")
-        body = body.replace(Regex("\\s*-\\s*"), " ")
+        body = body.replace(DotUnderscore, " ")
+        body = body.replace(SpacedDash, " ")
         return body.replace(MultiSpace, " ").trim().trim('-', '_', '.', ' ').trim()
     }
 }

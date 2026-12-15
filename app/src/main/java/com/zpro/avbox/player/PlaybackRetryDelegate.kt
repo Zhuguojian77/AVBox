@@ -287,6 +287,35 @@ class PlaybackRetryDelegate(private val host: Host) {
         if (st.hasRetriedAfterStart) return false
         val webUrl = host.webPlayUrl() ?: return false
         if (TextUtils.isEmpty(webUrl)) return false
+        // ⚠️ 本地代理（爬虫 jar 在进程内起的 HTTP 服务，如 127.0.0.1:6677/proxy/play/...）
+        // 的 URL **不参与内容选择**：它只有一份「当前资源」游标，指向最后一次
+        // playerContent 解析的那一集（见 util/LocalProxyGate 的实测记录）。
+        // 所以重放旧 URL 拿到的可能是游标此刻指向的另一集 —— 真机现象就是
+        // 「播放中途报错后串到别的集」（2026-12-14，斗破苍穹 53 集中断后播到了别的集，
+        // 时长从 24:42 变成 22:38）。这类源只能重新解析，让 playerContent
+        // 把游标和 URL 一起更新。
+        if (st.localProxySession) {
+            if (!st.shouldReResolveForLocalProxy()) return false
+            host.updateAttemptState {
+                it.copy(
+                    hasRetriedAfterStart = true,
+                    hasReResolvedLocalProxy = true,
+                    // 重新解析要保住当前进度，否则会从续播点重来
+                    refreshKeepsProgress = true,
+                    playbackStarted = false,
+                )
+            }
+            AppLog.i("echo-autoRetry re-resolve for local proxy: $webUrl")
+            val proxyView = host.view()
+            if (proxyView != null && proxyView.isPageAlive()) {
+                proxyView.runOnUi { proxyView.toast(PlaybackController.str(R.string.player_play_error_retry)) }
+            }
+            host.stopParse()
+            host.initParseLoadFound()
+            if (proxyView != null && !host.isCrossContentReuseAllowed()) proxyView.releasePlayer()
+            host.play(false)
+            return true
+        }
         host.updateAttemptState { it.copy(hasRetriedAfterStart = true, hasRetriedSameUrlOnBoot = true) }
         AppLog.i("echo-autoRetry retry after started error: " + host.webPlayUrl())
         val view = host.view()
@@ -376,8 +405,11 @@ class PlaybackRetryDelegate(private val host: Host) {
         val exoErrorKind = exoLastErrorKind()
         if (retryWithFreshResolveOnFormatError()) return true
         val webUrl = host.webPlayUrl()
+        // 本地代理源不走「重放同一 URL」这条梯子：路径不参与内容选择，
+        // 重放只会拿到代理游标当前指向的（可能是另一集的）字节。
         if (exoErrorKind != ExoPlayer.ERROR_KIND_DECODE
             && !host.attemptState().hasRetriedSameUrlOnBoot && !TextUtils.isEmpty(webUrl)
+            && !host.attemptState().localProxySession
         ) {
             host.updateAttemptState { it.copy(hasRetriedSameUrlOnBoot = true) }
             AppLog.i("echo-autoRetry replay same url before decode fallback: " + webUrl)

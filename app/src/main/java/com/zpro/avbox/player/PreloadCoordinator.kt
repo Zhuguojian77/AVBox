@@ -33,6 +33,15 @@ class PreloadCoordinator(
         @JvmField val nextSubtitleKey: String,
         @JvmField val startSkipMs: Long,
         @JvmField val exoKernel: Boolean,
+        /**
+         * 当前这一集是否走「进程内中转代理」（`127.0.0.1:6677/proxy/play/...`）。
+         *
+         * ⚠️ 为 true 时**必须在解析之前**放弃预载，不能等到拿到结果再判断：
+         * 这类爬虫的代理只有一份「当前资源」游标，`playerContent` 一调用游标就跳到下一集
+         * （见 `util/LocalProxyGate` 的实测记录）。预载解析会把正在播的这一集的后续字节
+         * 换成下一集的，表现就是播到一半报 `Invalid NAL length`、时长突变、看起来像串集。
+         */
+        @JvmField val currentLocalProxy: Boolean,
     )
 
     private class CachedEntry(val info: JSONObject, val at: Long)
@@ -108,6 +117,16 @@ class PreloadCoordinator(
         if (!PreloadManagerHolder.enabled()) return
         if (!snapshot.exoKernel) {
             AppLog.i("echo-preload-skip: non-exo kernel")
+            return
+        }
+        // 进程内代理源：解析本身就会把代理游标挪到下一集，正在播的这集会立刻读到别人的字节。
+        // 这种源也预载不了（解析结果必然是 127.0.0.1 的 URL，后面照样要 giveup），
+        // 所以直接放弃，连解析都不发。
+        if (snapshot.currentLocalProxy) {
+            if (gaveUpKey != snapshot.currentKey) {
+                AppLog.i("echo-preload-skip: local proxy session, resolve would move proxy cursor")
+            }
+            gaveUp(snapshot)
             return
         }
         if (replayReadyPending) {

@@ -4,6 +4,7 @@ import com.zpro.avbox.bean.VodInfo
 import com.zpro.avbox.util.AppLog
 import java.util.ArrayList
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.Pattern
 
 object EpisodeMatcher {
@@ -11,6 +12,27 @@ object EpisodeMatcher {
     private fun isEmpty(text: String?): Boolean {
         return text == null || text.length == 0
     }
+
+    // ---- 集号解析 ----
+    //
+    // ⚠️ 这几条正则必须预编译：`extractEpisodeNumber` 在选集列表里是 O(集数) 调用
+    // （切线路时的 `sameEpisodeIndex` 逐集打分、详情页 `episodeNumbers`、选集高亮），
+    // 原先每次调用都现场 `Regex(...)`/`Pattern.compile`：几百集时一次切换要编译上千次正则，
+    // 主线程直接被拖住。下面的结果缓存再把重复解析省掉。
+    private val BracketNoise = Regex("\\[.*?\\]|\\(.*?\\)")
+    private val YearNoise = Regex("\\b(19|20)\\d{2}\\b")
+    private val QualityNoise = Regex("2160p|1080p|720p|480p|4k|h26[45]|x26[45]|mp4")
+    private val SeasonRangeNoise = Regex("第\\s*\\d{1,3}\\s*[-~至]\\s*\\d{1,3}\\s*季")
+    private val SeasonCnNoise = Regex("第\\s*\\d{1,3}\\s*季")
+    private val SeasonEnNoise = Regex("season\\s*\\d{1,3}")
+    private val SeasonShortNoise = Regex("s\\d{1,2}(?=e\\d)")
+    private val MarkedEpisode = Regex("(?:第\\s*(\\d{1,4})\\s*[集话話期回]|ep\\s*(\\d{1,4})|e(\\d{1,4})\\b)")
+    private val FallbackEpisode = Pattern.compile("(?i)(?:ep|\\u7b2c|e|[\\-\\.\\s])\\s?(\\d{1,4})")
+    private val NonDigit = Regex("\\D+")
+
+    /** 集名 → 集号（纯函数，同一批名字会被反复问；上限满了整体清空，不做精细淘汰）。 */
+    private val numberCache: MutableMap<String, Int> = ConcurrentHashMap()
+    private const val NumberCacheLimit = 2048
 
     @JvmStatic
     fun lineFlagsInDisplayOrder(vod: VodInfo?): List<String> {
@@ -104,33 +126,41 @@ object EpisodeMatcher {
             return -1
         }
         val raw = name ?: return -1
+        numberCache[raw]?.let { return it }
+        val number = parseEpisodeNumber(raw)
+        // 上限到了整体清空：缓存只是省重复解析，不是正确性依赖。
+        if (numberCache.size >= NumberCacheLimit) numberCache.clear()
+        numberCache[raw] = number
+        return number
+    }
+
+    private fun parseEpisodeNumber(raw: String): Int {
         try {
-            var text = raw.replace(Regex("\\[.*?\\]|\\(.*?\\)"), "")
-            text = text.replace(Regex("\\b(19|20)\\d{2}\\b"), "")
-            text = text.lowercase(Locale.ROOT).replace(Regex("2160p|1080p|720p|480p|4k|h26[45]|x26[45]|mp4"), "")
+            var text = raw.replace(BracketNoise, "")
+            text = text.replace(YearNoise, "")
+            text = text.lowercase(Locale.ROOT).replace(QualityNoise, "")
             // 「第 N 季」是季号不是集号：剧名里常见（如「斗破苍穹第1-4季 斗破第2季 第09集」），
             // 若直接取第一个数字会得到季号 2，导致选集高亮与播放位置错位。先把季号整体抹掉。
-            text = text.replace(Regex("第\\s*\\d{1,3}\\s*[-~至]\\s*\\d{1,3}\\s*季"), " ")
-            text = text.replace(Regex("第\\s*\\d{1,3}\\s*季"), " ")
-            text = text.replace(Regex("season\\s*\\d{1,3}"), " ")
-            text = text.replace(Regex("s\\d{1,2}(?=e\\d)"), " ")
+            text = text.replace(SeasonRangeNoise, " ")
+            text = text.replace(SeasonCnNoise, " ")
+            text = text.replace(SeasonEnNoise, " ")
+            text = text.replace(SeasonShortNoise, " ")
             // 明确的集标记优先：`第12集/话/期/回`、`EP12`、`E12`
-            val marked = Regex("(?:第\\s*(\\d{1,4})\\s*[集话話期回]|ep\\s*(\\d{1,4})|e(\\d{1,4})\\b)")
-                .find(text)
+            val marked = MarkedEpisode.find(text)
             if (marked != null) {
                 val group = marked.groupValues.drop(1).firstOrNull { it.isNotEmpty() }
                 if (!group.isNullOrEmpty()) return Integer.parseInt(group)
             }
-            val matcher = Pattern.compile("(?i)(?:ep|\\u7b2c|e|[\\-\\.\\s])\\s?(\\d{1,4})").matcher(text)
+            val matcher = FallbackEpisode.matcher(text)
             if (matcher.find()) {
                 return Integer.parseInt(matcher.group(1))
             }
-            val number = text.replace(Regex("\\D+"), "")
+            val number = text.replace(NonDigit, "")
             if (!isEmpty(number)) {
                 return Integer.parseInt(number)
             }
         } catch (ignored: Exception) {
-            AppLog.d("EpisodeMatcher", "episode number extract failed, name=$name")
+            AppLog.d("EpisodeMatcher", "episode number extract failed, name=$raw")
         }
         return -1
     }

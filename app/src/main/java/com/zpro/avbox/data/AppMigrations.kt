@@ -28,3 +28,18 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
         connection.execSQL(VodRecordAddOriginSql)
     }
 }
+
+/**
+ * 离线缓存补一份**源站原始集名**。
+ *
+ * `episodeName` 存的是下载当时的显示名（净化开着就是 `E01`），拿它跟 `seriesMap`
+ * 对齐会全对不上。旧行留空，读取方回落到 `episodeName`。
+ */
+private const val OfflineEpisodeAddRawNameSql =
+    "ALTER TABLE `offlineEpisode` ADD COLUMN `episodeNameRaw` TEXT"
+
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override suspend fun migrate(connection: SQLiteConnection) {
+        connection.execSQL(OfflineEpisodeAddRawNameSql)
+    }
+}

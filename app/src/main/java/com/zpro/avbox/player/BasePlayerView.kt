@@ -329,6 +329,13 @@ open class BasePlayerView @JvmOverloads constructor(
 
     protected fun saveProgress() {
         val sink = progressSinkRef ?: return
+        // ⚠️ 内核报错时它的位置不可信（重试/重建会把时间轴拉回起播点，真机实测
+        // 11:42 的位置被写成 2:56）。这里直接跳过：真实进度由 5 秒采样的
+        // `PlaybackProgressSampler` 在出错前最后一次采样落库，不需要再写一遍。
+        if (lastReportedPlayState == PlayState.ERROR) {
+            AppLog.i("echo-progress save skipped: kernel errored")
+            return
+        }
         captureLivePosition()
         if (playbackPosition > 0) {
             AppLog.d("AppPlayerView", "saveProgress: " + playbackPosition)

@@ -371,6 +371,14 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
      */
     private var cachePlaylistSnapshot: EpisodePlaylist? = null
 
+    /**
+     * 缓存入口的当前播放集下标（压缩缓存排列里的位置，对应 `buildVodFromCache` 的 `playIndex`）。
+     *
+     * 详情预热回来之前 `vodInfo == null`，离线兜底列表没有 `info.playIndex` 可用，
+     * 高亮/初始滚动只能靠它；切集时由播放器的 selection 同步更新（见 [syncPlayingVodInfo]）。
+     */
+    private var offlinePlayIndex = 0
+
     private val _playlist = MutableStateFlow<EpisodePlaylist?>(null)
 
     /** 选集面板的数据（展示顺序 + 缓存标识）。 */
@@ -557,8 +565,16 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
      * 缓存入口起播完全靠本地条目：此时不能调 [initFromIntent]，否则进页就发一次详情请求，
      * 断网时它必然失败并把 `vodInfo` 清成 null；而「全部剧集」的懒加载又依赖
      * `vodId` 已有值。所以这里只填定位字段，真正的详情等用户点「全部」再拉。
+     * @param playIndex 当前播放集在**压缩缓存排列**里的位置（缓存入口的 `vod.playIndex`），
+     *        详情还没预热回来时用于高亮离线兜底列表里的当前集。
      */
-    fun bindOfflineTarget(vodId: String, sourceKey: String, title: String, picture: String) {
+    fun bindOfflineTarget(
+        vodId: String,
+        sourceKey: String,
+        title: String,
+        picture: String,
+        playIndex: Int = 0,
+    ) {
         if (vodId.isEmpty()) return
         if (this.vodId.isNotEmpty()) return
         this.vodId = vodId
@@ -566,6 +582,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         firstsourceKey = sourceKey
         vodName = title
         vodPicture = picture
+        this.offlinePlayIndex = playIndex.coerceAtLeast(0)
         cacheModeOnly = true
         _pageState.value = PageState.Loading
         AppLog.i("echo-cache-bind key=$sourceKey id=$vodId")
@@ -662,6 +679,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         fallbackEpisodeIndex = -1
         usedSourceKeys.clear()
         detailRetryTarget = null
+        offlinePlayIndex = 0
         resetEngineState(keepChips = false)
     }
 
@@ -847,13 +865,30 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
      *
      * 切到「全部」时若还没拉到过全量就发起请求（失败过也可以再点一次 = 重试）；
      * 切回「缓存」是纯本地操作，立即生效 —— 断网失败态下这就是唯一的出口。
+     * 加载还在路上时切回「缓存」= 放弃这轮等待：取消协程等结果，缓存列表立刻可见。
      */
     fun selectCacheMode(toCache: Boolean) {
+        if (toCache) cancelPlaylistLoad()
         // 只走一次视图切换：`setEpisodeCacheMode` 已经负责重建/还原，
         // 这里再 `rebuildPlaylist()` 会把刚还原的快照又冲掉。
         setEpisodeCacheMode(toCache)
         if (!toCache) loadOnlinePlaylist(vodId, sourceKey)
         publishPlaylistChanged()
+    }
+
+    /**
+     * 放弃进行中的「全部剧集」加载（用户切回缓存列时）。
+     *
+     * 只取消等待、**不复位**底层 `loadDetail` 请求：详情照常回来并灌进 `vodInfo`，
+     * 下次点「全部」直接走本地分支、零等待（也在后台替缓存入口预热全量）。
+     * 序号自增让旧协程的成功/失败/晚到补偿全部作废，否则加载完成会把面板又顶回「全部」。
+     */
+    private fun cancelPlaylistLoad() {
+        playlistLoadJob?.cancel()
+        playlistLoadJob = null
+        playlistLoadSeq += 1
+        _playlistLoading.value = false
+        _playlistLoadFailed.value = false
     }
 
     /**
@@ -1014,7 +1049,9 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             }
             _playlist.value = EpisodePlaylist(
                 items = fallback,
-                currentNumber = fallback.firstOrNull()?.number ?: -1,
+                // 离线兜底列表里 number = 压缩缓存排列的位置，当前集就是播放器传进来的下标。
+                currentNumber = fallback.getOrNull(offlinePlayIndex)?.number
+                    ?: fallback.firstOrNull()?.number ?: -1,
                 cacheMode = true,
             )
             return
@@ -1025,9 +1062,11 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             if (_playlistLoadFailed.value || _playlistLoading.value) return
             val fallback = if (cacheModeOnly) buildCacheItemsFromOffline() else null
             if (!fallback.isNullOrEmpty()) {
+                val current = info.playIndex.coerceAtLeast(0)
                 _playlist.value = EpisodePlaylist(
                     items = fallback,
-                    currentNumber = fallback.firstOrNull()?.number ?: -1,
+                    currentNumber = fallback.firstOrNull { it.number == current }?.number
+                        ?: fallback.firstOrNull()?.number ?: -1,
                     cacheMode = true,
                 )
                 return
@@ -1238,7 +1277,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         publishPlaylistChanged()
         loadDetail(vodId, sourceKey)
         playlistLoadJob = viewModelScope.launch {
-            val ended = withTimeoutOrNull(PLAYLIST_DETAIL_TIMEOUT_MS) {
+            val ended = withTimeoutOrNull(playlistDetailTimeoutMs(sourceKey)) {
                 combine(_pageState, _vodUi) { page, ui -> page to ui?.info }
                     .first { (page, info) -> !info?.seriesMap.isNullOrEmpty() || page !is PageState.Loading }
             }
@@ -1261,6 +1300,19 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             // 不能把用户永远留在失败页（联网后点「全部」能正常加载的同一诉求）。
             if (ended == null) awaitOnlinePlaylistArrival(seq)
         }
+    }
+
+    /**
+     * 「全部剧集」这一轮最多等多久。
+     *
+     * 源站请求自身超时是 `SourceBean.playTimeoutSeconds()`（默认 15 秒、可配 5~60 秒），
+     * 选集超时若比它短，慢源/弱网会**请求还没结束就先判失败**，随后晚到补偿又把列表
+     * 突然顶出来（用户看到的「加载失败一下又出现」）。所以取两者较大值：
+     * 不小于 [PLAYLIST_DETAIL_TIMEOUT_MS]，并给源站超时留一段收尾缓冲。
+     */
+    private fun playlistDetailTimeoutMs(key: String): Long {
+        val sourceTimeoutMs = ApiConfig.get().getSource(key)?.playTimeoutSeconds()?.times(1000L) ?: 0L
+        return maxOf(PLAYLIST_DETAIL_TIMEOUT_MS, sourceTimeoutMs + PLAYLIST_DETAIL_TIMEOUT_BUFFER_MS)
     }
 
     /** 超时之后仍挂着的请求：一旦详情到了就自动收起失败态并展示全量列表。 */
@@ -1288,6 +1340,24 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         if (cacheModeOnly == cacheMode) return
         cacheModeOnly = cacheMode
         rebuildPlaylist()
+    }
+
+    /**
+     * 起播后后台预热「全部剧集」的详情数据（不切视图、不显示 loading）。
+     *
+     * 缓存入口起播时 VM 里只有离线兜底列表，第一次点「全部」要等一次详情请求；
+     * 这里起播后顺手拉一次详情，回来后 `vodInfo` 已带 `seriesMap`，
+     * 之后点「全部」直接走本地分支、零等待；失败保持静默，不影响缓存视图播放。
+     * 已有全量（在线/历史入口已由 `adoptPlaybackContent` 灌好）或已有请求在跑则跳过。
+     */
+    fun prefetchOnlinePlaylist() {
+        val id = vodId
+        if (id.isEmpty()) return
+        if (!vodInfo?.seriesMap.isNullOrEmpty()) return
+        if (onlinePlaylistReady || _playlistLoading.value) return
+        // 已经有详情请求发出过（在线/历史入口的 initFromIntent、或本页刚重试过）就不再重复发。
+        if (detailRequestToken > 0) return
+        loadDetail(id, sourceKey)
     }
 
     /**
@@ -2331,7 +2401,24 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         }
     }
 
-    private fun syncPlayingVodInfo(playing: VodInfo) {        val info = vodInfo ?: return
+    private fun syncPlayingVodInfo(playing: VodInfo) {
+        val info = vodInfo
+        if (info == null) {
+            // 详情还没预热回来：选集只有离线兜底列表（压缩缓存排列，number = 压缩下标），
+            // 当前集高亮跟着播放器的这个下标走（缓存入口切集后再打开面板也不会高亮错位）。
+            if (vodId.isEmpty() || playing.id.orEmpty() != vodId) return
+            val index = playing.playIndex.coerceAtLeast(0)
+            if (index == offlinePlayIndex) return
+            offlinePlayIndex = index
+            val current = _playlist.value
+            if (current != null && current.cacheMode) {
+                val number = current.items.getOrNull(index)?.number ?: return
+                if (current.currentNumber != number) {
+                    _playlist.value = current.copy(currentNumber = number)
+                }
+            }
+            return
+        }
         // 只按 id 判定是否同一部剧：`sourceKey` 不可靠 —— 历史/缓存记录里的 sourceKey
         // 与详情接口返回的可能不同（同一部剧在不同源命中），严格比较会让
         // `playingVod` 一直是 null，表现为「历史入口偶现不出小窗」。
@@ -2467,12 +2554,16 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         private const val DETAIL_FALLBACK_DETAIL_TIMEOUT_MS = 6000L
 
         /**
-         * 「全部剧集」加载的整体上限。
+         * 「全部剧集」加载的整体上限（下限值；源站超时更长时以源站超时为准，见
+         * [playlistDetailTimeoutMs]）。
          *
          * 断网时详情请求可能不报错、也不返回（DNS/连接一直挂着），只订阅状态永远等不到
          * 「失败」那一帧 ⇒ 面板一直转圈。超过这个时长一律按失败处理，给用户重试的出口。
          */
         private const val PLAYLIST_DETAIL_TIMEOUT_MS = 12_000L
+
+        /** 源站超时之上额外留的收尾缓冲（请求正常结束后才会回调，这一段是余量）。 */
+        private const val PLAYLIST_DETAIL_TIMEOUT_BUFFER_MS = 2_000L
 
         /** 超时后仍等待详情晚到的窗口：弱网下请求可能只是慢，回来就要自动展示。 */
         private const val PLAYLIST_LATE_ARRIVAL_TIMEOUT_MS = 30_000L

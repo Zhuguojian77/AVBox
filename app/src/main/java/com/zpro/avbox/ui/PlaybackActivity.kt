@@ -182,13 +182,16 @@ class PlaybackActivity : BaseActivity(), PageHost {
                 }
                 startVod = vod
                 startSourceKey = vod.sourceKey.orEmpty()
-                // 只登记定位字段，不联网：缓存入口断网也要能进面板并切回缓存。
+                // 只登记定位字段：缓存入口断网也要能播，不放「详情」这个前置条件。
                 vm.bindOfflineTarget(
                     vodId = vod.id.orEmpty(),
                     sourceKey = startSourceKey,
                     title = vod.name.orEmpty(),
                     picture = vod.pic.orEmpty(),
+                    playIndex = vod.playIndex,
                 )
+                // 起播后顺手在后台预热全量剧集详情：之后点「全部」直接本地切换，不用再等网络。
+                vm.prefetchOnlinePlaylist()
                 vm.setPlaylistListener { refreshSheetFromVm() }
                 startPlayback()
                 watchPlayerCfg()
@@ -199,14 +202,16 @@ class PlaybackActivity : BaseActivity(), PageHost {
         // 详情页的 ViewModel 也在这里装配：它负责全量剧集（切「全部」需要联网）、
         // 缓存标识、清晰度与「本线路播完自动换源」。
         //
-        // ⚠️ 进页时**不主动拉详情**：纯缓存入口断网也要能播，全量剧集等到用户真点「全部」
-        // 才由 `loadOnlinePlaylist` 拉；在线入口则由这里的 `initFromIntent` 正常拉一次。
+        // 起播不放「详情就绪」这个前置条件：缓存入口由 `bindOfflineTarget` +
+        // `prefetchOnlinePlaylist` 后台预热全量（断网也能播缓存），在线入口由
+        // `initFromIntent` 正常拉一次；两边都保证点「全部」时可以直接本地切换。
         vm.initFromIntent(buildDetailIntent())
         vm.setEntryCacheMode(cacheMode)
         // 详情页/历史页已经把全量剧集交过来了（`EXTRA_VOD`）：直接装进 VM。
         // 否则详情请求回来之前，选集面板只能走离线兜底 → 默认显示成「缓存」列，
         // 点「全部」还会再拉一次详情（用户报：详情页明明已经加载过）。
         startVod?.let { vm.adoptPlaybackContent(it) }
+        vm.prefetchOnlinePlaylist()
         vm.setPlaylistListener { refreshSheetFromVm() }
         startPlayback()
         watchPlayerCfg()
@@ -447,6 +452,9 @@ class PlaybackActivity : BaseActivity(), PageHost {
                 if (list == null) return@collect
                 // 加载中 / 失败态的列表是「缓存快照占位」，推给播放器会污染连播顺序。
                 if (vm.playlistLoading.value || vm.playlistLoadFailed.value) return@collect
+                // 详情晚到（后台预热 / 切全部）时先把播放器内容换成源站全量，
+                // 否则缓存列已按源站集号重建，播放器还是压缩排列的缓存列表，点集会错位。
+                adoptOnlineContentWhenReady()
                 scheduler().updateEpisodePlaylist(list)
                 playContainer?.refreshEpisodeSheet()
             }
@@ -644,16 +652,18 @@ class PlaybackActivity : BaseActivity(), PageHost {
     }
 
     /**
-     * 「全部剧集」拉到后把播放器内容换成源站全量。
+     * 详情已就绪时把播放器内容换成源站全量剧集。
      *
-     * 只在拉取成功、且列表已切到全量时执行一次：失败的场景列表仍是缓存那份，
+     * 只在详情确实到手、且列表不是加载/失败态时执行：失败的场景列表仍是缓存那份，
      * 拿它去折换算集号会把高亮和实际播放错位。
+     * 缓存列也要换 —— 只要 `vodInfo` 有全量，VM 的缓存列表就是按**源站集号**建的，
+     * 播放器内容如果还停在压缩排列（缓存入口起播的列表）点集就会错位。
+     * 当前正在播的视频流不受影响（[PlaybackController.adoptContent] 只改列表不重解析）。
      */
     private fun adoptOnlineContentWhenReady() {
         val info = vm.vodUi.value?.info ?: return
         if (info.seriesMap.isNullOrEmpty()) return
         if (vm.playlistLoading.value || vm.playlistLoadFailed.value) return
-        if (vm.playlist.value?.cacheMode != false) return
         adoptOnlineContent(info)
     }
 

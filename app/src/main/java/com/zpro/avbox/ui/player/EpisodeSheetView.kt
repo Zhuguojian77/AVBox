@@ -113,6 +113,11 @@ internal fun EpisodeSheetView(
 
     val episodes = list?.items.orEmpty()
     val currentPosition = list?.currentPosition() ?: -1
+    // loading / 失败态只属于「全部」视图：用户切回缓存列时，缓存列表本就在手，
+    // 不应被那次还没结束的全量加载挡住（VM 切回缓存时也会取消等待）。
+    val cacheModeNow = list?.cacheMode == true
+    val showLoading = loading && !cacheModeNow
+    val showFailed = loadFailed && !cacheModeNow
 
     val groupCount = when {
         episodes.size > 400 -> 120
@@ -183,7 +188,6 @@ internal fun EpisodeSheetView(
                 }
                 // 「全部 / 缓存」二选一：默认跟随入口（在线入口默认全部、缓存入口默认缓存）。
                 if (canSwitchToCache && onSelectCacheMode != null) {
-                    val cacheModeNow = list?.cacheMode == true
                     Row(
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = SheetChipRowBottom),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -192,7 +196,7 @@ internal fun EpisodeSheetView(
                             selected = !cacheModeNow,
                             // 失败态点「全部」= 重试：此时视图本来就在「全部」，
                             // 只按 `cacheModeNow` 判定会让点击完全没反应（联网后也救不回来）。
-                            onClick = { if (cacheModeNow || loadFailed) onSelectCacheMode(false) },
+                            onClick = { if (cacheModeNow || showFailed) onSelectCacheMode(false) },
                             label = { Text(stringResource(R.string.common_all)) },
                             shape = RoundedCornerShape(20.dp),
                             colors = chipWhite(),
@@ -201,7 +205,7 @@ internal fun EpisodeSheetView(
                         FilterChip(
                             selected = cacheModeNow,
                             // 失败态（视图仍停在「全部」）点「缓存」必须能切过去 —— 这是唯一出口。
-                            onClick = { if (!cacheModeNow || loadFailed) onSelectCacheMode(true) },
+                            onClick = { if (!cacheModeNow || showFailed) onSelectCacheMode(true) },
                             label = { Text(stringResource(R.string.offline_tab)) },
                             shape = RoundedCornerShape(20.dp),
                             colors = chipWhite(),
@@ -211,7 +215,7 @@ internal fun EpisodeSheetView(
                 }
                 // 分组 chip 只在正常列表下有意义：loading / 失败态没有可滚动的内容，
                 // 留着会让用户点到一个空分组（看上去像「点了没反应」）。
-                if (groups.isNotEmpty() && !loadFailed && !loading) {
+                if (groups.isNotEmpty() && !showFailed && !showLoading) {
                     LazyRow(
                         modifier = Modifier.padding(bottom = SheetChipRowBottom),
                         contentPadding = PaddingValues(horizontal = 16.dp),
@@ -232,7 +236,7 @@ internal fun EpisodeSheetView(
                         }
                     }
                 }
-                if (loadFailed) {
+                if (showFailed) {
                     // 「全部剧集」拉取失败（断网 / 源失效）：给失败提示 + 重试，
                     // 并保留「切回缓存」的出口 —— 否则用户会被困在一个永远转圈的列表里
                     // （2026-12-12 用户报「断网点全部一直 loading，也回不到缓存列表」）。
@@ -278,7 +282,7 @@ internal fun EpisodeSheetView(
                             }
                         }
                     }
-                } else if (loading) {
+                } else if (showLoading) {
                     // 「全部剧集」正在联网拉取：缓存入口第一次切过去要等几秒，
                     // 没有反馈会让人以为点击没生效（这是真机上被明确抱怨过的体验问题）。
                     Box(

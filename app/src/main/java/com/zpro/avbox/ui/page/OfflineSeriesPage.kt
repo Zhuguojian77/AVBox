@@ -82,6 +82,7 @@ import com.zpro.avbox.ui.components.AVBoxAlertDialog
 import com.zpro.avbox.ui.components.LoadState
 import com.zpro.avbox.ui.components.LoadStateBox
 import com.zpro.avbox.ui.components.LocalSheetDismissThen
+import com.zpro.avbox.ui.components.ProvideTmdbPosterLookup
 import com.zpro.avbox.ui.components.TopBarActionBox
 import com.zpro.avbox.ui.components.VodPoster
 import com.zpro.avbox.ui.theme.cardContainer
@@ -357,6 +358,7 @@ fun OfflineSeriesScreen(
                     // 全部下完 → 显示「全部播放」；否则在有活时显示暂停、无活时显示开始
                     val allDone = rows.isNotEmpty() &&
                         rows.all { it.episode.status == OfflineEpisode.STATUS_DONE }
+                    ProvideTmdbPosterLookup(vm) {
                     SeriesHeader(
                         row = rows.first(),
                         title = title,
@@ -387,6 +389,7 @@ fun OfflineSeriesScreen(
                         onResumeAll = { vm.resumeAll() },
                         onPauseAll = { vm.pauseAll() },
                     )
+                    }
                 }
                 itemsIndexed(displayRows, key = { _, row -> row.episode.id }) { _, row ->
                     ReorderableItem(

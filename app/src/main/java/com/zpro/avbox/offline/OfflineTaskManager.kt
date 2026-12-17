@@ -235,7 +235,12 @@ object OfflineTaskManager {
     @Volatile
     private var recovered = false
 
-    /** App 启动时调用：上次异常退出的「下载中」打回暂停，并续跑遗留等待队列。 */
+    /**
+     * App 启动时调用：上次异常退出残留的「下载中 / 解析中 / 等待中」一律打回暂停。
+     *
+     * 重启后不自动续跑 —— 未完成任务全部停在 PAUSED，缓存集数页头部因此显示「全部开始」，
+     * 由用户手动继续（也避免启动瞬间配置未就绪时 `pump()` 被打回而永久卡在 WAITING）。
+     */
     fun recoverOnStart() {
         if (recovered) return
         recovered = true
@@ -245,7 +250,8 @@ object OfflineTaskManager {
                 val now = System.currentTimeMillis()
                 for (episode in all) {
                     if (episode.status == OfflineEpisode.STATUS_DOWNLOADING ||
-                        episode.status == OfflineEpisode.STATUS_RESOLVING
+                        episode.status == OfflineEpisode.STATUS_RESOLVING ||
+                        episode.status == OfflineEpisode.STATUS_WAITING
                     ) {
                         episode.status = OfflineEpisode.STATUS_PAUSED
                         episode.updateTime = now
@@ -1896,15 +1902,21 @@ object OfflineTaskManager {
     private fun withSpeed(id: Int, value: OfflineLive): OfflineLive {
         val now = System.currentTimeMillis()
         val previous = speedSamples[id]
-        speedSamples[id] = SpeedSample(now, value.downloadedBytes)
-        if (previous == null) return value.copy(bytesPerSecond = 0)
+        if (previous == null) {
+            speedSamples[id] = SpeedSample(now, value.downloadedBytes)
+            return value.copy(bytesPerSecond = 0)
+        }
         val elapsed = now - previous.atMs
         if (elapsed < SPEED_MIN_INTERVAL_MS) {
-            // 间隔太短会把抖动放大，保留上一拍的估算值
+            // 间隔太短会把抖动放大，保留上一拍的估算值。
+            // ⚠️ 此时**不能覆盖采样基准**：HLS 并发 24 时进度回调远密于 400ms，
+            // 若每次都把 speedSamples 刷成最新时间，间隔永远 < 400ms ⇒ lastSpeeds
+            // 永远是 0，界面一直显示不出网速（1s 的定时补算也会因同样原因 continue）。
             return value.copy(bytesPerSecond = lastSpeeds[id] ?: 0)
         }
         val delta = value.downloadedBytes - previous.bytes
         val speed = if (delta <= 0) (lastSpeeds[id] ?: 0L) else (delta * 1000L / elapsed)
+        speedSamples[id] = SpeedSample(now, value.downloadedBytes)
         lastSpeeds[id] = speed
         return value.copy(bytesPerSecond = speed)
     }

@@ -117,7 +117,6 @@ internal fun HistoryRow(
                     numberedEpisode -> stringResource(R.string.history_episode_num, item.playIndex + 1)
                     else -> item.playNote
                 }
-                val watchedLabel = playedPercent?.let { stringResource(R.string.history_see_percent, it) }
                 Text(
                     text = item.name ?: "",
                     style = MaterialTheme.typography.titleMedium,
@@ -126,9 +125,7 @@ internal fun HistoryRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = listOf(episodeLabel, watchedLabel.orEmpty())
-                        .filter { it.isNotEmpty() }
-                        .joinToString(HistoryMetaSeparator),
+                    text = episodeLabel,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

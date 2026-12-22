@@ -31,7 +31,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -54,7 +53,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -68,16 +66,13 @@ import com.zpro.avbox.R
 import com.zpro.avbox.bean.Movie
 import com.zpro.avbox.util.SearchSettingsState
 import com.zpro.avbox.ui.components.AVBoxIconAction
+import com.zpro.avbox.ui.components.AVBoxMenuPopup
 import com.zpro.avbox.ui.components.ClearFocusOnImeDismiss
-import com.zpro.avbox.ui.components.LocalDialogBackdrop
 import com.zpro.avbox.ui.components.PressableCard
 import com.zpro.avbox.ui.components.VodPoster
 import com.zpro.avbox.ui.components.clearFocusOnDrag
-import com.zpro.avbox.ui.components.frostedSurface
 import com.zpro.avbox.ui.components.glassSurface
-import com.zpro.avbox.ui.components.rememberPopupBackdrop
 import com.zpro.avbox.ui.WindowSize
-import com.zpro.avbox.ui.theme.ContinuousMenuContainer
 import com.zpro.avbox.ui.theme.ContinuousMenuItem
 import com.zpro.avbox.ui.theme.cardContainer
 
@@ -127,20 +122,10 @@ internal fun LayoutSwitchAction(
             contentDescription = stringResource(R.string.search_options),
             onClick = { expanded = true },
         )
-        val popupBackdrop = rememberPopupBackdrop(LocalDialogBackdrop.current)
-        DropdownMenu(
+        AVBoxMenuPopup(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            modifier = Modifier.frostedSurface(
-                backdrop = popupBackdrop,
-                shape = ContinuousMenuContainer,
-                fallbackColor = MaterialTheme.colorScheme.surfaceContainer,
-            ),
-            shape = ContinuousMenuContainer,
-            containerColor = Color.Transparent,
-            shadowElevation = 4.dp,
         ) {
-            popupBackdrop?.popupView = LocalView.current
             Column(
                 modifier = Modifier
                     .width(156.dp)

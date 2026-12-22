@@ -4,8 +4,6 @@ import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.DraggableState
@@ -53,9 +51,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -75,6 +77,7 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.capsule.ContinuousCapsule
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -282,25 +285,12 @@ private const val SheetMinHeightFraction = 0.5f
 // 侧滑面板宽度占屏宽的比例（原 0.34，按要求先后两次各加宽 10%）
 private const val SHEET_END_WIDTH_FRACTION = 0.4114f
 
-private const val SHEET_SLIDE_DURATION_MS = 280
-
 /**
- * 底部上弹 / 侧边滑入的**入场**时长。
- *
- * 比退场长：入场是"呈现"，慢一点更从容；退场是"让路"，要快。
+ * 滑动面板离屏缓存层给自绘阴影留的外扩：磨砂面默认 `Shadow.Default`（半径 24dp）向四周扩出
+ * 2×24dp 再加向下偏移，取 52dp 保证缓存期间阴影不被离屏层边界裁掉。
  */
-private const val SHEET_ENTER_DURATION_MS = 300
-
-/**
- * 入场曲线：`cubic-bezier(0.4, 0, 0.2, 1)`="FastOutSlowIn"，Material 标准缓动。
- *
- * 与同源的那个 app 对齐 —— 它的面板入场走 `AnimatedVisibility` 默认值，
- * 即 Compose 的 `FastOutSlowInEasing`，未单独指定 curve。
- *
- * 形态：起步略缓（不是全速冲出）→ 中段最快 → 收尾缓停。
- * 相比 `ease-out(0, 0, 0.58, 1)`，起始有一点缓冲，观感更"有质感"、不突兀。
- */
-private val SheetEnterEasing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
+private val SheetSlideLayerOutsets = LayerOutsets(52.dp, 52.dp, 52.dp, 52.dp)
+private val NoLayerOutsets = LayerOutsets()
 
 /**
  * 面板默认底色（未显式传 `containerColor` 时使用）。
@@ -323,8 +313,6 @@ private fun sheetContainerColor(scheme: ColorScheme): Color {
 }
 
 
-private const val DIALOG_FADE_DURATION_MS = 220
-private const val DIALOG_ENTER_SCALE = 0.90f
 private const val DIALOG_SCRIM_ALPHA = 0.6f
 private val DialogMinWidth = 280.dp
 private val DialogMaxWidth = 560.dp
@@ -433,8 +421,14 @@ fun SheetHost(state: SheetHostState) {
 @Composable
 fun SheetHostScaffold(content: @Composable () -> Unit) {
     val host = remember { SheetHostState() }
-    // 弹窗玻璃的采样层：只录 content()（页面内容），SheetHost 在录制层之外
-    val dialogBackdrop = rememberLayerBackdrop(onDraw = { drawContent() })
+    // 弹窗玻璃的采样层：只录 content()（页面内容），SheetHost 在录制层之外。
+    // 录成离屏纹理（Offscreen）：弹窗磨砂每帧只做纹理拷贝，不逐帧重放整页。
+    val dialogBackdrop = rememberLayerBackdrop(
+        graphicsLayer = rememberGraphicsLayer().also {
+            it.compositingStrategy = LayerCompositingStrategy.Offscreen
+        },
+        onDraw = { drawContent() },
+    )
     val hostView = LocalView.current
     CompositionLocalProvider(
         LocalSheetHost provides host,
@@ -445,7 +439,11 @@ fun SheetHostScaffold(content: @Composable () -> Unit) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .layerBackdrop(dialogBackdrop),
+                    .layerBackdrop(
+                        dialogBackdrop,
+                        // 弹窗打开期间不再重录页面采样层。
+                        pauseRecording = { host.request != null },
+                    ),
             ) {
                 content()
             }
@@ -478,29 +476,28 @@ private fun SheetOverlay(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val centered = variant == SheetVariant.CENTER
+    // collapse：1 = 隐藏（贴边缩回 / 滑出屏外）、0 = 展示（底部 / 侧边滑动的位移进度的唯一来源）。
     val collapse = remember { Animatable(1f) }
+    // 居中对话框：与下拉菜单同一套「缩放弹簧 + 透明度 tween」，进出场互为反向曲线。
+    val presenceScale = remember { Animatable(PanelEnterScale) }
+    val presenceAlpha = remember { Animatable(0f) }
     var entered by remember { mutableStateOf(false) }
     var dismissing by remember { mutableStateOf(false) }
     var plainDismissPending by remember { mutableStateOf(false) }
-    val centered = variant == SheetVariant.CENTER
-    val durationMs = if (centered) DIALOG_FADE_DURATION_MS else SHEET_SLIDE_DURATION_MS
 
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
     LaunchedEffect(Unit) {
         if (centered) {
-            // 居中对话框：淡入 + 缩放，用 tween 更可控
-            collapse.animateTo(0f, tween(durationMs))
+            coroutineScope {
+                launch { presenceScale.animateTo(1f, PanelScaleSpringSpec) }
+                launch { presenceAlpha.animateTo(1f, PanelAlphaTweenSpec) }
+            }
         } else {
-            // 底部上弹与侧边滑入**共用**这条曲线：先快后慢、时长比退场长
-            collapse.animateTo(
-                0f,
-                tween(
-                    durationMillis = SHEET_ENTER_DURATION_MS,
-                    easing = SheetEnterEasing,
-                ),
-            )
+            // 底部上滑 / 侧边滑入：仍是位移滑入，只把曲线换成舒缓的临界阻尼弹簧（无回弹）。
+            collapse.animateTo(0f, PanelSlideSpringSpec)
         }
         entered = true
     }
@@ -516,7 +513,16 @@ private fun SheetOverlay(
         focusManager.clearFocus(force = true)
         keyboard?.hide()
         scope.launch {
-            collapse.animateTo(1f, tween(durationMs))
+            if (centered) {
+                // 入场同一套参数反向播放：弹簧缩回 + 同曲线淡出。
+                coroutineScope {
+                    launch { presenceScale.animateTo(PanelEnterScale, PanelScaleSpringSpec) }
+                    launch { presenceAlpha.animateTo(0f, PanelAlphaTweenSpec) }
+                }
+            } else {
+                // 同一物理弹簧天然可逆：出场就是入场的反向曲线（临界阻尼，无回弹）。
+                collapse.animateTo(1f, PanelSlideSpringSpec)
+            }
             // 收尾一律由弹窗自己通知关闭：`after` 只是额外动作，不负责关弹窗。
             // 否则调用方没在回调里翻状态时，遮罩会留在屏幕上吃掉所有触摸（页面「卡死」）。
             plainDismissPending = false
@@ -539,10 +545,11 @@ private fun SheetOverlay(
 
     SheetSurface(
         collapse = collapse,
+        presenceScale = presenceScale,
+        presenceAlpha = presenceAlpha,
         scrimColor = scrimColor,
         entered = entered,
         variant = variant,
-        durationMs = durationMs,
         scope = scope,
         dismiss = { dismissWithAnimation() },
         dismissThen = { action -> dismissWithAnimation(action) },
@@ -569,10 +576,11 @@ private fun SheetOverlay(
 @Composable
 private fun SheetSurface(
     collapse: Animatable<Float, AnimationVector1D>,
+    presenceScale: Animatable<Float, AnimationVector1D>,
+    presenceAlpha: Animatable<Float, AnimationVector1D>,
     scrimColor: Color,
     entered: Boolean,
     variant: SheetVariant,
-    durationMs: Int,
     scope: CoroutineScope,
     dismiss: () -> Unit,
     dismissThen: (action: () -> Unit) -> Unit,
@@ -606,7 +614,17 @@ private fun SheetSurface(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = (1f - collapse.value).coerceIn(0f, 1f) }
+                .graphicsLayer {
+                    // 遮罩是单色实底：用 ModulateAlpha 直接把 alpha 乘进绘制，
+                    // 避免 Auto 下 alpha<1 每帧生成一整屏离屏缓冲。
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                    // 居中对话框的遮罩跟面板走同一组淡入淡出；底部 / 侧边遮罩随滑动进度变化。
+                    alpha = if (centered) {
+                        presenceAlpha.value.coerceIn(0f, 1f)
+                    } else {
+                        (1f - collapse.value).coerceIn(0f, 1f)
+                    }
+                }
                 .background(scrimColor)
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
@@ -661,15 +679,30 @@ private fun SheetSurface(
                     )
                     .graphicsLayer {
                         if (centered) {
-                            val progress = 1f - collapse.value
-                            val scale = DIALOG_ENTER_SCALE + (1f - DIALOG_ENTER_SCALE) * progress
+                            // 居中对话框：与下拉菜单同一套「缩放弹簧 + 透明度 tween」，进出场互为反向曲线。
+                            val scale = presenceScale.value
                             scaleX = scale
                             scaleY = scale
-                            alpha = progress.coerceIn(0f, 1f)
-                        } else if (fromEnd) {
-                            translationX = collapse.value * size.width
+                            alpha = presenceAlpha.value.coerceIn(0f, 1f)
                         } else {
-                            translationY = collapse.value * size.height
+                            val slide = collapse.value
+                            if (fromEnd) {
+                                // 侧边保持从右侧横向滑入 / 滑出。
+                                translationX = slide * size.width
+                            } else {
+                                // 底部保持从下往上滑入 / 滑出。
+                                translationY = slide * size.height
+                            }
+                            // 滑动（含拖拽）期间把整块面板连同磨砂模糊与阴影缓存成一张离屏纹理再搬移：
+                            // 否则每帧都要重算 40dp 高斯模糊并重放背景，首页背景复杂时会持续掉帧。
+                            // 停稳后恢复 Auto，面板内滚动 / 输入不再为整块离屏拷贝买单。
+                            if (slide != 0f) {
+                                compositingStrategy = CompositingStrategy.Offscreen
+                                outsets = SheetSlideLayerOutsets
+                            } else {
+                                compositingStrategy = CompositingStrategy.Auto
+                                outsets = NoLayerOutsets
+                            }
                         }
                     }
                     .then(
@@ -751,7 +784,8 @@ private fun SheetSurface(
                                         if (dismiss) {
                                             dismiss()
                                         } else {
-                                            scope.launch { collapse.animateTo(0f, tween(durationMs)) }
+                                            // 未达关闭阈值：用与进出场同一条临界阻尼弹簧曲线滑回原位。
+                                            scope.launch { collapse.animateTo(0f, PanelSlideSpringSpec) }
                                         }
                                     },
                                 ),

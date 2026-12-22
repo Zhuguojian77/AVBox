@@ -221,12 +221,33 @@ fun PlayerTopBar(state: PlayerUiState, actions: PlayerActions) {
                             }
                         }
                         Column(
-                            modifier = Modifier.padding(
-                                start = if (state.previewMode) 0.dp else playerDim(R.dimen.vs_10),
-                            ),
+                            // ⚠️ 必须 `weight(1f)` 限宽。
+                            //
+                            // 跑马灯依赖「可用宽度 < 文字宽度」才会滚动。原先这个 Column
+                            // 没有约束，`Text` 会按内容自然宽度撑开，`basicMarquee` 就永远
+                            // 认为自己没有被裁切（没有滚动距离），超长标题依旧看不全。
+                            // 加 weight 后它只占「左侧剩余空间」，右侧电量/时间那列不受影响。
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    start = if (state.previewMode) 0.dp else playerDim(R.dimen.vs_10),
+                                ),
                         ) {
-                            Text(
+                            // 剧名超长时自动滚动：带副标题/集数的名字用省略号会看不全。
+                            //
+                            // ⚠️ `animate` 必须与**控件实际可见性**绑定（见 shouldMarqueeTitle）。
+                            // 不能写成 `state.topLeftVisible || state.previewMode`：
+                            // 小窗下 `previewMode` 恒为 true ⇒ 跑马灯从进页面起就在滚
+                            //（用户还没点出控件），而且 `PlayerSlideVisibility` 隐藏时
+                            // 只是 alpha/位移、内容仍留在组合树里，所以隐藏后也**不会复位**
+                            //（下次点开直接接着滚，而不是重新等初始延迟从头开始）。
+                            MarqueeTitle(
                                 text = state.title,
+                                animate = shouldMarqueeTitle(
+                                    previewMode = state.previewMode,
+                                    controlsVisible = state.controlsVisible,
+                                    topLeftVisible = state.topLeftVisible,
+                                ),
                                 color = Color.White,
                                 // 小窗比全屏小一档：26mm 在小方块里过于抢眼（用户反馈偏大）。
                                 fontSize = if (state.previewMode) {
@@ -235,8 +256,6 @@ fun PlayerTopBar(state: PlayerUiState, actions: PlayerActions) {
                                     playerTextSize(R.dimen.ts_26)
                                 },
                                 fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                             val sizeLine = if (state.videoQuality.isBlank()) {
                                 state.videoSize

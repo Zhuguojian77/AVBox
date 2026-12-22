@@ -56,6 +56,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.layer.CompositingStrategy
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -187,7 +189,12 @@ private fun MainContent() {
 
     val sheetHost = remember { SheetHostState() }
     // 弹窗玻璃底的采样层：只录 Scaffold 内容（不含 SheetHost 自身，避免自采样递归）
-    val dialogBackdrop = rememberLayerBackdrop(onDraw = { drawContent() })
+    // ⚠️ 录成离屏纹理（Offscreen）：弹窗磨砂每帧只做一次纹理拷贝，
+    // 不再逐帧重放整页（首页元素多 / 内嵌玻璃控件时掉帧的根因）。
+    val dialogBackdropLayer = rememberGraphicsLayer().also {
+        it.compositingStrategy = CompositingStrategy.Offscreen
+    }
+    val dialogBackdrop = rememberLayerBackdrop(dialogBackdropLayer, onDraw = { drawContent() })
     val navConfig = UiSettingsState.config
     val navAnimationEnabled = !navConfig.navAnimationDisabled
     val navLiveHidden = navConfig.navLiveHidden
@@ -273,7 +280,11 @@ private fun MainContent() {
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Scaffold(
-                modifier = Modifier.layerBackdrop(dialogBackdrop),
+                modifier = Modifier.layerBackdrop(
+                    dialogBackdrop,
+                    // 弹窗打开期间页面被遮罩压住、不应再重录采样层（与底部导航衬底同一口径）。
+                    pauseRecording = { sheetHost.request != null },
+                ),
                 containerColor = MaterialTheme.colorScheme.surfaceContainer,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {

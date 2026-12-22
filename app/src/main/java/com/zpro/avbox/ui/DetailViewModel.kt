@@ -1,5 +1,8 @@
 package com.zpro.avbox.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -2666,6 +2669,25 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     ): String? {
         if (!_cleanEpisodeName.value) return name
         return EpisodeNameCleaner.clean(name, episodeNames, index)
+    }
+
+    /**
+     * 长按剧集卡：把**站点原始集名**复制到剪贴板。
+     *
+     * 复制的是原始名（未净化），这样用户能拿到站点上的完整名字去别处搜索 / 比对。
+     * 提示不再走系统 Toast —— 长 ASCII 集名的断行由系统决定，会被切成半截；
+     * 改由剧集卡在长按期间自己盖一层原文浮层（`EpisodeRawNameOverlay`）。
+     */
+    fun copyEpisodeRawName(name: String?) {
+        val raw = name?.trim().orEmpty()
+        if (raw.isEmpty()) return
+        val context = AppContextHolder.context() ?: return
+        try {
+            val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            manager?.setPrimaryClip(ClipData.newPlainText("episode_name", raw))
+        } catch (th: Throwable) {
+            AppLog.e("DetailViewModel", "copy episode name failed: " + th, th)
+        }
     }
 
     fun toggleCollect() {

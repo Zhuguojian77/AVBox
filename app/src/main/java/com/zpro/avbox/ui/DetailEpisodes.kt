@@ -4,8 +4,13 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -39,11 +44,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.zpro.avbox.R
 import com.zpro.avbox.bean.TmdbEpisode
@@ -218,6 +229,7 @@ internal fun EpisodeRow(
                 EpisodeCard(
                     // 展示名走净化（未开开关时原样返回）；缓存标识见下面 cached 的说明。
                     name = vm.displayEpisodeName(ep.name, episodeNames, sourceIndex) ?: (sourceIndex + 1).toString(),
+                    rawName = ep.name,
                     episodeNumber = episodeNumbers.getOrNull(position)?.takeIf { it > 0 } ?: (sourceIndex + 1),
                     episode = episodeMeta?.getOrNull(position),
                     posterName = info.name,
@@ -229,6 +241,8 @@ internal fun EpisodeRow(
                     cached = ep.name != null && ep.name in cachedNames,
                     selected = sourceIndex == playIndex,
                     onClick = { vm.onEpisodeClick(sourceIndex) },
+                    // 长按：复制站点原始集名（未净化），并在封面上显示原文浮层。
+                    onLongClick = { raw -> vm.copyEpisodeRawName(raw) },
                 )
             }
         }
@@ -270,9 +284,12 @@ private fun rememberEpisodeMeta(
     return if (reversed) meta?.asReversed() else meta
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EpisodeCard(
     name: String,
+    /** 站点**原始**集名：长按浮层展示与复制都用它（不受净化开关影响）。 */
+    rawName: String?,
     episodeNumber: Int,
     episode: TmdbEpisode?,
     posterName: String?,
@@ -283,6 +300,7 @@ private fun EpisodeCard(
     cached: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
+    onLongClick: (String?) -> Unit,
 ) {
     val stillPath = episode?.stillPath.orEmpty()
     // ⚠️ 剧集名**只用站点/净化后的名字**，不取 TMDB 的集名：
@@ -290,11 +308,44 @@ private fun EpisodeCard(
     // 不一致（多季合并、特典偏移），显示出来反而对不上用户点的那一集。
     // TMDB 在这里只贡献**剧照**（`stillPath`）。
     val title = name
+    // ⚠️ 必须自己折行，不能只靠 Compose 的断行：
+    // 卡片名常是 `[16.9GB]Dear.You.2026.2160p.WEB-DL.60fps` 这种超长 ASCII，
+    // 默认 `LineBreak.Simple` 只认空格/CJK 为换行点，而 `LineBreak.Heading` 的 Unicode
+    // 换行算法在 Android 13 以下会退回 Simple —— 两种情况下长串都被当成**一个单词**
+    // 整段挪到第二行，第一行只剩开头的几个字符（用户反馈「第一行只显示几个字符、显示不满」）。
+    // 这里按实测宽度切一刀，保证两行都填满；只影响显示，复制/落库仍是原名。
+    val titleStyle = MaterialTheme.typography.labelMedium.copy(
+        fontWeight = FontWeight.Normal,
+        textAlign = TextAlign.Center,
+    )
+    val measurer = rememberTextMeasurer()
+    val titleWidthPx = with(LocalDensity.current) { EpisodeThumbWidth.roundToPx() }
+    val displayTitle = remember(title, titleStyle, titleWidthPx) {
+        wrapToTwoLines(measurer, title, titleStyle, titleWidthPx)
+    }
+    // 长按期间在封面上盖一层原文浮层（系统 Toast 会把长 ASCII 名断在半截）。
+    // `longPressed` 由长按触发，`isPressed` 来自触摸状态：松手即收起，不会一直停在浮层上。
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    var longPressed by remember { mutableStateOf(false) }
+    LaunchedEffect(isPressed) {
+        // 松手（或滑动取消）后清掉长按标记，浮层随按压状态一起消失。
+        if (!isPressed) longPressed = false
+    }
     Column(
         modifier = Modifier
             .width(EpisodeThumbWidth)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+                onLongClick = {
+                    // 先复制（沿用原有剪贴板逻辑），再由卡片自己展示原文。
+                    onLongClick(rawName)
+                    longPressed = true
+                },
+            ),
     ) {
         Box(
             modifier = Modifier
@@ -349,14 +400,15 @@ private fun EpisodeCard(
                         .padding(4.dp),
                 )
             }
+            // 长按期间：在封面上盖一层原文浮层。最多 3 行，且不超出封面可用高度。
+            if (longPressed && isPressed && !rawName.isNullOrEmpty()) {
+                EpisodeRawNameOverlay(rawName)
+            }
         }
         Text(
-            text = title,
-            style = MaterialTheme.typography.labelMedium,
-            // 字重由 Medium(500) 降到 Normal(400)。
-            fontWeight = FontWeight.Normal,
+            text = displayTitle,
+            style = titleStyle,
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
@@ -364,6 +416,174 @@ private fun EpisodeCard(
                 .padding(top = 6.dp),
         )
     }
+}
+
+/**
+ * 长按封面时的原文浮层：盖在剧照上方。
+ *
+ * 不限定行数：行数由**浮层实际可用高度**推出来（能放几行放几行），超出部分省略。
+ * 断行规则与卡片标题一致（按实测宽度切分），长 ASCII 发布名在系统断行下会被当成
+ * 一个单词、第一行只剩几个字符，这里自己切保证每行都填满。
+ */
+@Composable
+private fun BoxScope.EpisodeRawNameOverlay(rawName: String) {
+    val style = MaterialTheme.typography.labelSmall.copy(
+        fontSize = RawOverlayFontSize,
+        lineHeight = RawOverlayLineHeight,
+        textAlign = TextAlign.Start,
+    )
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.72f))
+            .padding(RawOverlayHorizontalPadding),
+        contentAlignment = Alignment.Center,
+    ) {
+        val density = LocalDensity.current
+        val widthPx = with(density) { (maxWidth).roundToPx() }
+        val heightPx = with(density) { (maxHeight).roundToPx() }
+        // 行数上限 = 可用高度能容纳的行数（不写死行数，跟着卡片尺寸走）。
+        val maxLines = remember(heightPx, style) {
+            val linePx = with(density) { RawOverlayLineHeight.toPx() }.toInt().coerceAtLeast(1)
+            (heightPx / linePx).coerceAtLeast(1)
+        }
+        val displayText = remember(rawName, widthPx, style, maxLines) {
+            wrapToLines(measurer, rawName, style, widthPx, maxLines)
+        }
+        Text(
+            text = displayText,
+            style = style,
+            color = Color.White,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+/** 浮层内边距。 */
+private val RawOverlayHorizontalPadding = 8.dp
+
+/** 浮层字号与行高（12sp / 16sp）。 */
+private val RawOverlayFontSize = 12.sp
+private val RawOverlayLineHeight = 16.sp
+
+/**
+ * 把文本按实测宽度折成最多 [maxLines] 行。
+ *
+ * 与卡片标题的两行折行同一套逻辑：逐行二分出能塞进一行宽度的最长前缀，
+ * 剩余部分继续切；超过 [maxLines] 的部分交给 `Ellipsis` 截断。
+ */
+private fun wrapToLines(
+    measurer: TextMeasurer,
+    text: String,
+    style: TextStyle,
+    maxWidthPx: Int,
+    maxLines: Int,
+): String {
+    if (text.isEmpty() || maxWidthPx <= 0 || maxLines <= 0) return text
+    val fitWidth: (String) -> Int = { piece ->
+        measurer.measure(
+            text = piece,
+            style = style,
+            maxLines = 1,
+            softWrap = false,
+            constraints = Constraints(),
+        ).size.width
+    }
+    val builder = StringBuilder()
+    var rest = text
+    var line = 0
+    while (rest.isNotEmpty() && line < maxLines) {
+        if (line > 0) builder.append('\n')
+        if (fitWidth(rest) <= maxWidthPx) {
+            builder.append(rest)
+            return builder.toString()
+        }
+        // 最后一行不切：交给 `Ellipsis`。
+        if (line == maxLines - 1) {
+            builder.append(rest)
+            return builder.toString()
+        }
+        var low = 1
+        var high = rest.length - 1
+        var best = 0
+        while (low <= high) {
+            val mid = (low + high) / 2
+            val safeMid = if (mid > 0 && mid < rest.length && rest[mid].isLowSurrogate()) mid - 1 else mid
+            if (safeMid <= 0) {
+                low = mid + 1
+                continue
+            }
+            if (fitWidth(rest.substring(0, safeMid)) <= maxWidthPx) {
+                best = safeMid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        if (best <= 0) {
+            builder.append(rest)
+            return builder.toString()
+        }
+        builder.append(rest.substring(0, best).trimEnd())
+        rest = rest.substring(best).trimStart()
+        line++
+    }
+    return builder.toString()
+}
+
+/**
+ * 把一段文本按实测宽度折成两行，保证第一行填满。
+ *
+ * 为什么要自己算：Compose 的断行策略在长 ASCII 串上会把整串当成一个不可分割的单词
+ * （`LineBreak.Simple` 只认空格/CJK，`Heading` 的 Unicode 算法在 Android 13 以下也会
+ * 退回 Simple，且零宽空格在 Simple 下无效），于是第一行只剩极少字符。
+ * 这里用 [TextMeasurer] 二分出「能塞进一行」的最长前缀，用显式 `\n` 切开；
+ * 第二行超出的部分交给 `maxLines = 2` + `Ellipsis` 截断。
+ */
+private fun wrapToTwoLines(
+    measurer: TextMeasurer,
+    text: String,
+    style: TextStyle,
+    maxWidthPx: Int,
+): String {
+    if (text.isEmpty() || maxWidthPx <= 0) return text
+    val fitWidth: (String) -> Int = { piece ->
+        measurer.measure(
+            text = piece,
+            style = style,
+            maxLines = 1,
+            softWrap = false,
+            constraints = Constraints(),
+        ).size.width
+    }
+    // 本来就一行放得下：不切。
+    if (fitWidth(text) <= maxWidthPx) return text
+    var low = 1
+    var high = text.length - 1
+    var best = 0
+    while (low <= high) {
+        val mid = (low + high) / 2
+        // 不要切在代理对中间（emoji / 生僻字）。
+        val safeMid = if (mid > 0 && mid < text.length && text[mid].isLowSurrogate()) mid - 1 else mid
+        if (safeMid <= 0) {
+            low = mid + 1
+            continue
+        }
+        if (fitWidth(text.substring(0, safeMid)) <= maxWidthPx) {
+            best = safeMid
+            low = mid + 1
+        } else {
+            high = mid - 1
+        }
+    }
+    if (best <= 0 || best >= text.length) return text
+    val head = text.substring(0, best).trimEnd()
+    val tail = text.substring(best).trimStart()
+    if (head.isEmpty() || tail.isEmpty()) return text
+    return head + "\n" + tail
 }
 
 @Composable

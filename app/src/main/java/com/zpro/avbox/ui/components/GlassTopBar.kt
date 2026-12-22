@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Shape
@@ -22,6 +23,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.zpro.avbox.ui.navbar.InteractiveHighlight
 import com.zpro.avbox.ui.theme.DialogGlassState
@@ -71,9 +73,15 @@ internal class PopupOffsetBackdrop(
         val popup = popupView ?: return
         val popupPos = IntArray(2).also { popup.getLocationOnScreen(it) }
         val hostPos = IntArray(2).also { hostView.getLocationOnScreen(it) }
-        // 把宿主录制层平移，使宿主中 (dx, dy) 处的像素落在 Popup 的 (0, 0)。
-        val dx = (popupPos[0] - hostPos[0]).toFloat()
-        val dy = (popupPos[1] - hostPos[1]).toFloat()
+        // 采样节点不一定贴着 Popup 窗口原点（如下拉菜单卡片外留了阴影透明边），
+        // 必须按它在 Popup 窗口内的偏移校正，否则模糊采到的是整体错位的像素。
+        val popupInWindow = IntArray(2).also { popup.getLocationInWindow(it) }
+        val nodeInWindow = coordinates?.localToWindow(Offset.Zero)
+        val nodeOffsetX = (nodeInWindow?.x ?: 0f) - popupInWindow[0]
+        val nodeOffsetY = (nodeInWindow?.y ?: 0f) - popupInWindow[1]
+        // 把宿主录制层平移，使宿主中 (dx, dy) 处的像素落在采样节点的 (0, 0)。
+        val dx = (popupPos[0] - hostPos[0]) + nodeOffsetX
+        val dy = (popupPos[1] - hostPos[1]) + nodeOffsetY
         withTransform({ translate(-dx, -dy) }) {
             drawLayer(layer.graphicsLayer)
         }
@@ -182,6 +190,69 @@ internal fun Modifier.frostedSurface(
         backdrop = requireNotNull(backdrop),
         shape = { shape },
         effects = { blur(blurPx) },
+        onDrawSurface = { drawRect(containerColor) },
+    )
+}
+
+/** 下拉菜单自绘阴影的投影半径。 */
+private val PopupMenuShadowRadius = 12.dp
+
+/** 自绘阴影到卡片底边的纵向偏移。 */
+private val PopupMenuShadowOffsetY = 2.dp
+
+/**
+ * 下拉菜单卡片外留给自绘阴影的透明边。
+ * 必须 ≥ 阴影外扩（`2 × PopupMenuShadowRadius` + [PopupMenuShadowOffsetY]），否则阴影会被
+ * Popup 窗口 / 动画层裁掉。
+ */
+internal val PopupMenuShadowInset = 28.dp
+
+/**
+ * 下拉菜单卡片：磨砂模糊（有 backdrop 时）+ 自绘阴影。
+ *
+ * ⚠️ 不要改回 Surface / `DropdownMenu` 的 `shadowElevation`：
+ * Material3 菜单的进出场动画会给面板套一层 `graphicsLayer { alpha = 0..1 }`；alpha < 1 时
+ * 该层会生成一张尺寸等于面板边界的离屏缓冲，画在边界之外的 elevation 阴影会被整段裁掉 ——
+ * 表现就是「动画期间没有阴影，动画结束（alpha 回到 1）阴影才突然出现」。
+ * 这里改用 `drawBackdrop` 的 `shadow` 在 Compose 绘制阶段自绘阴影，配合调用方留出的
+ * [PopupMenuShadowInset] 透明边，阴影始终落在动画层边界内，随面板一起缩放与淡入。
+ */
+@Composable
+internal fun Modifier.dropdownMenuSurface(
+    backdrop: Backdrop?,
+    shape: Shape,
+    fallbackColor: Color,
+): Modifier {
+    val isLightTheme = !isSystemInDarkTheme()
+    val shadow = {
+        Shadow(
+            radius = PopupMenuShadowRadius,
+            offset = DpOffset(0.dp, PopupMenuShadowOffsetY),
+            color = Color.Black.copy(if (isLightTheme) 0.16f else 0.32f),
+        )
+    }
+    val dialogConfig = DialogGlassState.config
+    val blurEnabled = LocalDialogBlurEnabled.current &&
+        backdrop != null &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    if (!blurEnabled) {
+        return this.drawBackdrop(
+            backdrop = emptyBackdrop(),
+            shape = { shape },
+            effects = {},
+            highlight = null,
+            shadow = shadow,
+            onDrawSurface = { drawRect(fallbackColor) },
+        )
+    }
+    val density = LocalDensity.current
+    val blurPx = with(density) { dialogConfig.blurDp.dp.toPx() }
+    val containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = dialogConfig.containerAlpha)
+    return this.drawBackdrop(
+        backdrop = requireNotNull(backdrop),
+        shape = { shape },
+        effects = { blur(blurPx) },
+        shadow = shadow,
         onDrawSurface = { drawRect(containerColor) },
     )
 }

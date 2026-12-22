@@ -134,8 +134,18 @@ class SourceResultParser(
                 searchResult.postValue(data)
             } else if (result != null) {
                 if (result === detailResult) {
-                    data = pushDetailResolver.checkPush(data)
-                    pushDetailResolver.checkThunder(data, 0)
+                    // ⚠️ 这个分支本身**没有** `postValue`：正常详情的投递发生在
+                    // `checkThunder` 内部（`detailResult.postValue(data)`）。
+                    // 所以跳过 push/迅雷时必须自己投递一次，否则结果永远到不了订阅方
+                    //（真机表现：探测请求拿到了 100KB+ 完整响应，订阅端一条都没收到，
+                    //  8 秒超时后判成「没有片源」，换源面板只剩当前源）。
+                    if ((detailToken ?: 0) < 0) {
+                        // 探测：只关心剧集列表是否为空，跳过 push/迅雷的二次解析。
+                        detailResult.postValue(data)
+                    } else {
+                        data = pushDetailResolver.checkPush(data)
+                        pushDetailResolver.checkThunder(data, 0)
+                    }
                 } else {
                     postSearchResult(result, data)
                 }
@@ -195,8 +205,18 @@ class SourceResultParser(
                 searchResult.postValue(data)
             } else if (result != null) {
                 if (result === detailResult) {
-                    data = pushDetailResolver.checkPush(data)
-                    pushDetailResolver.checkThunder(data, 0)
+                    // ⚠️ 这个分支本身**没有** `postValue`：正常详情的投递发生在
+                    // `checkThunder` 内部（`detailResult.postValue(data)`）。
+                    // 所以跳过 push/迅雷时必须自己投递一次，否则结果永远到不了订阅方
+                    //（真机表现：探测请求拿到了 100KB+ 完整响应，订阅端一条都没收到，
+                    //  8 秒超时后判成「没有片源」，换源面板只剩当前源）。
+                    if ((detailToken ?: 0) < 0) {
+                        // 探测：只关心剧集列表是否为空，跳过 push/迅雷的二次解析。
+                        detailResult.postValue(data)
+                    } else {
+                        data = pushDetailResolver.checkPush(data)
+                        pushDetailResolver.checkThunder(data, 0)
+                    }
                 } else {
                     postSearchResult(result, data)
                 }

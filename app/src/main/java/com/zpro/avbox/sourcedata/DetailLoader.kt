@@ -8,6 +8,7 @@ import com.zpro.avbox.bean.Movie
 import com.zpro.avbox.bean.SourceBean
 import com.zpro.avbox.util.BoundedCall
 import com.zpro.avbox.util.AppLog
+import com.zpro.avbox.util.KV
 import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -75,8 +76,54 @@ class DetailLoader(
 
     private val emptyStreak = ConcurrentHashMap<String, Int>()
 
+    // ⚠️ 持久层只读写 String / Long 两种基本类型。
+    // 曾写成 `KV.get<DetailResponseCache.Entry>(key)`：没有类型提示时 KVCodec 会把值
+    // 反序列化成 JsonObject，强转 Entry 直接 ClassCastException 崩在详情页入口。
+    private fun cachedBody(cacheKey: String): String? = DetailResponseCache.read(
+        cacheKey = cacheKey,
+        now = System.currentTimeMillis(),
+        store = { key ->
+            val body: String = KV.get(key, "")
+            val at: Long = KV.get(DetailResponseCache.atKey(key), 0L)
+            if (body.isEmpty()) null else DetailResponseCache.Entry(body, at)
+        },
+    )
+
+    /**
+     * 是否已有可用详情缓存。
+     *
+     * 只读内存热层，不碰 KV（KV 读取虽快但仍在主线程做 IO 不合适）。
+     * 用途：详情页在设置 Loading 之前先问一句，命中就不闪骨架屏。
+     */
+    fun hasCachedDetail(sourceKey: String?, id: String): Boolean =
+        DetailResponseCache.peekMemory(
+            DetailResponseCache.key(sourceKey, id),
+            System.currentTimeMillis(),
+        )
+
+    private fun rememberBody(cacheKey: String, body: String?) {
+        DetailResponseCache.write(
+            cacheKey = cacheKey,
+            body = body,
+            now = System.currentTimeMillis(),
+            store = { key, entry ->
+                KV.put(key, entry.body)
+                KV.put(DetailResponseCache.atKey(key), entry.at)
+            },
+        )
+    }
+
     private suspend fun detailFromSpider(sourceBean: SourceBean, id: String, fallback: Boolean, requestToken: Int?) {
         withContext(Dispatchers.IO) {
+            val cacheKey = DetailResponseCache.key(sourceBean.key, id)
+            // 手动「重试」走 fallback=true，必须穿透缓存去站点重新拉，否则永远看到同一份旧数据
+            if (!fallback) {
+                cachedBody(cacheKey)?.let { hit ->
+                    AppLog.i("echo-detail-cache: hit key=" + sourceBean.key + " id=" + id + " len=" + hit.length)
+                    resultParser.json(detailResult, hit, sourceBean.key, "", requestToken)
+                    return@withContext
+                }
+            }
             val json = BoundedCall.call(Callable<String> {
                 val sp = ApiConfig.get().getCSP(sourceBean)
                 val ids = ArrayList<String>()
@@ -91,6 +138,8 @@ class DetailLoader(
             val body = json.orEmpty()
             AppLog.i("echo-detail-body key=" + sourceBean.key + " id=" + id + " len=" + body.length
                     + " fallback=" + fallback + " head=" + body.take(200).replace('\n', ' '))
+            // 正常响应才缓存：空响应/极短响应是站点故障或下架，缓存后会让失败态持续一段时间
+            rememberBody(cacheKey, body)
             // 空响应 = 这个爬虫实例很可能在断网期间 init 失败后被缓存了（详见 JarLoader.invalidateSpider），
             // 丢掉它，下次请求会重建并重新 init —— 否则会一直空到重启 App。
             //
@@ -115,6 +164,21 @@ class DetailLoader(
 
     private suspend fun detailFromApi(sourceBean: SourceBean, id: String, fallback: Boolean, requestToken: Int?) {
         val type = sourceBean.type
+        val cacheKey = DetailResponseCache.key(sourceBean.key, id)
+        // 手动重试（fallback=true）穿透缓存
+        if (!fallback) {
+            cachedBody(cacheKey)?.let { hit ->
+                AppLog.i("echo-detail-cache: hit key=" + sourceBean.key + " id=" + id + " len=" + hit.length)
+                withContext(Dispatchers.IO) {
+                    if (type == 0) {
+                        resultParser.xml(detailResult, hit, sourceBean.key, "", requestToken)
+                    } else {
+                        resultParser.json(detailResult, hit, sourceBean.key, "", requestToken)
+                    }
+                }
+                return
+            }
+        }
 
         val extend = withContext(Dispatchers.IO) {
             if (fallback) {
@@ -132,6 +196,7 @@ class DetailLoader(
                     params("extend", extend)
                 }
             }
+            rememberBody(cacheKey, body)
             withContext(Dispatchers.IO) {
                 if (type == 0) {
                     resultParser.xml(detailResult, body, sourceBean.key, "", requestToken)

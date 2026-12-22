@@ -25,7 +25,7 @@ import com.zpro.avbox.data.EpisodeMatcher
 import com.zpro.avbox.data.EpisodeNameCleaner
 import com.zpro.avbox.data.HistoryWriter
 import com.zpro.avbox.data.VodFollow
-import com.zpro.avbox.net.SearchHelper
+import com.zpro.avbox.api.SearchSourcesState
 import com.zpro.avbox.player.PlaybackService
 import com.zpro.avbox.player.PlaybackSession
 import com.zpro.avbox.player.state.EpisodeSheetState
@@ -42,16 +42,20 @@ import com.zpro.avbox.util.KV
 import com.zpro.avbox.util.KVKeys
 import com.zpro.avbox.util.TmdbImages
 import com.zpro.avbox.util.HistoryHelper
+import com.zpro.avbox.util.SourceTitleMatch
 import com.zpro.avbox.util.AppLog
 import com.zpro.avbox.util.LanguageManager
 import com.zpro.avbox.sourcedata.Thunder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.coroutineScope
@@ -86,6 +90,45 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     override fun tmdbCachedPoster(name: String?, year: Int, altName: String?): String? =
         TmdbPoster.cachedPoster(name, year, altName)
 
+    /**
+     * 同步取当前这部片的 TMDb 背景图地址（只读缓存，不发请求）。
+     *
+     * 供背景层在首帧就用「最终那张图」：真机上背景原先会先挂站点图、TMDb 图到了再替换，
+     * 替换瞬间整层重挂（Crossfade + 取色重算）看起来就是闪一下。缓存命中时直接返回 TMDb 图，
+     * 首帧定稿；未命中返回 null，调用方回落站点图（此时本来也没有更好的选择）。
+     */
+    fun cachedTmdbHeroImage(): String? {
+        val info = vodInfo ?: return null
+        val path = tmdbCachedPoster(info.name, info.year, info.en) ?: return null
+        if (path.isEmpty()) return null
+        return TmdbImages.backdropUrl(path)
+    }
+
+    /**
+     * 预热背景图到 Coil 内存缓存。
+     *
+     * 背景层是 `AsyncImage`：URL 正确也不代表首帧有像素，解码完成前那一帧是空的，
+     * 浅色主题下就是一闪白。预热后 `AsyncImage` 直接从内存缓存取，首帧即可有图。
+     */
+    private fun preloadHeroBackdrop(info: VodInfo) {
+        val context = AppContextHolder.context() ?: return
+        // 背景层与海报层是两张不同的图（backdrop / poster），都要预热：
+        // 只预热一张时另一张仍会有「解码前空一帧」的闪。
+        val backdropUrl = cachedTmdbHeroImage()
+            ?: info.pic?.takeIf { it.isNotEmpty() }
+        val posterUrl = tmdbCachedPoster(info.name, info.year, info.en)
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { TmdbImages.fullPosterUrl(it) }
+            ?: info.pic?.takeIf { it.isNotEmpty() }
+        for (url in listOfNotNull(backdropUrl, posterUrl).distinct()) {
+            try {
+                val request = coil3.request.ImageRequest.Builder(context).data(url).build()
+                coil3.SingletonImageLoader.get(context).enqueue(request)
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
     private fun str(resId: Int, vararg args: Any): String {
         val context = AppContextHolder.context() ?: return ""
         return LanguageManager.localized(context).getString(resId, *args)
@@ -99,6 +142,8 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
 
     data class SourceChip(val key: String, val name: String)
 
+    /** 候选源的「有没有片源」探测结论。 */
+    private enum class ProbeState { Probing, HasContent, NoContent }
     private val _pageState = MutableStateFlow<PageState>(PageState.Loading)
     val pageState = _pageState.asStateFlow()
 
@@ -307,6 +352,10 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             return
         }
         if (_tmdbPosterPath.value?.key == key) return
+        // 先同步发布「已解析」状态再谈异步：
+        // `cachedPoster` 命中时直接给出 path（可能是 ""，表示 TMDb 没这张图），
+        // 界面据此立即决定「画海报」还是「回落站点图」，不会卡在 loading 分支上。
+        // 未命中才置 "" 并异步解析——"" 也代表「已解析」，语义与 null（未开始）严格区分。
         val cached = TmdbPoster.cachedPoster(title, year, altTitle) ?: ""
         _tmdbPosterPath.value = TmdbPosterPathState(key, cached)
         if (cached.isEmpty()) {
@@ -459,7 +508,37 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     private val usedSourceKeys = HashSet<String>()
     private val semaphore = Semaphore(SOURCE_SEARCH_CONCURRENCY)
     private val pendingSearchDone = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
-    private val searchCaller = SourceViewModel()
+    /**
+     * 候选源的片源探测结论，键 = `源key|片id`。
+     *
+     * 搜索结果只证明「这个源搜到了同名条目」，**不证明点进去有可播片源**：
+     * 源站下架、线路被清空、条目改成占位都会让详情返回空。
+     * 面板要与「搜索页的结果」一致（都是真能看的），所以入池的候选先做一次静默探测，
+     * 只有 [ProbeState.HasContent] 才会出现在面板里。
+     */
+    private val probeStates = ConcurrentHashMap<String, ProbeState>()
+
+    /** 候选源探测专用的协程域（页面销毁时整体取消，不拖住 VM）。 */
+    private var probeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /**
+     * 探测并发上限。
+     *
+     * 设为 1（串行）是**成本考虑**：每个探测都是一次真实详情请求，
+     * 十几个候选同时打出去会挤占主详情的连接、也让面板结论来得很乱。
+     * 串行后同一时刻只有一个探测在飞，结论按顺序逐条补进面板。
+     */
+    private val probeLimiter = Semaphore(1)
+
+    /**
+     * 切换源期间临时抑制 [publishSourceChips]。
+     *
+     * 换源流程里 `resetEngineState` 会在 `sourceKey` 尚未切换时发布一次面板
+     *（旧源被当成当前源剔除），紧接着切换完成后再发布一次 ——
+     * 同一次点击里 chips 变两次，下拉面板的选项列表就重排两次，视觉上会跳。
+     * 置位后只保留切换完成后的那一次发布。
+     */
+    private var suppressChipPublish = false
     private var fallbackKeepCurrentDetail = false
     private var fallbackLoadingCandidate = false
     private var fallbackActive = false
@@ -484,7 +563,45 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     private var searchToken = 0
     private var searchTitle = ""
 
+    /**
+     * 候选源片源探测用的独立 token 段。
+     *
+     * 与 [detailRequestToken] 分开，是为了让探测响应**不会**被
+     * `DetailResponseGuard.isCurrent` 当成当前详情的应答渲染到页面上。
+     * 取值从负数开始，与主详情 token（正数自增）天然不撞。
+     */
+    private var detailProbeToken = -1
+
+    /** 探测结果的回调表：token → 收到结果时执行。 */
+    private val probeCallbacks = ConcurrentHashMap<Int, (VodInfo?) -> Unit>()
+
+    /**
+     * 探测专用实例，**不与主详情共用通道**。
+     *
+     * `detailResult` 是 `replay = 1` 的 SharedFlow：主详情和探测同时往里投递时，
+     * 后一个会顶掉前一个，探测的响应就永远收不到（真机实测：请求拿到了 100KB+ 的完整
+     * body，探测却 8 秒超时判成「没有片源」，换源面板只剩当前源）。
+     * 用独立实例后探测有自己的 `detailResult`，两边互不干扰。
+     */
+    private val probeCaller = SourceViewModel()
+
     init {
+        viewModelScope.launch {
+            // 探测走**独立实例**的通道：`detailResult` 是 replay=1 的 SharedFlow，
+            // 与主详情共用时后投递的会顶掉前一个，探测响应因此永远收不到。
+            probeCaller.detailResult.flow.collect { data ->
+                val token = data?.detailToken ?: return@collect
+                if (token >= 0) return@collect
+                val info = data?.movie?.videoList?.firstOrNull()?.let { VodInfo.fromVideo(it) }
+                val hasCb = probeCallbacks.containsKey(token)
+                AppLog.i(
+                    "echo-detail-probe-recv token=$token cb=$hasCb" +
+                        " videos=${data?.movie?.videoList?.size ?: -1}" +
+                        " series=${info?.seriesMap?.size ?: -1}",
+                )
+                probeCallbacks.remove(token)?.invoke(info)
+            }
+        }
         viewModelScope.launch {
             sourceViewModel.detailResult.flow.collect { data ->
                 if (DetailResponseGuard.isCurrent(detailRequestToken, data?.detailToken)) onDetailResult(data)
@@ -634,7 +751,10 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
 
     private fun applyTarget(target: DetailNavStack.Target) {
         cancelInFlightContent()
-        resetContentState()
+        // 先问缓存再重置：`resetContentState()` 会把 pageState 打回 Loading 并清空 vodInfo，
+        // 若在它之后才判断命中，界面照样会闪一帧骨架屏。
+        val cached = sourceViewModel.hasCachedDetail(target.sourceKey, target.vodId)
+        resetContentState(skipLoading = cached)
         sendCommand(PlaybackCommand.StopForContentSwitch)
         sendCommand(PlaybackCommand.SetEpisodeSheetOpen(false))
         fromCollect = target.fromCollect
@@ -648,6 +768,32 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         // 只有历史入口（autoPlay）才启用小屏播放区：在线入口点播放是「直接进播放页」，
         // 回来后应回到大海报 Hero，不该出现小窗。
         _smallPlayerEnabled.value = target.autoPlay
+        // 首帧快照：重复进入时直接用上一轮渲染完成的数据，做到「不闪、不等」。
+        // 必须放在 loadDetail 之前——loadDetail 会发请求，而请求回来前界面就该是完整的。
+        val snapshot = DetailSnapshotCache.getEntry(target.sourceKey, target.vodId)
+        if (snapshot != null) {
+            publishVodInfo(snapshot.info)
+            sourceKey = snapshot.info.sourceKey ?: sourceKey
+            searchTitle = snapshot.info.name.orEmpty().trim()
+            resetEngineState(keepChips = true)
+            _pageState.value = PageState.Ready
+            bumpRevision()
+            // 取色也一并恢复：背景层用它着色，缺了就会先显示系统 surface 色再切过来，
+            // 表现为「信息背景层闪白一下」。写进 HomeBackdrop 进程缓存后，
+            // DetailScreen 首帧就能直接算对 colorScheme。
+            val pic = snapshot.info.pic
+            if (snapshot.seedArgb != null && !pic.isNullOrEmpty()) {
+                com.zpro.avbox.ui.components.HomeBackdrop.put(pic, snapshot.seedArgb)
+            }
+            // 预热背景图：把「最终要显示的那张图」提前塞进 Coil 内存缓存。
+            // 背景层是 AsyncImage，哪怕 URL 首帧就正确，解码完成前仍会空一帧 ——
+            // 这就是「还有一点点闪」的来源。预热后同步命中内存缓存，首帧即可出图。
+            preloadHeroBackdrop(snapshot.info)
+            AppLog.i(
+                "echo-detail-snapshot: hit key=${target.sourceKey} id=${target.vodId}" +
+                    " flag=${snapshot.info.playFlag} seed=${snapshot.seedArgb}",
+            )
+        }
         loadDetail(target.vodId, target.sourceKey)
         AppLog.i("echo-detail-open collect=$fromCollect key=$sourceKey id=$vodId entry=${if (target.entryOffline) "cache" else "online"} autoPlay=${target.autoPlay}")
         if (vodName.isNotEmpty()) startSourceSearch()
@@ -660,9 +806,15 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         pendingSearchDone.clear()
         cancelDetailTimeout()
         searchToken = SEARCH_SEQ.incrementAndGet()
+        // 换了片：上一部片的候选源探测结论不能复用（是否「有片源」是逐片判断的）。
+        // 中止在飞的探测，避免它们的结论写进新片的面板。
+        probeScope.cancel()
+        probeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        probeStates.clear()
+        probeCallbacks.clear()
     }
 
-    private fun resetContentState() {
+    private fun resetContentState(skipLoading: Boolean = false) {
         publishVodInfo(null)
         switchSnapshot = null
         firstsourceKey = ""
@@ -674,7 +826,9 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         _qualityOptions.value = emptyList()
         _qualitySelected.value = 0
         _episodeSheet.value = false
-        _pageState.value = PageState.Loading
+        // 命中详情缓存时不置 Loading：解析是即时的，置 Loading 会先渲染一帧骨架屏。
+        // 此时内容层仍为空（vodInfo 已置 null），解析结果会在同一帧或下一帧填上。
+        if (!skipLoading) _pageState.value = PageState.Loading
         fallbackEpisode = null
         fallbackEpisodeIndex = -1
         usedSourceKeys.clear()
@@ -750,6 +904,19 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         _offlineQueuedIndices.value = emptySet()
         observeOfflineIndices()
     }
+    /**
+     * 记录当前这部片的海报取色结果，并补写进首帧快照。
+     *
+     * 快照本身在前面的渲染流程里已经写好了，但那时取色还没算完（要从海报位图里采样）。
+     * 取色到位后由 [DetailScreen] 调这里补进去，下次重复进入时首帧背景色就是对的，
+     * 不需要「先系统色、再切主题色」——那一步在真机上表现为信息背景层闪白一下。
+     */
+    fun rememberBackdropSeed(seedArgb: Int?) {
+        if (seedArgb == null) return
+        val info = vodInfo ?: return
+        DetailSnapshotCache.put(sourceKey, vodId, info, seedArgb)
+    }
+
     internal fun onPlayRequested(entry: DetailPlaybackEntry) {
         val list = vodInfo?.seriesMap?.get(vodInfo?.playFlag)
         if (list.isNullOrEmpty()) {
@@ -1173,6 +1340,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         // 有集名数据就按集名判断（倒序也正确）；没有集名时才退回按下标。
         val cachedNames = cachedEpisodeNames()
         val useNames = cachedNames.isNotEmpty() && series.any { it.name != null }
+        val episodeNames = series.map { it.name }
         return series.mapIndexed { index, ep ->
             val isCached = if (useNames) {
                 // `cachedNames` 是下载时另存的**源站原名**（`episodeNameRaw`），与这里同口径。
@@ -1181,7 +1349,11 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
                 index in cached
             }
             // 展示名走净化；`cached` 判定用源站原名，两者互不影响。
-            EpisodeItem(name = displayEpisodeName(ep.name), number = index, cached = isCached)
+            EpisodeItem(
+                name = displayEpisodeName(ep.name, episodeNames, index),
+                number = index,
+                cached = isCached,
+            )
         }
     }
     /**
@@ -1424,6 +1596,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             val ordered = indices.distinct()
                 .filter { it >= 0 && it < list.size }
                 .let { picked -> if (vodInfo?.reverseSort == true) picked.sortedDescending() else picked.sorted() }
+            val episodeNames = list.map { it.name }
             val targets = ordered.mapNotNull { index ->
                 val series = list.getOrNull(index) ?: return@mapNotNull null
                 if (existing[index]?.status == OfflineEpisode.STATUS_DONE) return@mapNotNull null
@@ -1436,7 +1609,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
                     episodeIndex = index,
                     // ⚠️ 集名按**下载当时**的净化开关取值并落库。之后关掉开关只影响界面，
                     // 已入库的 `episodeName` 不被改写（用户要求的边界）。
-                    episodeName = displayEpisodeName(series.name),
+                    episodeName = displayEpisodeName(series.name, episodeNames, index),
                     // 另存一份源站原始名：缓存角标 / 续播对齐要用它，展示名被净化过不能比。
                     rawEpisodeName = series.name,
                     rawUrl = series.url,
@@ -1501,16 +1674,31 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
 
     private fun loadDetail(vid: String, key: String) {
         val requestToken = nextDetailRequestToken()
+        val sameContent = vodId == vid.orEmpty() && !vodId.isEmpty()
         vodId = vid.orEmpty()
         sourceKey = key.orEmpty()
-        firstsourceKey = sourceKey
-        usedSourceKeys.add(firstsourceKey)
+        // `firstsourceKey` 的语义是「**进入本页**时用的源」，不是「当前源」。
+        //
+        // 原先这里无条件赋值：换源（同一部片、不同源）也会把它改成新源，
+        // 于是 `DetailScreen` 顶栏显示的名字跟着变，而「进入时的源」这个信息被抹掉，
+        // 换源面板于是永远无法把最初那个源列回来。
+        // 只有在**换了片**（vodId 变化 / 首次进入）时才重设。
+        if (!sameContent) firstsourceKey = sourceKey
+        usedSourceKeys.add(sourceKey)
         refreshCollectState(sourceKey, vodId)
         if (DetailResponseGuard.isUnloadableTarget(vodId, ApiConfig.get().getSource(sourceKey) == null)) {
             onDetailUnavailable()
             return
         }
-        _pageState.value = PageState.Loading
+        // 命中详情缓存时不进 Loading 态：缓存解析是即时的，若先置 Loading 再渲染，
+        // 用户会看到骨架屏闪一下（这正是「命中缓存仍然看到 loading」的原因）。
+        // 沿用当前已渲染的内容，让新数据到达后直接替换。
+        // `vodInfo != null` 也视为「已有可渲染内容」——首帧快照预填后就是这种情况，
+        // 此时绝不能再把状态打回 Loading，否则快照白做。
+        val hasRendered = vodInfo != null
+        if (!hasRendered && !sourceViewModel.hasCachedDetail(sourceKey, vodId)) {
+            _pageState.value = PageState.Loading
+        }
         sourceViewModel.getDetail(sourceKey, vodId, false, requestToken)
     }
 
@@ -1639,17 +1827,68 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             val keep = vodInfo?.takeIf { it.sourceKey == detailVideo.sourceKey }
             val keepFlag = keep?.playFlag
             val keepIndex = keep?.playIndex
-            var info = VodInfo.fromVideo(detailVideo)
-            info = info.copy(sourceKey = detailVideo.sourceKey)
             sourceKey = detailVideo.sourceKey ?: sourceKey
 
             val recordKey = sourceKey
             val recordId = vodId
+            // ⚠️ 渲染与「续播进度恢复」必须解耦（2026-12 修「重复打开仍闪 loading」）。
+            //
+            // 原实现把 `_pageState.value = Ready` 放在读取历史记录的协程里，而那次读取是
+            // Room 磁盘 IO ⇒ 即使详情缓存命中、解析瞬时完成，首帧仍要干等 IO，表现为
+            // 每次打开都闪一下骨架屏（缓存只是把「等网络」换成了「等磁盘」）。
+            //
+            // 现在：先用不含历史的干净 info 立即发布并置 Ready，历史回来后只做增量修正
+            // （选中集号/线路/播放器配置）。历史只影响「默认选中哪一集」，不影响页面能否渲染。
+            var baseInfo = VodInfo.fromVideo(detailVideo)
+            baseInfo = baseInfo.copy(sourceKey = detailVideo.sourceKey)
+            if (baseInfo.playFlag == null ||
+                baseInfo.seriesMap?.containsKey(baseInfo.playFlag) != true
+            ) {
+                baseInfo = baseInfo.copy(playFlag = baseInfo.seriesMap?.keys?.firstOrNull())
+            }
+            if (keepFlag != null && baseInfo.seriesMap?.containsKey(keepFlag) == true) {
+                baseInfo = baseInfo.copy(
+                    playFlag = keepFlag,
+                    playIndex = (keepIndex ?: 0)
+                        .coerceIn(0, (baseInfo.seriesMap?.get(keepFlag)?.size ?: 1) - 1),
+                )
+            }
+            resetEngineState(keepChips = true)
+            publishVodInfo(baseInfo)
+            if (searchTitle.isEmpty() && !baseInfo.name.isNullOrEmpty()) {
+                searchTitle = baseInfo.name.orEmpty().trim()
+                startSourceSearch()
+            }
+            vodName = detailVideo.name ?: vodName
+            val basePlayingList = baseInfo.seriesMap?.get(baseInfo.playFlag)
+            if (!basePlayingList.isNullOrEmpty()) switchSnapshot = null
+            _pageState.value = PageState.Ready
+            bumpRevision()
+            // 当前源此刻确实有可播剧集（下面会判空），直接记进候选池并标记「有片源」。
+            //
+            // 面板现在**也列出当前源**（靠高亮区分），所以它必须在池子里；
+            // 而搜索会跳过当前源，光靠搜索永远进不来。这一步让「面板条目数」在
+            // 切换源前后保持恒定，不再出现"一条先隐藏、再显示回来"的高度跳动。
+            if (!basePlayingList.isNullOrEmpty()) rememberCurrentSourceAsCandidate(baseInfo)
+            // 记快照：下一次进入同一部片时首帧直接用这份数据，不必等网络。
+            DetailSnapshotCache.put(sourceKey, vodId, baseInfo)
+            if (basePlayingList.isNullOrEmpty()) {
+                if (retryDetailOnce("no-line")) return
+                AppLog.i("echo-detail-no-line key=$sourceKey id=$vodId name=${baseInfo.name}")
+                _toastEvent.tryEmit(str(R.string.detail_no_playable_content))
+                return
+            }
+            if (autoPlayPending) {
+                // 历史入口的续播必须等进度恢复完成再起播，否则会从第 0 集播起。
+                // 这里只标记「渲染已完成」，真正的起播在下面的 launch 里做。
+                AppLog.i("echo-detail autoplay pending until resume ready key=$sourceKey id=$vodId")
+            }
             viewModelScope.launch {
                 val record = withContext(Dispatchers.IO) {
                     if (HistoryHelper.isIncognito()) null else AppGraph.historyRepository.getVodInfo(recordKey, recordId)
                 }
                 if (detailToken != detailBuildToken || sourceKey != recordKey || vodId != recordId) return@launch
+                var info = baseInfo
                 info = if (record != null) {
                     // 把上次那一集的集名记下来，后面跨线路/跨下标折算时用。
                     //
@@ -1686,19 +1925,14 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
                 if (info.playFlag == null || info.seriesMap?.containsKey(info.playFlag) != true) {
                     info = info.copy(playFlag = info.seriesMap?.keys?.firstOrNull())
                 }
-                if (keepFlag != null && info.seriesMap?.containsKey(keepFlag) == true) {
-                    info = info.copy(
-                        playFlag = keepFlag,
-                        playIndex = (keepIndex ?: 0).coerceIn(0, (info.seriesMap?.get(keepFlag)?.size ?: 1) - 1),
-                    )
-                }
+                // 注意：`keepFlag` 的首帧已经应用过一次（见上面的 baseInfo 构造），
+                // 这里不再重复套用，否则会把「历史恢复算出来的集号」重新压回旧值。
                 val restored = restoredSelection(info)
                 info = info.copy(playFlag = restored.first, playIndex = restored.second)
-                resetEngineState(keepChips = true)
                 val playingList = info.seriesMap?.get(info.playFlag)
                 // 按「上次那一集的集名」把集号折算到当前线路。
                 //
-                // ⚠️ 必须放在**所有**下标改写之后（reverse / keepFlag / restoredSelection），
+                // ⚠️ 必须放在**所有**下标改写之后（reverse / restoredSelection），
                 // 否则前面任何一步都会把折算结果覆盖掉 —— 这就是「偶现不恢复到上次那一集」的原因。
                 // 列表可能是倒序的，但集名匹配与顺序无关，所以折算本身不受 reverse 影响。
                 //
@@ -1708,27 +1942,19 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
                 if (!playingList.isNullOrEmpty()) {
                     info = info.copy(playIndex = info.playIndex.coerceIn(0, playingList.size - 1))
                 }
+                // 首帧已经发布并置 Ready，这里只做增量修正：重发一次 info 让选集面板/
+                // 进度条切到恢复后的集号。`resetEngineState` 不能再调——首帧已调过，
+                // 重复调用会把刚建立的引擎状态清掉。
                 publishVodInfo(info)
-                if (searchTitle.isEmpty() && !info.name.isNullOrEmpty()) {
-                    searchTitle = info.name.orEmpty().trim()
-                    startSourceSearch()
-                }
-                vodName = detailVideo.name ?: vodName
-                if (!playingList.isNullOrEmpty()) switchSnapshot = null
-                _pageState.value = PageState.Ready
                 bumpRevision()
-                if (playingList.isNullOrEmpty()) {
-                    if (retryDetailOnce("no-line")) return@launch
-                    AppLog.i("echo-detail-no-line key=$sourceKey id=$vodId name=${info.name}")
-                    _toastEvent.tryEmit(str(R.string.detail_no_playable_content))
-                } else {
-                    // 历史入口：详情就绪后直接续播上次那一集，以小屏呈现（不弹全屏）。
-                    if (autoPlayPending) {
-                        autoPlayPending = false
-                        AppLog.i("echo-detail autoplay key=$sourceKey id=$vodId index=${info.playIndex}")
-                        _playSignal.value += 1
-                        schedulePlayingVodSync()
-                    }
+                // 历史恢复改了选中集/线路，快照要跟着更新，否则下次进来会先停在第 0 集
+                DetailSnapshotCache.put(recordKey, recordId, info)
+                if (!playingList.isNullOrEmpty() && autoPlayPending) {
+                    // 历史入口：进度恢复完成后才起播，避免从第 0 集播起。
+                    autoPlayPending = false
+                    AppLog.i("echo-detail autoplay key=$sourceKey id=$vodId index=${info.playIndex}")
+                    _playSignal.value += 1
+                    schedulePlayingVodSync()
                 }
             }
         } else {            if (fallbackLoadingCandidate) {
@@ -1778,11 +2004,22 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         searchToken = SEARCH_SEQ.incrementAndGet()
         val myToken = searchToken
         val tokenStr = "detail_$myToken"
-        val checked = SearchHelper.getSourcesForSearch()
         val home = ApiConfig.get().homeSourceBean()
-        val sources = ApiConfig.get().getSourceBeanList()
-            .filter { it.isSearchable() && it.isQuickSearch() && (checked == null || checked.containsKey(it.key)) }
+        val all = ApiConfig.get().getSourceBeanList()
+        // 与搜索结果页保持**完全一致**的口径（`SearchViewModel` 用的是
+        // `isSearchable() && SearchSourcesState.pickedKeys`）。
+        //
+        // 原来这里多加了 `isQuickSearch()`：结果就是「搜索页按勾选搜 6~14 个源，
+        // 详情页换源只搜其中更少的一批」，用户看到的候选数对不上。
+        // 用户的心智模型很简单 ——**搜索页能搜到几个源，详情页换源就该有几个**。
+        val picked = SearchSourcesState.state.value.pickedKeys
+        val sources = all
+            .filter { it.isSearchable() && picked.contains(it.key) }
             .sortedBy { it.key != home.key }
+        AppLog.i(
+            "echo-detail-switch-search title='$title' all=${all.size} searched=${sources.size}" +
+                " picked=${picked.size} excluded=${all.count { it.isSearchable() && !picked.contains(it.key) }}",
+        )
         _sourcesSearching.value = sources.isNotEmpty()
         if (sources.isEmpty()) return
         searchJob = viewModelScope.launch {
@@ -1794,7 +2031,14 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
                             pendingSearchDone.put(bean.key.orEmpty(), done)?.complete(Unit)
                             try {
                                 withTimeoutOrNull(SOURCE_SEARCH_TIMEOUT_MS) {
-                                    searchCaller.getSearch(bean.key, title, tokenStr)
+                                    // ⚠️ 搜索必须走 `sourceViewModel` —— 本页只订阅了
+                                    // `sourceViewModel.searchResult.flow`（见 init）。
+                                    //
+                                    // 这里原先用的是另一个 `SourceViewModel` 实例（`searchCaller`），
+                                    // 它有自己的 `searchResult` 通道，响应全落进无人接收的流里：
+                                    // `onSearchResult` 永不触发、`fallbackCandidates` 永远为空，
+                                    // 于是「换源」面板只剩当前一条源。该实例已删除。
+                                    sourceViewModel.getSearch(bean.key, title, tokenStr)
                                     done.await()
                                 }
                             } finally {
@@ -1816,14 +2060,34 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         if (info.searchToken != currentTokenStr()) return
         pendingSearchDone.remove(info.sourceKey)?.complete(Unit)
         val videos = info.movie?.videoList.orEmpty()
+        // 片名匹配用归一化比对，而不是 `name.trim() == searchTitle` 的**全等**。
+        //
+        // 各站点对同一部片的命名差异很大：`【国剧】云初令.全集【虞书欣】`、
+        // `云初令(2026)`、`云初令 第01集` 都可能出现。用全等判断时这些源明明搜到了
+        // 同一部片，却全部被丢掉 —— 表现为「搜索页有多个源，详情页换源只剩当前源」。
+        // `SourceTitleMatch` 会去掉括号内容、标点空白、全集/集数后缀，并比对年份。
         val fresh = videos.filter {
-            !it.id.isNullOrEmpty() && it.name?.trim() == searchTitle
-                    && !usedSourceKeys.contains(it.sourceKey)
-                    && it.sourceKey != sourceKey
+            !it.id.isNullOrEmpty() &&
+                SourceTitleMatch.isSameTitle(it.name, searchTitle) &&
+                !usedSourceKeys.contains(it.sourceKey) &&
+                it.sourceKey != sourceKey
         }.filter { candidateKeys.add(candidateKey(it)) }
+        // 换源候选的取舍原来**完全没有日志**，出问题时（例如别的源明明搜到了同名片
+        // 却没出现在「换源」面板里）设备上查不到任何线索。这里记下命中与丢弃的原因。
+        if (videos.isNotEmpty()) {
+            val dropped = videos.size - fresh.size
+            AppLog.i(
+                "echo-detail-switch-src key=${info.sourceKey} got=${videos.size} added=${fresh.size}" +
+                    " dropped=$dropped search='$searchTitle'" +
+                    " used=${usedSourceKeys.contains(info.sourceKey)}" +
+                    " same=$sourceKey sample=${videos.take(3).joinToString("|") { it.name.orEmpty() }}",
+            )
+        }
         if (fresh.isNotEmpty()) {
             synchronized(fallbackCandidates) { fallbackCandidates.addAll(fresh) }
             publishSourceChips()
+            // 入池即探测：面板只显示「确认有片源」的源，与搜索结果页口径一致。
+            fresh.forEach { probeContentAvailability(it) }
             if (fallbackActive && fallbackAutoSwitch && !fallbackLoadingCandidate) loadNextFallbackCandidate()
         }
     }
@@ -1831,14 +2095,95 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     private fun currentTokenStr(): String = "detail_$searchToken"
 
     private fun publishSourceChips() {
+        // 换源途中（`switchSource` 内）跳过中间态发布，只保留切换完成后的那次，
+        // 否则面板选项会在一次点击里重排两次、看起来跳一下。
+        if (suppressChipPublish) return
         val candidates = synchronized(fallbackCandidates) { fallbackCandidates.toList() }
-        _sourceChips.value = candidates
-            .filter { !usedSourceKeys.contains(it.sourceKey) && it.sourceKey != sourceKey }
-            .map { video ->
-                val key = video.sourceKey.orEmpty()
-                SourceChip(key, ApiConfig.get().getSource(key)?.name ?: key)
+        // 面板只列「**确实有片源**」的候选，与搜索结果页的口径对齐。
+        //
+        // 搜索命中只说明源站有这个条目；下架/线路被清空的条目点进去是空的。
+        // 因此入池的候选先做一次静默探测（[probeContentAvailability]），
+        // 只有确认有可播剧集的才进面板；探测中的先不显示，避免点进去落空。
+        // 筛选规则抽在 [SourceChipFilter] 里，便于单测。
+        //
+        // ⚠️ 这里**不排除当前源**：排除会让面板在切换瞬间少一条、详情返回后再补回来，
+        // 高度先缩后涨（用户看到「刚点的那条先消失又出现」）。当前源靠高亮区分即可。
+        val visible = SourceChipFilter.visibleChips(
+            candidates = candidates.map {
+                SourceChipFilter.Candidate(
+                    key = it.sourceKey.orEmpty(),
+                    id = it.id.orEmpty(),
+                )
+            },
+            probeOf = { ck -> probeStates[ck]?.toFilterProbe() },
+            displayNameOf = { key -> ApiConfig.get().getSource(key)?.name ?: key },
+        )
+        _sourceChips.value = visible.map { (key, name) -> SourceChip(key, name) }
+    }
+
+    private fun ProbeState.toFilterProbe(): SourceChipFilter.Probe = when (this) {
+        ProbeState.Probing -> SourceChipFilter.Probe.Probing
+        ProbeState.HasContent -> SourceChipFilter.Probe.HasContent
+        ProbeState.NoContent -> SourceChipFilter.Probe.NoContent
+    }
+
+    /**
+     * 静默探测某个候选源是否真有片源。
+     *
+     * 走独立的 `detailProbeToken` 通道请求详情：**不能**复用 `detailRequestToken`，
+     * 否则探测响应会被 `DetailResponseGuard.isCurrent` 当成当前详情的应答，
+     * 把候选源的剧集列表渲染到页面上。
+     *
+     * 结论写入 [probeStates] 并触发面板刷新；失败/空响应一律视为「没有片源」。
+     */
+    private fun probeContentAvailability(video: Movie.Video) {
+        val key = video.sourceKey.orEmpty()
+        val id = video.id.orEmpty()
+        if (key.isEmpty() || id.isEmpty()) return
+        val ck = candidateKey(key, id)
+        if (probeStates.putIfAbsent(ck, ProbeState.Probing) != null) return
+        // 候选可能有十几个，全部同时探测会把站点打满、也会拖慢正在看的主详情。
+        // 用小并发 + 可取消的 scope 排队。
+        probeScope.launch {
+            probeLimiter.withPermit {
+                val token = nextDetailProbeToken()
+                var settled = false
+                // 结论只落一次：正常回调用它，超时兜底也用它。
+                fun settle(hasContent: Boolean) {
+                    if (settled) return
+                    settled = true
+                    probeCallbacks.remove(token)
+                    probeStates[ck] = if (hasContent) ProbeState.HasContent else ProbeState.NoContent
+                    AppLog.i("echo-detail-probe key=$key id=$id hasContent=$hasContent")
+                    publishSourceChips()
+                }
+                // ⚠️ 必须先注册回调、再发请求：`getDetail` 在 Dispatchers.Main.immediate 上
+                // launch，当前已在主线程时会同步跑完并投递结果 —— 那时若还没注册回调，
+                // 结果就被丢掉了。
+                probeCallbacks[token] = { info -> settle(info?.seriesMap?.isNotEmpty() == true) }
+                AppLog.i("echo-detail-probe-send token=$token key=$key id=$id")
+                // `fallback = false`：允许命中详情响应缓存 —— 之前进过的源
+                // 通常已有缓存，能立刻得出「有没有片源」，不必再打一次站点。
+                // ⚠️ 走 `probeCaller`（独立实例）：与主详情共用 `detailResult` 时，
+                // replay=1 的通道会让两个请求的响应互相顶掉。
+                probeCaller.getDetail(key, id, false, token)
+                // 兜底超时：源站慢或响应丢失时按「没有片源」处理，不把面板卡住。
+                // 用轮询式短等待而不是 `delay(超时)`：回调先到时能立刻让出 permit，
+                // 串行队列里后面的候选不必陪着等满 8 秒。
+                var waited = 0L
+                while (!settled && waited < PROBE_TIMEOUT_MS) {
+                    delay(PROBE_POLL_MS)
+                    waited += PROBE_POLL_MS
+                }
+                settle(false)
             }
-            .distinctBy { it.key }
+        }
+    }
+
+    private fun nextDetailProbeToken(): Int {
+        val token = detailProbeToken
+        detailProbeToken -= 1
+        return token
     }
 
     fun candidateForKey(key: String): Movie.Video? =
@@ -1849,11 +2194,56 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         captureFallbackEpisode()
         detailRetryTarget = null
         usedSourceKeys.add(video.sourceKey.orEmpty())
+        // 换源前把**当前看的这部片**在这个源上的条目记进候选池。
+        //
+        // 否则用户从源1 切到源2 之后，源1 在 `fallbackCandidates` 里从来没有过条目
+        //（候选池只由「搜索到同名片」填充，而搜索会跳过当前源和已用源），
+        // 面板就再也列不出源1 —— 想切回去也没入口。
+        rememberCurrentAsCandidate()
         vodName = video.name ?: vodName
         vodPicture = video.pic ?: vodPicture
-        resetEngineState(keepChips = true)
-        loadDetail(video.id.orEmpty(), video.sourceKey.orEmpty())
+        // ⚠️ 用 `suppressChipPublish` 挡住 `resetEngineState` 内部那次发布。
+        //
+        // 那次发布发生在 `sourceKey` 还没切换时：旧源会被当成「当前源」从 chips 里剔除。
+        // 紧接着下面再发一次（此时已切到新源），于是 `sourceChips` 在一次点击里**变两次**，
+        // 面板选项列表随之重排两次 —— 真机上就是「点一下，菜单先缩一下再弹回来」的跳变。
+        // 这里只让它变一次（切换完成后的那次）。
+        suppressChipPublish = true
+        try {
+            resetEngineState(keepChips = true)
+            loadDetail(video.id.orEmpty(), video.sourceKey.orEmpty())
+        } finally {
+            suppressChipPublish = false
+        }
+        publishSourceChips()
     }
+
+    /**
+     * 把当前正在看的这部片（当前源 + 当前 id）记进候选池，供「换源」面板列回去。
+     *
+     * 两个调用点：
+     * - 详情加载成功时（[rememberCurrentSourceAsCandidate] 走这里）—— 让面板从一开始
+     *   就包含当前源，条目数在后续切换前后保持恒定；
+     * - 换源前（[rememberCurrentAsCandidate]）—— 此时当前源即将变成「用过的源」，
+     *   必须留在池子里才能切回。
+     */
+    private fun rememberCurrentSourceAsCandidate(info: VodInfo? = null) {
+        val key = sourceKey
+        val id = vodId
+        if (key.isEmpty() || id.isEmpty()) return
+        // 当前正在看的这部片必然有片源（页面已经渲染出来了），无需探测。
+        probeStates[candidateKey(key, id)] = ProbeState.HasContent
+        if (!candidateKeys.add(candidateKey(key, id))) return
+        val video = Movie.Video()
+        video.id = id
+        video.sourceKey = key
+        video.name = info?.name ?: vodInfo?.name ?: vodName
+        video.pic = info?.pic ?: vodInfo?.pic ?: vodPicture
+        synchronized(fallbackCandidates) { fallbackCandidates.add(video) }
+    }
+
+    /** 换源前调用：把即将被切走的当前源记进候选池。 */
+    private fun rememberCurrentAsCandidate() = rememberCurrentSourceAsCandidate()
 
     private fun stopPlaybackForSwitch() {
         val info = vodInfo ?: return
@@ -1988,26 +2378,33 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     }
 
     private fun loadNextFallbackCandidate() {
-        while (true) {
-            val video = synchronized(fallbackCandidates) {
-                val index = fallbackCandidates.indexOfFirst { isAutoSwitchable(it.sourceKey.orEmpty()) }
-                if (index < 0) null else fallbackCandidates.removeAt(index)
-            } ?: break
-            val cKey = candidateKey(video)
-            if (usedSourceKeys.contains(video.sourceKey) || !triedKeys.add(cKey)) continue
-            fallbackLoadingCandidate = true
-            fallbackActive = true
-            fallbackAutoSwitch = true
-            usedSourceKeys.add(video.sourceKey.orEmpty())
-            vodName = video.name ?: vodName
-            vodPicture = video.pic ?: vodPicture
+        // ⚠️ 只**挑**候选，不从 `fallbackCandidates` 里删除。
+        //
+        // 原先这里 `removeAt(index)`，被自动兜底试过的源就从列表里消失了 ——
+        // 而「换源」面板正是渲染这份列表，于是自动切过几次后，面板条目越来越少，
+        // 与「搜索页能搜到几个源」彻底对不上。
+        // 去重交给 `usedSourceKeys` / `triedKeys`，它们本来就是干这个的。
+        val video = synchronized(fallbackCandidates) {
+            fallbackCandidates.firstOrNull {
+                isAutoSwitchable(it.sourceKey.orEmpty()) &&
+                    !usedSourceKeys.contains(it.sourceKey) &&
+                    !triedKeys.contains(candidateKey(it))
+            }
+        }
+        if (video == null || !triedKeys.add(candidateKey(video))) {
             publishSourceChips()
-            scheduleDetailTimeout()
-            loadDetailInternal(video.id.orEmpty(), video.sourceKey.orEmpty(), detailRequestToken)
+            if (!_sourcesSearching.value) finishFallbackWithoutResult()
             return
         }
+        usedSourceKeys.add(video.sourceKey.orEmpty())
+        vodName = video.name ?: vodName
+        vodPicture = video.pic ?: vodPicture
+        fallbackLoadingCandidate = true
+        fallbackActive = true
+        fallbackAutoSwitch = true
         publishSourceChips()
-        if (!_sourcesSearching.value) finishFallbackWithoutResult()
+        scheduleDetailTimeout()
+        loadDetailInternal(video.id.orEmpty(), video.sourceKey.orEmpty(), detailRequestToken)
     }
 
     private fun isAutoSwitchable(key: String): Boolean {
@@ -2165,7 +2562,14 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     fun destroyEngine() {
         cancelDetailTimeout()
         sourceViewModel.cancelDetail()
-        searchCaller.cancelSearch()
+        // 与 `startSourceSearch` 一致：搜索走 `sourceViewModel`，取消也要落到同一个实例上，
+        // 否则会留下一个没人取消、也没人接收的搜索链。
+        sourceViewModel.cancelSearch()
+        // 候选源探测一并取消：页面都要销毁了，没必要再为面板项跑请求。
+        probeScope.cancel()
+        probeCaller.cancelDetail()
+        probeStates.clear()
+        probeCallbacks.clear()
         Thunder.cancelPendingParse()
     }
 
@@ -2255,9 +2659,13 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     }
 
     /** 按当前开关把这个集名换成展示用名字；关闭时原样返回。 */
-    fun displayEpisodeName(name: String?): String? {
+    fun displayEpisodeName(
+        name: String?,
+        episodeNames: List<String?>? = null,
+        index: Int = -1,
+    ): String? {
         if (!_cleanEpisodeName.value) return name
-        return EpisodeNameCleaner.clean(name)
+        return EpisodeNameCleaner.clean(name, episodeNames, index)
     }
 
     fun toggleCollect() {
@@ -2571,6 +2979,17 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         private const val BOOTSTRAP_RETRY_TIMEOUT_MS = 20_000L
         private const val SOURCE_SEARCH_TIMEOUT_MS = 30_000L
         private const val SOURCE_SEARCH_CONCURRENCY = 6
+
+        /**
+         * 候选源「有没有片源」的探测超时。
+         *
+         * 比搜索超时短得多：它只是决定面板里**要不要多列一项**，
+         * 慢的源直接当作「暂时不确定」不显示即可，不该拖住面板。
+         */
+        private const val PROBE_TIMEOUT_MS = 8_000L
+
+        /** 探测等待的轮询粒度：决定「回调先到」时多久能让出串行队列。 */
+        private const val PROBE_POLL_MS = 120L
 
         private const val SOURCE_EMPTY_MSG = "数据列表" // i18n: keep(源错误消息判据值,只比较不展示)
 

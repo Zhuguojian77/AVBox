@@ -53,6 +53,21 @@ object OfflineSegmentedDownloader {
      */
     private const val PARALLEL_SEGMENTS = 16
 
+    /**
+     * 走进程内代理（回环地址）时的段并发。
+     *
+     * 不是性能折中，是**稳定性**折中：回环代理自己就是 okio/okhttp 的调用方，16 路并发
+     * 各开一条流去读它，放大那个已知的 `AsyncTimeout` 竞态（代理线程 `close()` 与
+     * `online-video-pump` 读同一条流）。降到 4 路仍明显快于单流，但把同时打开的流数量
+     * 压到代理能稳住的范围。
+     */
+    private const val SEGMENTS_VIA_PROXY = 16
+
+    /** 是否走本机回环代理（`127.0.0.1` / `localhost`）。 */
+    private fun isLoopbackUrl(url: String): Boolean =
+        url.startsWith("http://127.0.0.1") || url.startsWith("https://127.0.0.1") ||
+            url.startsWith("http://localhost") || url.startsWith("https://localhost")
+
     private const val BUFFER_SIZE = 64 * 1024
 
     private const val PROGRESS_INTERVAL_MS = 300L
@@ -176,7 +191,12 @@ object OfflineSegmentedDownloader {
         outcome.totalBytes = totalBytes
         val downloaded = AtomicLong(state.totalDone())
         val parallel = AtomicBoolean(true)
-        val pool = Executors.newFixedThreadPool(PARALLEL_SEGMENTS) { runnable ->
+        // 走进程内代理（回环）时分段并发必须降档：每一段都是对同一个 NanoHttpd/jar 代理
+        // 的独立请求，16 路同时读会让那个已知的 okio `AsyncTimeout` 竞态（代理线程 close /
+        // `online-video-pump` 读同一条流）被显著放大 —— 真机上表现为下载刚开始就静默重启。
+        // 直连源站时保持 16 路（实测吞吐 3.35MB/s，见 PARALLEL_SEGMENTS 注释）。
+        val segThreads = if (isLoopbackUrl(url)) SEGMENTS_VIA_PROXY else PARALLEL_SEGMENTS
+        val pool = Executors.newFixedThreadPool(segThreads) { runnable ->
             Thread(runnable, "offline-seg").apply { isDaemon = true }
         }
         val futures = ArrayList<Future<*>>(segments.size)

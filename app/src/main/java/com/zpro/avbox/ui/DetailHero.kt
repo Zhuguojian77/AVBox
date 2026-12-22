@@ -2,7 +2,6 @@ package com.zpro.avbox.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
@@ -90,9 +89,11 @@ import com.zpro.avbox.R
 import com.zpro.avbox.ui.player.PLAYER_PRESS_SCALE
 import com.zpro.avbox.ui.components.AVBoxOptionMenu
 import com.zpro.avbox.ui.components.HeroImageSizes
+import com.zpro.avbox.ui.components.HeroRating
 import com.zpro.avbox.ui.components.ImagePalette
 import com.zpro.avbox.ui.components.LocalTopBarGlassBackdrop
 import com.zpro.avbox.ui.components.PosterSize
+import com.zpro.avbox.ui.components.RatingSource
 import com.zpro.avbox.ui.components.TopBarActionBox
 import com.zpro.avbox.ui.components.VodPoster
 import com.zpro.avbox.ui.components.glassTopBarSurface
@@ -100,6 +101,7 @@ import com.zpro.avbox.ui.components.isRatingNote
 import com.zpro.avbox.ui.components.pressScale
 import com.zpro.avbox.ui.components.rememberHeroImageSizes
 import com.zpro.avbox.ui.components.heroPosterSize
+import com.zpro.avbox.ui.components.resolveHeroRating
 import com.zpro.avbox.ui.components.tmdbUrlOf
 import com.zpro.avbox.ui.page.TmdbPosterStyle
 import com.zpro.avbox.ui.theme.AppThemeState
@@ -225,6 +227,18 @@ private val HeroRatingIconSize = 14.dp
 
 private val HeroRatingStarColor = Color(0xFFFFC107)
 
+/** TMDB 品牌蓝（取自官方 logo 底色）。 */
+private val HeroRatingTmdbColor = Color(0xFF01B4E4)
+
+/** 豆瓣绿（取自豆瓣 logo 底色）。 */
+private val HeroRatingDoubanColor = Color(0xFF2E963B)
+
+/** 来源徽标里的单字字号。14dp 的方框能放下一个汉字。 */
+private val HeroRatingBadgeTextSize = 9.sp
+
+/** 来源徽标的圆角：约边长 1/4，视觉上接近系统图标的 squircle。 */
+private val HeroRatingBadgeCorner = 3.5.dp
+
 private val HeroDescriptionSpacing = 14.dp
 
 private val HeroGenresSpacing = 6.dp
@@ -267,6 +281,8 @@ internal fun DetailHero(
     area: String?,
     type: String?,
     note: String?,
+    /** 站点自带的豆瓣评分原文（`vod_douban_score`）。 */
+    doubanScore: String? = null,
     description: String?,
     collected: Boolean,
     followed: Boolean,
@@ -285,9 +301,23 @@ internal fun DetailHero(
     val scope = rememberCoroutineScope()
     val circleColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = HeroCircleAlpha)
     val detail = rememberTmdbDetail(vm, title, altTitle, year)
-    val ratingText = detail?.rating
-        ?.takeIf { it > 0.0 }
-        ?.let { String.format(Locale.US, "%.1f", it) }
+    // 评分按 TMDB → 豆瓣 → 站点自带的优先级取，并带上来源用于画来源图标。
+    val heroRating = resolveHeroRating(
+        tmdbRating = detail?.rating,
+        doubanScore = doubanScore,
+        siteNote = note,
+    )
+    // 评分三档的输入与最终选中档都落一条日志：详情页「不显示评分」时，
+    // 靠它能一眼分辨是「三档都空」还是「有分但没画出来」。
+    LaunchedEffect(heroRating, detail?.rating, doubanScore, note) {
+        AppLog.i(
+            "echo-detail-rating: tmdb=" + detail?.rating +
+                " douban=" + doubanScore +
+                " note=" + note +
+                " -> " + (heroRating?.text ?: "none") +
+                "/" + (heroRating?.source?.name ?: "-"),
+        )
+    }
     val types = type.orEmpty()
         .split(TypeSeparators)
         .map { it.trim() }
@@ -344,7 +374,7 @@ internal fun DetailHero(
                     color = captionColor,
                 )
                 DetailHeroInfoBlock(
-                    ratingText = ratingText,
+                    heroRating = heroRating,
                     metaTail = metaTail,
                     genresText = genresText,
                     descriptionText = descriptionText,
@@ -433,7 +463,7 @@ internal fun DetailHero(
             }
         }
         DetailHeroInfoBlock(
-            ratingText = ratingText,
+            heroRating = heroRating,
             metaTail = metaTail,
             genresText = genresText,
             descriptionText = descriptionText,
@@ -562,7 +592,7 @@ private fun SourceSwitchAction(
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun DetailHeroInfoBlock(
-    ratingText: String?,
+    heroRating: HeroRating?,
     metaTail: String,
     genresText: String,
     descriptionText: String?,
@@ -587,8 +617,8 @@ private fun DetailHeroInfoBlock(
             .clipToBounds(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (ratingText != null || metaTail.isNotEmpty()) {
-            DetailHeroRatingLine(rating = ratingText, tail = metaTail, color = captionColor)
+        if (heroRating != null || metaTail.isNotEmpty()) {
+            DetailHeroRatingLine(rating = heroRating, tail = metaTail, color = captionColor)
         }
         // 顺序：属性行 → 分类（单独一行文字）→ 播放胶囊 → 图标按钮组 → 简介
         if (genresText.isNotEmpty()) {
@@ -774,12 +804,18 @@ private fun DetailHeroTitle(vm: DetailViewModel, title: String, altTitle: String
             modifier = Modifier
                 .fillMaxWidth(widthFraction)
                 .height(HeroLogoHeight),
-            contentAlignment = Alignment.Center,
         ) {
             AsyncImage(
                 model = TmdbImages.logoUrl(logo),
                 contentDescription = title,
+                // `ContentScale.Fit` 的第二个参数就是图片在**容器内**的对齐方式。
+                // 容器尺寸由上面的 fillMaxWidth(widthFraction) + height(HeroLogoHeight)
+                // 固定，图片怎么缩放都不影响容器；贴底由这里决定，与图片实际高度无关。
+                //
+                // 贴底而不是居中：TMDb 各片 logo 的宽高比差别很大，居中时每部片
+                // 渲染出来的底边高低不一，紧贴其下的评分行/信息层基线会跟着抖。
                 contentScale = ContentScale.Fit,
+                alignment = Alignment.BottomCenter,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -801,21 +837,16 @@ private fun DetailHeroTitleText(title: String, color: Color) {
 }
 
 @Composable
-private fun DetailHeroRatingLine(rating: String?, tail: String, color: Color) {
+private fun DetailHeroRatingLine(rating: HeroRating?, tail: String, color: Color) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (rating != null) {
-            Icon(
-                painter = painterResource(R.drawable.ic_tab_collect_filled),
-                contentDescription = null,
-                tint = HeroRatingStarColor,
-                modifier = Modifier.size(HeroRatingIconSize),
-            )
+            RatingSourceBadge(source = rating.source)
             Text(
-                text = rating,
+                text = rating.text,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Medium,
                 color = color,
@@ -834,6 +865,41 @@ private fun DetailHeroRatingLine(rating: String?, tail: String, color: Color) {
                 modifier = Modifier.weight(1f, fill = false),
             )
         }
+    }
+}
+
+/**
+ * 评分来源徽标：一个圆角正方形 + 单字。
+ *
+ * - TMDB → 品牌蓝底 +「T」
+ * - 豆瓣 → 豆瓣绿底 +「豆」
+ * - 站点自带 → 琥珀黄底 +「评」
+ *
+ * 尺寸固定为 [HeroRatingIconSize] 的方框，三种来源切换时行高不跳。
+ */
+@Composable
+private fun RatingSourceBadge(source: RatingSource) {
+    val (background, label) = when (source) {
+        RatingSource.Tmdb -> HeroRatingTmdbColor to "T"
+        RatingSource.Douban -> HeroRatingDoubanColor to "豆"
+        RatingSource.Site -> HeroRatingStarColor to "评"
+    }
+    Box(
+        modifier = Modifier
+            .size(HeroRatingIconSize)
+            .clip(RoundedCornerShape(HeroRatingBadgeCorner))
+            .background(background),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = HeroRatingBadgeTextSize,
+            fontWeight = FontWeight.Bold,
+            // 方框只有 14dp，行高压到 1 才不会把字挤出框
+            lineHeight = HeroRatingBadgeTextSize,
+            maxLines = 1,
+        )
     }
 }
 
@@ -923,8 +989,18 @@ internal fun DetailHeroPoster(
         )
     }
     if (urls.isEmpty()) {
-        val fixedPath = if (tmdbActive) posterPathState?.takeIf { it.key == heroKey }?.path else ""
-        val resolving = (source != HeroImageSource.NONE && images == null) || fixedPath == null
+        // `posterPathState` 是针对「当前 heroKey」解析出来的海报路径状态。
+        // 为 null = 这一轮还没开始解析；非 null 且 path 为 "" = 解析完成但 TMDb 没给图。
+        // 只有前者才算「还在解析」，后者必须立刻回落站点图，否则每次重进详情页
+        // 都会先吃一个海报区 loading（这正是「重复打开仍看到海报 loading」的成因）。
+        val state = posterPathState
+        val pathReady = state != null && state.key == heroKey
+        val fixedPath = if (tmdbActive) state?.takeIf { pathReady }?.path else ""
+        val resolving = if (!tmdbActive) {
+            false
+        } else {
+            !pathReady || (source != HeroImageSource.NONE && images == null)
+        }
         var waitExpired by remember(title, year, epoch) { mutableStateOf(false) }
         LaunchedEffect(title, year, epoch, resolving) {
             waitExpired = false

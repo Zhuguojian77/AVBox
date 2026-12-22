@@ -889,14 +889,20 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
      * 起播时（以及净化开关切换后）都要重新装一次，钩子内部始终读**当前**开关状态。
      */
     fun installTitleTransform() {
-        scheduler.setTitleTransform { seriesName -> episodeTitle(seriesName) }
+        scheduler.setTitleTransform { seriesName, episodeNames, index ->
+            episodeTitle(seriesName, episodeNames, index)
+        }
     }
 
     /** 按净化开关处理集名；关闭或无剧集名时返回原值。 */
-    private fun episodeTitle(seriesName: String?): String? {
+    private fun episodeTitle(
+        seriesName: String?,
+        episodeNames: List<String?>?,
+        index: Int,
+    ): String? {
         if (seriesName.isNullOrEmpty()) return seriesName
         if (!OfflineNotice.cleanEpisodeName()) return seriesName
-        return EpisodeNameCleaner.clean(seriesName)
+        return EpisodeNameCleaner.clean(seriesName, episodeNames, index)
     }
 
     /** 净化开关变化后立即重刷标题（详情页/播放页共用）。 */

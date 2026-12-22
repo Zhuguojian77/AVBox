@@ -105,7 +105,13 @@ object HistoryWriter {
         if (!KV.get(KVKeys.EPISODE_NAME_CLEAN, KVKeys.EPISODE_NAME_CLEAN_DEFAULT)) {
             return info.copy(playNote = note, playNoteRaw = raw)
         }
-        val cleaned = EpisodeNameCleaner.clean(note)
+        val cleaned = run {
+            val line = info.seriesMap?.get(info.playFlag)
+            val names = line?.map { it.name }
+            // 正常按当前集下标取上下文；下标与集名错位时按原始集名找回位置。
+            val index = line?.indexOfFirst { it.name == raw }?.takeIf { it >= 0 } ?: info.playIndex
+            EpisodeNameCleaner.clean(note, names, index)
+        }
         return info.copy(playNote = cleaned, playNoteRaw = raw)
     }
 }

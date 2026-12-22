@@ -75,6 +75,16 @@ class Movie : Serializable {
         @XStreamAlias("note")
         var note: String? = null
 
+        /**
+         * 站点接口自带的豆瓣评分（`vod_douban_score`）。
+         *
+         * 与 [note] 分开存：`note` 是展示备注（大多写「HD」「完结」），不是分数。
+         * 详情页评分按 TMDB → 豆瓣 → 自带的优先级取第一档有值的。
+         */
+        @JvmField
+        @XStreamAlias("douban_score")
+        var doubanScore: String? = null
+
         @JvmField
         @XStreamAlias("actor")
         var actor: String? = null

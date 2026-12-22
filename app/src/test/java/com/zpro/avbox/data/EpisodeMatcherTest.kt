@@ -63,6 +63,34 @@ class EpisodeMatcherTest {
     }
 
     @Test
+    fun episodeNumber_ignoresFpsHdrAndDuplicateMarker() {
+        // 真机问题：`60fps` 的 60 曾被当成第 60 集，剧照角标显示 60。
+        assertEquals(
+            -1,
+            EpisodeMatcher.extractEpisodeNumber(
+                "[16.9GB]Dear.You.2026.2160p.HQ.WEB-DL.60fps.H.265.DDP2.0(1).mp4【G 给-阿嬷-的-情书】",
+            ),
+        )
+        assertEquals(-1, EpisodeMatcher.extractEpisodeNumber("某片 4K HDR10 60FPS 5.1声道 DDP2.0(1).mp4"))
+        assertEquals(-1, EpisodeMatcher.extractEpisodeNumber("某片 2160p.HQ.WEB-DL.60fps.x265"))
+        // 带 `第N集` 时仍要解析出真正的集号，不能被上面的标签带偏。
+        assertEquals(
+            5,
+            EpisodeMatcher.extractEpisodeNumber("[16.9GB]某片.2026.2160p.60fps.H.265.DDP2.0(1).mp4 第05集"),
+        )
+        assertEquals(12, EpisodeMatcher.extractEpisodeNumber("某片 4K HDR 60FPS 第12集"))
+    }
+
+    @Test
+    fun episodeNumber_cleanerContextStillResolves() {
+        // 净化名必须能被解析回集号（历史续播依赖它）。
+        assertEquals(2, EpisodeMatcher.extractEpisodeNumber(EpisodeNameCleaner.clean("斗破苍穹第4季 第02集")))
+        assertEquals(4, EpisodeMatcher.extractEpisodeNumber(EpisodeNameCleaner.clean("某剧 第4季 第4集")))
+        // 没有集号的净化结果（纯标签）解析为 -1，角标走位置兜底。
+        assertEquals(-1, EpisodeMatcher.extractEpisodeNumber(EpisodeNameCleaner.clean("[1GB]4K_HDR_60内封双语.mkv")))
+    }
+
+    @Test
     fun matchScore_exactNameWins() {
         assertEquals(100, EpisodeMatcher.episodeMatchScore("第3集", 3, "第3集"))
         assertEquals(100, EpisodeMatcher.episodeMatchScore("Final", -1, "final"))

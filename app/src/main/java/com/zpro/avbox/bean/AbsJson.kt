@@ -219,6 +219,7 @@ class AbsJson : Serializable {
             }
             video.state = vod_state
             video.note = vod_remarks
+            video.doubanScore = vod_douban_score
             video.actor = vod_actor
             video.director = vod_director
             val urlBean = Movie.Video.UrlBean()
@@ -228,12 +229,19 @@ class AbsJson : Serializable {
                 val playFlags = playFrom.split(Regex("\\$\\$\\$"))
                 val playUrls = playUrl.split(Regex("\\$\\$\\$"))
                 val infoList = ArrayList<Movie.Video.UrlBean.UrlInfo>()
-                val count = Math.min(playFlags.size, playUrls.size)
+                // ⚠️ 用 `max` 而不是 `min`：站点常见「线路数 > 地址数」（多线路共用同一批播放地址，
+                // 只给第一段 url，其余留空）。取 min 会把后面的线路**整条丢掉**，
+                // 详情页「换线路」面板就只剩当前一条 —— 真机表现：`vod_play_from` 有 8 条，
+                // 面板里只显示 1 条。留空的线路在下面过滤掉即可，能用的线路必须全部保留。
+                val count = Math.max(playFlags.size, playUrls.size)
                 for (i in 0 until count) {
-                    if (playFlags[i].trim { it <= ' ' }.isEmpty() || playUrls[i].trim { it <= ' ' }.isEmpty()) continue
+                    val flag = playFlags.getOrNull(i)?.trim { it <= ' ' }
+                    if (flag.isNullOrEmpty()) continue
+                    val urls = playUrls.getOrNull(i)?.trim { it <= ' ' }
+                    if (urls.isNullOrEmpty()) continue
                     val urlInfo = Movie.Video.UrlBean.UrlInfo()
-                    urlInfo.flag = playFlags[i].trim { it <= ' ' }
-                    urlInfo.urls = playUrls[i]
+                    urlInfo.flag = flag
+                    urlInfo.urls = urls
                     infoList.add(urlInfo)
                 }
                 urlBean.infoList = infoList

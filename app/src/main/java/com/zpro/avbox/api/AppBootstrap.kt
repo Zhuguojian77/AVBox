@@ -104,10 +104,17 @@ object AppBootstrap {
 
     fun switchVodSubscription(url: String): Boolean {
         val followLive = ApiConfig.isLiveFollowVod()
-        if (ConfigRepository.switchVodSource(url)) {
+        // 先落 KV（写入 API_URL + 历史），这一步不能省。
+        val sameUrl = ConfigRepository.switchVodSource(url)
+        if (sameUrl) {
+            // `switchVodSource` 返回 true 只表示「新 URL 与当前一致」，**不代表配置已就绪**：
+            // 上一轮 init 可能已失败、或还在跑。旧写法在这里直接 return，调用方
+            // （HomeViewModel.switchSubscribe）就会等一个永远不会到来的 Boot.Ready，
+            // 卡超时后静默退化。
             ApiConfig.get().invalidateLiveConfig()
-            return followLive
         }
+        // 两种情况都重跑 init：URL 没变时只是多一次缓存命中，代价可忽略；
+        // 顺带推进 generation，把上一轮还在飞的请求标记成 stale。
         onApiUrlChanged()
         return followLive
     }
@@ -127,9 +134,17 @@ object AppBootstrap {
                             dataInitOk = true
                             jarInitOk = true
                         } else {
-                            if (bootGeneration.isLatest(generation)) {
-                                _state.value = Boot.Error(err)
+                            // `stale` = 这次拉取所属的 API_URL 已被换掉（切换订阅 / 切换源 /
+                            // 订阅集合跳转都会改写 KV 里的 API_URL）。它不是「配置坏了」，
+                            // 而是「这次请求作废」—— 真正的新一轮 init 已经/即将由
+                            // onApiUrlChanged 发起。旧写法会把它当 Boot.Error 抛给 UI，
+                            // 用户在那零点几秒的窗口里切源就会看到一个「配置加载失败」对话框，
+                            // 点重试才恢复，看起来像随机的初始化失败。
+                            if (isInitErrorDropped(err, bootGeneration.isLatest(generation))) {
+                                AppLog.debugI("echo-boot: drop stale init err=$err")
+                                return@withLock
                             }
+                            _state.value = Boot.Error(err)
                             return@withLock
                         }
                     } else {
@@ -157,6 +172,24 @@ object AppBootstrap {
     }
 
     private const val CONFIG_CACHE_TTL_MS = 12 * 60 * 60 * 1000L
+
+    /** `ConfigLoader` 在发现 API_URL 已被换掉时回的错误码（表示「这次请求作废」而非失败）。 */
+    private const val STALE_ERROR = "stale"
+
+    /**
+     * 这次 init 的错误是否应当**丢掉**（不展示给用户），而不是当成真正的失败。
+     *
+     * 两种丢法：
+     * 1. 错误本身就是 `stale` —— 请求所属的 API_URL 已被换掉，不是配置坏了；
+     * 2. 本轮已不是最新 generation —— 期间又发起了新一轮 init（切源 / 切订阅）。
+     *
+     * 真失败（拉取超时、HTTP 错误、解析失败、本地源缺失）照旧抛 [Boot.Error] 让用户重试。
+     */
+    @JvmStatic
+    fun isInitErrorDropped(err: String?, isLatestGeneration: Boolean): Boolean {
+        if (err == STALE_ERROR) return true
+        return !isLatestGeneration
+    }
 
     private const val CONFIG_REFRESH_DELAY_MS = 4_000L
 

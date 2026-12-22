@@ -3,6 +3,7 @@
 package com.zpro.avbox.ui.page
 
 import androidx.activity.compose.BackHandler
+import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -35,7 +36,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,8 +59,6 @@ import com.zpro.avbox.ui.components.LoadStateBox
 import com.zpro.avbox.ui.components.ProvideTmdbPosterLookup
 import com.zpro.avbox.ui.components.WeekdayChip
 import com.zpro.avbox.ui.components.WeekdayRes
-import com.zpro.avbox.util.SubscribeList
-import kotlinx.coroutines.launch
 
 @Composable
 fun FollowingPage(
@@ -81,7 +79,6 @@ fun FollowingPage(
     val today by vm.today.collectAsStateWithLifecycle()
 
     val listState = rememberLazyGridState()
-    val scope = rememberCoroutineScope()
     var deleteDialog by remember { mutableStateOf(false) }
 
     val follows = remember(items) { items.map { it.follow } }
@@ -236,25 +233,18 @@ fun FollowingPage(
                                         vm.toggleSelected(follow.id)
                                     } else {
                                         val cid = follow.cid.orEmpty()
-                                        when {
-                                            cid.isEmpty() || cid == AppGraph.followRepository.currentCid() ->
-                                                context.jumpToDetail(
-                                                    follow.vodId, follow.sourceKey, follow.name, follow.pic,
-                                                )
-
-                                            SubscribeList.vodUrls().contains(cid) ->
-                                                scope.launch {
-                                                    reopenViaSubscription(
-                                                        context = context,
-                                                        cid = cid,
-                                                        sourceKey = follow.sourceKey,
-                                                        vodId = follow.vodId,
-                                                        name = follow.name,
-                                                        pic = follow.pic,
-                                                    )
-                                                }
-
-                                            else -> context.jumpToSearch(follow.name.orEmpty())
+                                        // 与收藏页同口径：源一致才进详情，不一致只进搜索，**不自动切源**
+                                        if (cid.isEmpty() || cid == AppGraph.followRepository.currentCid()) {
+                                            context.jumpToDetail(
+                                                follow.vodId, follow.sourceKey, follow.name, follow.pic,
+                                            )
+                                        } else {
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(R.string.collect_source_mismatch_search),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                            context.jumpToSearch(follow.name.orEmpty())
                                         }
                                     }
                                 },

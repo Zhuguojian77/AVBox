@@ -1203,11 +1203,12 @@ class PlaybackController {
      *
      * `player` 包不允许依赖 `data`（净化规则在 data 层），所以由宿主注入：
      * `PlayContainer` 在容器初始化/净化开关切换时设置它，把「站点集名」换成展示名。
+     * 回调带同一线路的集名列表与当前下标：裸 `720` 这类歧义数字要结合上下集判断。
      * null = 原样显示。
      */
-    private var titleTransform: ((String?) -> String?)? = null
+    private var titleTransform: ((String?, List<String?>?, Int) -> String?)? = null
 
-    fun setTitleTransform(transform: ((String?) -> String?)?) {
+    fun setTitleTransform(transform: ((String?, List<String?>?, Int) -> String?)?) {
         titleTransform = transform
     }
 
@@ -1215,7 +1216,14 @@ class PlaybackController {
         if (view == null) return
         val currentVod = vod() ?: return
         val vs = currentSeries(currentVod.playFlag, currentVod.playIndex) ?: return
-        val displayName = titleTransform?.invoke(vs.name) ?: vs.name
+        val seriesList = currentVod.seriesMap?.get(currentVod.playFlag)
+        val episodeNames = seriesList?.map { it.name }
+        val safeIndex = if (seriesList.isNullOrEmpty()) {
+            currentVod.playIndex
+        } else {
+            Math.max(0, Math.min(currentVod.playIndex, seriesList.size - 1))
+        }
+        val displayName = titleTransform?.invoke(vs.name, episodeNames, safeIndex) ?: vs.name
         view?.setTitle(currentVod.name + " " + displayName)
     }
 

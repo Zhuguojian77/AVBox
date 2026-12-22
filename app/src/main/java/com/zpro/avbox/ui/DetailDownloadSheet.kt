@@ -110,6 +110,8 @@ internal fun DetailDownloadSheet(vm: DetailViewModel) {
     val displayIndices = remember(episodes, info.reverseSort, cleanEpoch) {
         if (info.reverseSort) episodes.indices.reversed().toList() else episodes.indices.toList()
     }
+    // 净化歧义数字（裸 720/480/576）要结合同一线路的上下集名判断。
+    val episodeNames = remember(episodes) { episodes.map { it.name } }
     val groupCount = when {
         episodes.size > 400 -> 120
         episodes.size > 100 -> 60
@@ -268,7 +270,7 @@ internal fun DetailDownloadSheet(vm: DetailViewModel) {
                             label = {
                                 Text(
                                     // 展示名跟随「净化」开关；选中的下标仍是源站集号。
-                                    text = vm.displayEpisodeName(episode.name) ?: (index + 1).toString(),
+                                    text = vm.displayEpisodeName(episode.name, episodeNames, index) ?: (index + 1).toString(),
                                     maxLines = 1,
                                     softWrap = false,
                                     textAlign = TextAlign.Center,

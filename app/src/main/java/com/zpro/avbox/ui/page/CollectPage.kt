@@ -5,6 +5,7 @@
 
 package com.zpro.avbox.ui.page
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -35,7 +36,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,8 +55,6 @@ import com.zpro.avbox.ui.components.LoadState
 import com.zpro.avbox.ui.components.LoadStateBox
 import com.zpro.avbox.ui.components.VodPoster
 import com.zpro.avbox.ui.settings.UiSettingsState
-import com.zpro.avbox.util.SubscribeList
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -73,7 +71,6 @@ internal fun CollectTab(
     navBottom: Dp,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val items by vm.items.collectAsStateWithLifecycle()
     val loading by vm.loading.collectAsStateWithLifecycle()
     val placementAnim by vm.placementAnim.collectAsStateWithLifecycle()
@@ -160,26 +157,21 @@ internal fun CollectTab(
                                         onToggleSelected(item.id)
                                     } else {
                                         val cid = item.cid.orEmpty()
-                                        when {
-                                            cid.isEmpty() || cid == AppGraph.collectRepository.currentCid() ->
-                                                context.jumpToDetail(
-                                                    item.vodId, item.sourceKey, item.name, item.pic, collect = true,
-                                                )
-
-                                            SubscribeList.vodUrls().contains(cid) ->
-                                                scope.launch {
-                                                    reopenViaSubscription(
-                                                        context = context,
-                                                        cid = cid,
-                                                        sourceKey = item.sourceKey,
-                                                        vodId = item.vodId,
-                                                        name = item.name,
-                                                        pic = item.pic,
-                                                        collect = true,
-                                                    )
-                                                }
-
-                                            else -> context.jumpToSearch(item.name.orEmpty())
+                                        // 收藏时的源与当前源一致 ⇒ 直接进详情；不一致 ⇒ 只进搜索，
+                                        // **不自动切源**。切源会重跑整轮 init（换 jar、清空源列表），
+                                        // 用户只是点开一条收藏，不该被换掉当前正在用的源。
+                                        if (cid.isEmpty() || cid == AppGraph.collectRepository.currentCid()) {
+                                            context.jumpToDetail(
+                                                item.vodId, item.sourceKey, item.name, item.pic, collect = true,
+                                            )
+                                        } else {
+                                            // 要提示原因：否则用户会以为「点了没反应就跳到搜索了」是 bug
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(R.string.collect_source_mismatch_search),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                            context.jumpToSearch(item.name.orEmpty())
                                         }
                                     }
                                 },

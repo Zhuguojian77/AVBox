@@ -234,6 +234,7 @@
 
     <string name="detail_switch_site">站點切換至%1$s</string>
     <string name="detail_switching_source">正在切換片源</string>
+    <string name="collect_source_mismatch_search">與目前來源不一致，重新搜尋</string>
     <string name="detail_switch_failed">換源失敗，繼續原片源</string>
     <string name="detail_switch_failed_reason">換源失敗：%1$s，繼續原片源</string>
     <string name="toast_removed_from_collect">已從收藏夾移除</string>

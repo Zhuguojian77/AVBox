@@ -49,6 +49,9 @@ object BootGuard {
     /** okio 内部不变量断言所在的类前缀（见 [isRecoverableVendorFailure]）。 */
     private const val OKIO_FRAME_PREFIX = "okio."
 
+    /** 宿主自身包前缀：栈里带这个前缀的帧说明抛点可能在宿主侧，不回收。 */
+    private const val HOST_FRAME_PREFIX = "com.zpro.avbox."
+
     /** okio `AsyncTimeout.enter()` 在 state 已非 IDLE 时抛的固定文案。 */
     private const val OKIO_UNBALANCED_ENTER_EXIT = "Unbalanced enter/exit"
 
@@ -59,6 +62,9 @@ object BootGuard {
     fun install() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            // 先把异步日志队列刷盘：进程马上要死，队列里没执行完的行会全部丢失，
+            // 那正是「操作后日志直接断掉、看不出死因」的原因（见 AppLog.flushNow）。
+            AppLog.flushNow()
             if (isRecoverableVendorFailure(throwable) && !isMainThread(thread)) {
                 // 不写崩溃标记：这不是「装载坏源」导致的崩溃，写标记会让下次启动误禁源。
                 // 只结束当前线程（那一笔 IO 随之失败，由下载/代理侧按失败处理）。
@@ -104,11 +110,14 @@ object BootGuard {
      *
      * ## 为什么不会误伤宿主 bug
      *
-     * 判据要求**异常自身的栈顶帧就落在 `okio.`**（`okio.AsyncTimeout.enter` /
-     * `setTimeoutAt` / `PriorityQueue.remove` 等）。宿主代码即使误用 okio 是以调用者身份
-     * 出现在栈的中段，栈顶仍是 okio 的抛出点 —— 所以这里额外要求 message 属于上面那三条
-     * 精确文本，而不是「任意 okio 抛的 ISE/IAE」。宿主自己的 `assert(...)` 失败是
-     * `AssertionError` 且栈顶在宿主帧上，不会被命中。
+     * 判据要求异常栈里**有 `okio.` 帧、且没有宿主帧**（`com.zpro.avbox.`）。宿主自己的
+     * `assert(...)` / `require(...)` 失败必然带宿主帧，栈里也没有 okio 帧，不会被命中；
+     * 宿主即使误用 okio，调用者是宿主帧，同样被第 2 条挡掉。另外 message 只认上面那三条
+     * 精确文本，而不是「任意 okio 抛的 ISE/IAE」。
+     *
+     * ⚠️ 不要求「栈顶就落在 okio」：jar 是预编译 dex，R8 已把 okio 内联进 jar 自己的类，
+     * 真机栈顶可能是 `wv.l(r8-map-id-...)` 这类混淆帧。旧判据在这些进程上恒判 false，
+     * 兜底整体失效（2026-12-15/16 三次真闪退）。详见 [isOkioInvariantFailure]。
      *
      * 主线程一律不回收（见 [isMainThread]）：主线程上的断言说明有真实契约破坏，
      * 宁可崩掉留现场。
@@ -131,16 +140,31 @@ object BootGuard {
         return false
     }
 
-    /** 单个异常是否是 okio 内部不变量被破坏（栈顶在 okio + 已知形态）。 */
+    /**
+     * 单个异常是否是 okio 内部不变量被破坏。
+     *
+     * 判据三条，缺一不可：
+     * 1. 栈里**任意位置**有 `okio.` 帧（不要求栈顶）；
+     * 2. 栈里**没有**宿主帧（[HOST_FRAME_PREFIX]）—— 宿主自己的 `assert(...)` /
+     *    `require(...)` 失败必然带宿主帧，照旧崩掉留现场；
+     * 3. 形态属于已知三种（见 [isRecoverableVendorFailure] 的 ①②③）。
+     *
+     * ⚠️ 为什么不再要求「栈顶就落在 okio」（2026-12-15/16 三次真闪退的修复）：
+     * 动态加载的爬虫 jar 是**预编译 dex**，其中的 okio 已被 R8 内联并混淆，抛点被折进
+     * jar 自己的类（真机栈顶是 `wv.l(r8-map-id-...)`），`okio.AsyncTimeout` 只剩栈中段的
+     * 若干帧。旧判据（只看栈顶类名前缀）在这些进程上恒判 false ⇒ 兜底整体失效、
+     * 进程照样被杀。放宽到「任意帧」后仍用第 2 条挡住宿主侧抛点。
+     */
     private fun isOkioInvariantFailure(item: Throwable): Boolean {
         val frames = item.stackTrace ?: return false
-        var top: String? = null
+        var sawOkio = false
         for (frame in frames) {
             if (frame == null) continue
-            top = frame.className
-            break
+            val className = frame.className ?: continue
+            if (className.startsWith(HOST_FRAME_PREFIX)) return false
+            if (className.startsWith(OKIO_FRAME_PREFIX)) sawOkio = true
         }
-        if (top == null || !top.startsWith(OKIO_FRAME_PREFIX)) return false
+        if (!sawOkio) return false
         if (item is AssertionError) return true
         val message = item.message ?: return false
         if (item is IllegalStateException) return message == OKIO_UNBALANCED_ENTER_EXIT

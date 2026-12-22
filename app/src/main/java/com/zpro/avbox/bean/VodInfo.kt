@@ -19,6 +19,8 @@ data class VodInfo(
     val year: Int = 0,
     val state: String? = null,
     val note: String? = null,
+    /** 站点自带的豆瓣评分（`vod_douban_score` 原文，可能为空串或「8.7」）。 */
+    val doubanScore: String? = null,
     val actor: String? = null,
     val director: String? = null,
     val seriesFlags: ArrayList<VodSeriesFlag>? = null,
@@ -104,6 +106,7 @@ data class VodInfo(
                 year = video.year,
                 state = video.state,
                 note = video.note,
+                doubanScore = video.doubanScore,
                 actor = video.actor,
                 director = video.director,
                 des = video.des,

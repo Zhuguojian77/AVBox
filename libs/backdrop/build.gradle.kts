@@ -12,6 +12,10 @@ plugins {
 android {
     namespace = "com.kyant.backdrop"
     compileSdk = libs.versions.compileSdk.get().toInt()
+    // ⚠️ 必须跟 app 一样带上 minor：只给 `compileSdk = 37` 时编译目标是 android-37.0，
+    // 而 Compose 1.13.0 的 foundation-layout 要求依赖方至少编译到 37.1，
+    // `assembleRelease` 会在 `:libs:backdrop:checkReleaseAarMetadata` 直接失败。
+    compileSdkMinor = libs.versions.compileSdkMinor.get().toInt()
 
     defaultConfig {
         minSdk = libs.versions.minSdk.get().toInt()

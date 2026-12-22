@@ -81,6 +81,16 @@ class SourceViewModel : ViewModel() {
         requestScope.launch(detailChain) { detailLoader.getDetail(sourceKey, urlid, fallback, requestToken) }
     }
 
+    /**
+     * 这条详情是否已有可用缓存（同步、无 IO 阻塞的快速探测）。
+     *
+     * 详情页据此决定**要不要先进 Loading 态**：命中缓存时直接解析渲染，
+     * 不再闪一下骨架屏。只读内存层（`DetailResponseCache` 内部有内存热层），
+     * 因此可以在主线程同步调用。
+     */
+    fun hasCachedDetail(sourceKey: String?, urlid: String): Boolean =
+        detailLoader.hasCachedDetail(sourceKey, urlid)
+
     fun cancelDetail() {
         detailChain.cancel()
         detailChain = SupervisorJob(rootJob)

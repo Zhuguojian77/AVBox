@@ -136,7 +136,11 @@ object EpisodeMatcher {
 
     private fun parseEpisodeNumber(raw: String): Int {
         try {
-            var text = raw.replace(BracketNoise, "")
+            // 先复用净化规则剔掉所有「带数字但不是集号」的标签（FPS / HDR10 / 位深 / 声道 /
+            // 码率 / 日期 / 体积 / 重复下载标记 `(1)` / 带后缀清晰度 / 季号 / 编码 / 来源 …）。
+            // 不这么做时 `...WEB-DL.60fps.H.265.DDP2.0(1).mp4` 会把 `60fps` 的 60 当成第 60 集。
+            var text = EpisodeNameCleaner.stripEpisodeNoiseForMatch(raw)
+            text = text.replace(BracketNoise, "")
             text = text.replace(YearNoise, "")
             text = text.lowercase(Locale.ROOT).replace(QualityNoise, "")
             // 「第 N 季」是季号不是集号：剧名里常见（如「斗破苍穹第1-4季 斗破第2季 第09集」），

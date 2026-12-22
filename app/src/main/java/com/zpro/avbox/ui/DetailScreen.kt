@@ -37,6 +37,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -75,6 +76,7 @@ import com.zpro.avbox.ui.components.PosterBackdrop
 import com.zpro.avbox.ui.components.VodCardMenu
 import com.zpro.avbox.ui.components.rememberVodCardMenuState
 import com.zpro.avbox.ui.theme.AppThemeState
+import com.zpro.avbox.util.AppLog
 import com.zpro.avbox.ui.settings.UiSettingsState
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -137,16 +139,33 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
     val heroGone by remember(listState) {
         derivedStateOf { listState.firstVisibleItemIndex > 0 }
     }
-    // 吸顶栏的换源数据：当前源 + 其它候选源，点开是设置页同款单选面板
+    // 吸顶栏的换源数据：候选源列表（含当前源），点开是设置页同款单选面板。
+    //
+    // ⚠️ 顺序必须**稳定**，不能「当前源永远排第一」。
+    //
+    // 原先写法是 `listOfNotNull(currentSourceName) + sourceChips`：每次切换源，
+    // 新的当前源就被提到队首、旧的掉回队尾 —— 整个选项列表重排一遍。
+    // 用户点的是第 2 项，菜单却在这次点击里把顺序全改了，视觉上就是「跳一下」。
+    //
+    // 现在按 key 排序（key 是源配置里的固定标识），当前源只影响高亮、不影响位置。
     val sourceChips by vm.sourceChips.collectAsState()
-    val currentSourceName = ApiConfig.get().getSource(vm.firstsourceKey)?.name
+    // 当前源取自 `vodUi.info.sourceKey`（StateFlow，换源后详情一回来就会重组），
+    // 而不是 `firstsourceKey`（语义是「进入本页时的源」），也不是 `vm.sourceKey`
+    //（普通 var，Compose 观察不到变化）。
+    val headerInfo by vm.vodUi.collectAsState()
+    val currentSourceKey = headerInfo?.info?.sourceKey.orEmpty().ifEmpty { vm.sourceKey }
+    val currentSourceName = ApiConfig.get().getSource(currentSourceKey)?.name
         ?.takeIf { it.isNotEmpty() }
-        ?: vm.firstsourceKey.takeIf { it.isNotEmpty() }
-    val stickySourceNames = remember(sourceChips, currentSourceName) {
-        listOfNotNull(currentSourceName) + sourceChips.map { it.name }
-    }.distinct()
+        ?: currentSourceKey.takeIf { it.isNotEmpty() }
+    val sourceOptions = remember(sourceChips, currentSourceName, currentSourceKey) {
+        SourceOptionOrder.options(
+            chips = sourceChips.map { SourceOptionOrder.Chip(it.key, it.name) },
+            currentSourceKey = currentSourceKey,
+            currentSourceName = currentSourceName,
+        )
+    }
     val onSelectStickySource: (Int) -> Unit = { index ->
-        val name = stickySourceNames.getOrNull(index)
+        val name = sourceOptions.getOrNull(index)
         if (name != null && name != currentSourceName) {
             sourceChips.firstOrNull { it.name == name }?.let { chip ->
                 vm.candidateForKey(chip.key)?.let { vm.switchSource(it) }
@@ -169,30 +188,50 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
     val container = activity.playContainer
     val scope = rememberCoroutineScope()
     var backdropPic by remember { mutableStateOf("") }
-    var backdropSeed by remember { mutableStateOf<Int?>(null) }
     val pendingPic = vm.pendingPicture
     val backdropSource = backdropPic.ifEmpty { pendingPic }
-    val rawSeedArgb = backdropSeed ?: HomeBackdrop.seedOf(pendingPic)
+    // ⚠️ 取色按「具体图片地址」存，且**有历史颜色时绝不回退到 null**。
+    //
+    // 真机日志实证的两个闪白来源：
+    // 1. 同一部片的背景图先挂站点图、TMDB 图到了再换，两种颜色互相覆盖 ⇒ 交替闪烁；
+    // 2. 新图还没取完色时旧逻辑直接返回 null ⇒ 背景回落系统 surface（浅色下就是白）。
+    //
+    // 现在：优先用当前图自己的颜色；没有就用上一张图的颜色顶着（宁可色差一点，
+    // 也不要白一下）；等新图取到色再平滑换过去。颜色本身由 PosterSeedCache 持久化，
+    // 看过的片第二次起首帧就有值。
+    val seedByUrl = remember { mutableStateMapOf<String, Int>() }
+    val rawSeedArgb = backdropSource.takeIf { it.isNotEmpty() }?.let { url ->
+        seedByUrl[url] ?: HomeBackdrop.seedOf(url)
+    }
 
-    // 按海报记住取色结果：重试（Empty → Loading → Empty）期间 `backdropSeed` 会被清空，
-    // 若此时缓存里也没有该海报的 seed，`schemeSeed` 就会掉回系统主题色 ——
-    // 表现为「首次空态是海报主题色，点一下重试就变成系统色」（2026-12-12 用户报障）。
-    // 详情页既然按海报单独取色，就应当在这张海报存续期间保持它，不跟随系统主题。
-    // 键用海报地址：换片后自然失配，不会把上一部片的颜色带过去。
+    // 按海报记住取色结果：换片后地址失配，不会把上一部片的颜色带过去。
     var retainedSeed by remember { mutableStateOf<Pair<String, Int>?>(null) }
-    LaunchedEffect(pendingPic, rawSeedArgb) {
+    LaunchedEffect(backdropSource, rawSeedArgb) {
         val seed = rawSeedArgb
-        if (pendingPic.isNotEmpty() && seed != null) {
-            retainedSeed = pendingPic to seed
-            // 同时回写进程级缓存：详情页自己取到的色（海报 onImage / onSeed）原先只活在
-            // 本页 state 里，缓存只有 Hero 轮播会写 ⇒ 重进详情页或重试后取不到同一张海报的色。
-            HomeBackdrop.put(pendingPic, seed)
+        if (backdropSource.isNotEmpty() && seed != null) {
+            retainedSeed = backdropSource to seed
+            // 回写缓存，键用**实际取色的那张图**，下次进同一部片能直接命中。
+            HomeBackdrop.put(backdropSource, seed)
+            vm.rememberBackdropSeed(seed)
         }
     }
-    val backdropSeedArgb = retainedSeed?.takeIf { pendingPic.isNotEmpty() && it.first == pendingPic }?.second
-        ?: rawSeedArgb
+    val backdropSeedArgb = rawSeedArgb
+        ?: retainedSeed?.second
+        // 最后兜底：主页 Hero 缓存的任意一次取色都比系统默认色更接近「有主题」的观感，
+        // 但优先仍是本页/本图的颜色。
+        ?: backdropSource.takeIf { it.isNotEmpty() }?.let { HomeBackdrop.seedOf(it) }
     val darkTheme = AppThemeState.isDark(isSystemInDarkTheme()) || flatHero
     val schemeSeed = backdropSeedArgb ?: if (flatHero) AppThemeState.config.seedArgb else null
+    // 背景色来源排查：首帧是否已经拿到 seed，决定「背景闪白」是取色缺失还是时序问题。
+    LaunchedEffect(schemeSeed, pendingPic, pageState) {
+        AppLog.i(
+            "echo-detail-seed: scheme=" + schemeSeed +
+                " raw=" + rawSeedArgb +
+                " retained=" + retainedSeed?.second +
+                " pic=" + pendingPic.take(60) +
+                " page=" + pageState,
+        )
+    }
     val colorScheme = schemeSeed?.let { argb ->
         remember(argb, darkTheme) {
             AppThemeState.customScheme(argb, darkTheme, AppThemeState.config.style)
@@ -202,7 +241,13 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
     LaunchedEffect(pageState) {
         if (pageState is DetailViewModel.PageState.Loading) {
             backdropPic = ""
-            backdropSeed = null
+            // ⚠️ 这里**不要**再清取色（2026-12 真机日志实证的「信息背景层闪白」根因）。
+            // 日志：`scheme=null raw=null retained=null ... page=Loading` 紧接着
+            // `scheme=-7772326 ... page=Ready` —— 进详情页时会先有一帧 Loading，
+            // 把已经算好的取色清掉 ⇒ 背景回落系统 surface（浅色主题下就是白）⇒ 闪一下。
+            //
+            // 取色现在按「具体图片地址」存（`seedByUrl` / `retainedSeed` 都带 url），
+            // 换片后地址失配自然失效，不需要靠清空来防串色。
         }
     }
 
@@ -386,10 +431,22 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                                     onImage = { image ->
                                         scope.launch {
                                             val seed = withContext(Dispatchers.Default) { ImagePalette.seedOf(image) }
-                                            if (seed != null && backdropSeed == null) backdropSeed = seed
+                                            val url = info.pic.orEmpty()
+                                            if (seed != null && url.isNotEmpty()) seedByUrl[url] = seed
                                         }
                                     },
-                                    onBackdropPic = { backdropPic = it },
+                                    // 背景图：TMDB 有缓存路径时优先用它，其次才是站点图。
+                                    //
+                                    // 真机日志：这里会先收到站点图、TMDB 图到达后再收到一次，
+                                    // 每次替换都会让底层背景重挂（Crossfade 硬切 + 取色重算），
+                                    // 观感上就是「背景闪一下」。
+                                    // `cachedTmdbHeroImage()` 读的是 TMDB 的**同步缓存**，
+                                    // 看过的片首帧就能拿到 TMDB 图地址，于是背景第一帧即定稿、
+                                    // 不再从站点图二次替换。
+                                    onBackdropPic = { siteUrl ->
+                                        val next = vm.cachedTmdbHeroImage() ?: siteUrl
+                                        if (backdropPic != next) backdropPic = next
+                                    },
                                     paused = full,
                                     modifier = Modifier.fillMaxSize(),
                                 )
@@ -409,7 +466,8 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                             onImage = { image ->
                                 scope.launch {
                                     val seed = withContext(Dispatchers.Default) { ImagePalette.seedOf(image) }
-                                    if (seed != null && backdropSeed == null) backdropSeed = seed
+                                    val url = backdropSource
+                                    if (seed != null && url.isNotEmpty()) seedByUrl[url] = seed
                                 }
                             },
                         )
@@ -451,8 +509,16 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                                         activity = activity,
                                         vm = vm,
                                         listState = listState,
-                                        onPosterPic = { backdropPic = it },
-                                        onSeed = { argb -> if (argb != null) backdropSeed = argb },
+                                        onPosterPic = { siteUrl ->
+                                            // 同 flat 布局：优先 TMDb 背景图，避免首帧站点图被二次替换
+                                            val next = vm.cachedTmdbHeroImage() ?: siteUrl
+                                            if (backdropPic != next) backdropPic = next
+                                        },
+                                        onSeed = { argb ->
+                                            // 同样按当前背景图地址登记，避免不同图的颜色互相覆盖
+                                            val url = backdropSource
+                                            if (argb != null && url.isNotEmpty()) seedByUrl[url] = argb
+                                        },
                                     )
                                 }
                             }
@@ -488,7 +554,7 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                 CompositionLocalProvider(LocalTopBarGlassBackdrop provides pageBackdrop) {
                     DetailStickyTopBar(
                         currentSourceName = currentSourceName,
-                        sourceNames = stickySourceNames,
+                        sourceNames = sourceOptions,
                         onSelectSource = onSelectStickySource,
                         onBack = { activity.onBackPressedDispatcher.onBackPressed() },
                         scrimAlpha = if (flatHero) 1f else heroProgress.coerceIn(0f, 1f),

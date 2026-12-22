@@ -29,7 +29,10 @@ object TmdbPoster {
     private const val HITS_CACHE_PREFIX = "cache_tmdb_hits_"
     private const val IMAGES_CACHE_PREFIX = "cache_tmdb_images_"
     private const val LOGOS_CACHE_PREFIX = "cache_tmdb_logos_"
-    private const val DETAIL_CACHE_PREFIX = "cache_tmdb_detail2_"
+    // v3：v2 的缓存里可能没有 `rating` 字段，而 `TmdbDetail.rating` 是非空 Double，
+    // Gson 对缺失键填 0.0 ⇒ 详情页评分恒为 0、永远不显示（且缓存无 TTL，一旦写成
+    // 脏数据就永久生效）。提版本号让旧条目整体失效，新写入的必带 rating。
+    private const val DETAIL_CACHE_PREFIX = "cache_tmdb_detail3_"
     // v3：v2 里电影命中写的是空列表 []，恢复电影剧照后必须让旧缓存失效。
     private const val EPISODES_CACHE_PREFIX = "cache_tmdb_episodes3_"
     private const val SEASON_CACHE_PREFIX = "cache_tmdb_season_"
@@ -676,7 +679,12 @@ object TmdbPoster {
         try {
             val detail = clientFactory().detail(readApiKey(), readApiBase(), mediaType, id)
                 ?: return@withPermit null
-            AppLog.i("echo-tmdb detail id=$id media=$mediaType cast=${detail.cast.size} genres=${detail.genres.size}")
+            // rating 必须打进日志：详情页评分的 TMDB 档正是取它。只打 cast/genres 时
+            // 无法区分「TMDb 没返回 vote_average」与「返回了但 UI 没画」。
+            AppLog.i(
+                "echo-tmdb detail id=$id media=$mediaType cast=${detail.cast.size}" +
+                    " genres=${detail.genres.size} rating=${detail.rating}",
+            )
             gson.toJson(detail, detailType)
         } catch (e: CancellationException) {
             throw e

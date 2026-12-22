@@ -243,6 +243,7 @@
 
     <string name="detail_switch_site">站点切换至%1$s</string>
     <string name="detail_switching_source">正在切换片源</string>
+    <string name="collect_source_mismatch_search">与当前源不一致，重新搜索</string>
     <string name="detail_switch_failed">换源失败，继续原片源</string>
     <string name="detail_switch_failed_reason">换源失败：%1$s，继续原片源</string>
     <string name="toast_removed_from_collect">已移除收藏夹</string>

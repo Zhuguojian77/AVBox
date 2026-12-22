@@ -82,8 +82,12 @@ internal fun EpisodeRow(
         // 注意它只改**展示**，不动 seriesMap，也不回写已下载的剧名。
         val cleanNameEnabled by vm.cleanEpisodeName.collectAsState()
         val cleanEpoch by vm.cleanEpoch.collectAsState()
-        val flagNames = remember(info.seriesFlags) {
-            info.seriesFlags.orEmpty().map { it.name.orEmpty() }.filter { it.isNotEmpty() }
+        // 线路列表用 `lineFlagsInDisplayOrder`（= seriesFlags 优先，再用 seriesMap.keys 补齐），
+        // 而不是只看 `seriesFlags`：两者可能不一致 —— `fromVideo` 构建时若某条线路的播放地址
+        // 为空会被跳过，只留在 seriesMap 里的线路就进不了 seriesFlags，面板上直接看不到。
+        // 真机表现：站点给了 8 条线路，面板里只列出当前 1 条。
+        val flagNames = remember(info.seriesFlags, info.seriesMap) {
+            EpisodeMatcher.lineFlagsInDisplayOrder(info)
         }
         var prevReverseSort by remember { mutableStateOf(info.reverseSort) }
         Row(
@@ -156,6 +160,8 @@ internal fun EpisodeRow(
         val displayEpisodes = remember(episodes, info.reverseSort, cleanEpoch) {
             (if (info.reverseSort) episodes.asReversed() else episodes).toList()
         }
+        // 净化歧义数字（裸 720/480/576）要结合同一线路的上下集名判断。
+        val episodeNames = remember(episodes) { episodes.map { it.name } }
         val episodeNumbers = remember(displayEpisodes) {
             displayEpisodes.map { EpisodeMatcher.extractEpisodeNumber(it.name) }
         }
@@ -211,7 +217,7 @@ internal fun EpisodeRow(
                 // 不再回落成「按钮」样式的纯文字卡片。
                 EpisodeCard(
                     // 展示名走净化（未开开关时原样返回）；缓存标识见下面 cached 的说明。
-                    name = vm.displayEpisodeName(ep.name) ?: (sourceIndex + 1).toString(),
+                    name = vm.displayEpisodeName(ep.name, episodeNames, sourceIndex) ?: (sourceIndex + 1).toString(),
                     episodeNumber = episodeNumbers.getOrNull(position)?.takeIf { it > 0 } ?: (sourceIndex + 1),
                     episode = episodeMeta?.getOrNull(position),
                     posterName = info.name,

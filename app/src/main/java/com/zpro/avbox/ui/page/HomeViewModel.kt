@@ -15,6 +15,7 @@ import com.zpro.avbox.bean.SourceBean
 import com.zpro.avbox.bean.TmdbPosterCache
 import com.zpro.avbox.sourcedata.SourceRuntimeState
 import com.zpro.avbox.sourcedata.SourceViewModel
+import com.zpro.avbox.ui.DetailSnapshotCache
 import com.zpro.avbox.boot.BootGuard
 import com.zpro.avbox.util.AppContextHolder
 import com.zpro.avbox.util.KVKeys
@@ -212,6 +213,8 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
     fun reload() {
         AppLog.i("echo--sort-reload")
         SourceRuntimeState.clearRuntimeCache()
+        // 源表重载后旧详情快照的 sourceKey 可能已失效，必须一并清掉
+        DetailSnapshotCache.clear()
         loadHome()
     }
 

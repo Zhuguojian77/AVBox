@@ -227,12 +227,7 @@ fun OfflineSeriesScreen(
                 if (rows.isNotEmpty()) {
                     when {
                         reorderMode -> {
-                            // 拖拽模式下收起点删除，避免拖拽时误触；「完成」后面跟「一键反转」。
-                            ManageActionIcon(
-                                iconRes = R.drawable.ic_check,
-                                contentDescription = stringResource(R.string.common_done),
-                                onClick = { vm.exitReorder() },
-                            )
+                            // 拖拽模式下收起点删除，避免拖拽时误触；「一键反转」后面跟「完成」。
                             // 一键反转：把当前展示顺序整体倒置（先拖再转也是眼前那列的镜像）。
                             // 拖拽进行中禁用 —— 手势未提交时反转会让正在拖的那行跳位。
                             ManageActionIcon(
@@ -240,6 +235,11 @@ fun OfflineSeriesScreen(
                                 contentDescription = stringResource(R.string.offline_reorder_reverse),
                                 enabled = rows.size > 1 && dragOrder == null,
                                 onClick = { vm.reverseOrder() },
+                            )
+                            ManageActionIcon(
+                                iconRes = R.drawable.ic_check,
+                                contentDescription = stringResource(R.string.common_done),
+                                onClick = { vm.exitReorder() },
                             )
                         }
                         selectMode -> {

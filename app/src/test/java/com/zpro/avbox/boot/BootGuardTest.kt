@@ -366,6 +366,56 @@ class BootGuardTest {
     }
 
     @Test
+    fun obfuscatedTopFrameWithOkioBelowIsRecoverable() {
+        // 真机栈（2026-12-15 15:58 / 12-16 13:30，release 包）：jar 是预编译 dex，
+        // okio 被 R8 内联进 jar 自己的类 ⇒ 栈顶是混淆帧 `wv.l(r8-map-id-...)`，
+        // okio 只剩栈中段。旧判据（只看栈顶前缀）在这台机器上恒判 false，进程被反复杀。
+        val crash = AssertionError().apply {
+            stackTrace = arrayOf(
+                frame("wv", "l"),
+                frame("okio.AsyncTimeout", "setTimeoutAt\$okio"),
+                frame("okio.AsyncTimeout\$Companion", "insertIntoQueue"),
+                frame("okio.AsyncTimeout", "enter"),
+                frame("okio.internal.DefaultSocket\$SocketSource", "read"),
+                frame("okhttp3.internal.http1.Http1ExchangeCodec\$FixedLengthSource", "read"),
+                frame("com.github.catvod.spider.merge.pg", "yq"),
+                frame("com.github.catvod.spider.merge.H", "run"),
+                frame("java.lang.Thread", "run"),
+            )
+        }
+        assertTrue(BootGuard.isRecoverableVendorFailure(crash))
+    }
+
+    @Test
+    fun hostFrameAnywhereBlocksReclaim() {
+        // 栈里有宿主帧 ⇒ 抛点可能在宿主侧（assert / require / 状态检查），一律不回收，
+        // 即使中段有 okio 帧
+        val crash = AssertionError().apply {
+            stackTrace = arrayOf(
+                frame("wv", "l"),
+                frame("com.zpro.avbox.offline.OfflineHlsDownloader", "downloadFile"),
+                frame("okio.AsyncTimeout", "enter"),
+                frame("okio.internal.DefaultSocket\$SocketSource", "read"),
+                frame("java.lang.Thread", "run"),
+            )
+        }
+        assertFalse(BootGuard.isRecoverableVendorFailure(crash))
+    }
+
+    @Test
+    fun obfuscatedFrameWithoutOkioIsNotReclaimed() {
+        // 纯混淆帧、栈里根本没有 okio ⇒ 无从归因，照旧崩掉
+        val crash = AssertionError().apply {
+            stackTrace = arrayOf(
+                frame("wv", "l"),
+                frame("com.github.catvod.spider.merge.H", "run"),
+                frame("java.lang.Thread", "run"),
+            )
+        }
+        assertFalse(BootGuard.isRecoverableVendorFailure(crash))
+    }
+
+    @Test
     fun nullThrowableIsNotReclaimed() {
         assertFalse(BootGuard.isRecoverableVendorFailure(null))
     }

@@ -69,4 +69,34 @@ class SourceResultParserRoutingTest {
         assertTrue("当前代次应被守卫采信", DetailResponseGuard.isCurrent(42, data?.detailToken))
         assertTrue("上一代必须被守卫丢弃", !DetailResponseGuard.isCurrent(41, data?.detailToken))
     }
+
+    /**
+     * 负数 token = 详情页在静默探测候选源有没有片源。
+     *
+     * 这条路径会跳过 `checkPush` / `checkThunder`（省掉 push 与迅雷的二次解析），
+     * 于是**必须自己投递结果** —— 正常详情的投递原本发生在 `checkThunder` 内部。
+     * 漏掉这一步会让探测端永远收不到响应，全部超时后判成「没有片源」，
+     * 「换源」面板因此只剩当前源（真机实测踩过）。
+     */
+    @Test
+    fun probeTokenStillDeliversDetail() {
+        val search = RecordingChannel()
+        val detail = RecordingChannel()
+        runBlocking { newParser(search, detail).json(detail, payload, "src", "", -1) }
+        assertEquals("探测路径也必须投递详情结果", 1, detail.posted.size)
+        val data = detail.posted[0]!!
+        assertEquals(-1, data.detailToken)
+        assertEquals("探测要能拿到剧集列表来判断有没有片源", 1, data.movie?.videoList?.size)
+    }
+
+    @Test
+    fun probeResultKeepsSeriesUsableForHasContentCheck() {
+        // 详情页的判定是 `seriesMap.isNotEmpty()`，所以探测投递出来的数据必须能据此成立。
+        val search = RecordingChannel()
+        val detail = RecordingChannel()
+        runBlocking { newParser(search, detail).json(detail, payload, "src", "", -7) }
+        val video = detail.posted[0]?.movie?.videoList?.firstOrNull()
+        val info = com.zpro.avbox.bean.VodInfo.fromVideo(video!!)
+        assertTrue("探测拿到的 seriesMap 不能为空，否则会被判成没有片源", !info.seriesMap.isNullOrEmpty())
+    }
 }

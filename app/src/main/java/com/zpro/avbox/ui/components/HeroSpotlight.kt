@@ -34,13 +34,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.zpro.avbox.R
 import com.zpro.avbox.bean.Movie
 import com.zpro.avbox.bean.TMDB_SOURCE_KEY
 import com.zpro.avbox.util.AppLog
@@ -227,20 +225,6 @@ private fun HeroSpotlightCaption(video: Movie.Video) {
             .fillMaxWidth()
             .padding(start = 24.dp, end = 24.dp),
     )
-    val rating = ratingBadgeText(video.note)
-    if (!rating.isNullOrBlank()) {
-        Text(
-            text = if (rating != video.note?.trim()) stringResource(R.string.detail_rating, rating) else rating,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp, start = 24.dp, end = 24.dp),
-        )
-    }
 }
 
 @Composable
@@ -248,7 +232,7 @@ private fun HeroSpotlightDots(count: Int, selected: Int) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 12.dp),
+            .padding(top = 20.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {

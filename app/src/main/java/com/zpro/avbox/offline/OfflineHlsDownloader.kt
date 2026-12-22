@@ -100,6 +100,25 @@ object OfflineHlsDownloader {
      */
     private const val THREADS = 24
 
+    /** 走本机回环代理时的分片并发（见 THREADS 附近的说明）。 */
+    private const val HLS_THREADS_VIA_PROXY = 24
+
+    /** 是否走本机回环代理（`127.0.0.1` / `localhost`）。 */
+    private fun isLoopbackUrl(url: String): Boolean =
+        url.startsWith("http://127.0.0.1") || url.startsWith("https://127.0.0.1") ||
+            url.startsWith("http://localhost") || url.startsWith("https://localhost")
+
+    /**
+     * 这批分片是否都经由本机回环代理。
+     *
+     * 分片地址与播放列表同源（相对地址在解析阶段已拼成绝对地址），所以看首个分片即可；
+     * 列表为空时按「不走代理」处理（此时没有并发可谈）。
+     */
+    private fun segmentsViaProxy(parsed: OfflineHlsPlaylist.ParseResult): Boolean {
+        val first = parsed.segments.firstOrNull() ?: return false
+        return isLoopbackUrl(first.remoteUrl)
+    }
+
     private const val SEGMENT_RETRY = 2
 
     /** 单次尝试内播放列表刷新上限：防死循环烧解析接口 */
@@ -262,7 +281,18 @@ object OfflineHlsDownloader {
         // 线程的竞态（jar 的 `online-video-pump` 读 / `NanoHttpd` 线程同一条流 `close`），
         // 真机上它在**纯 resolve 阶段**（单线程）就已出现，与分片并发度无因果关系。
         // 进程不被杀由 BootGuard.isRecoverableVendorFailure 兜底。
-        val pool: ExecutorService = Executors.newFixedThreadPool(THREADS)
+        //
+        // 线程必须**命名 + daemon**：默认 `newFixedThreadPool` 产出的是非 daemon 的
+        // `pool-N-thread-M`，崩溃日志里看不出是 HLS 分片，且会拖住进程退出。
+        // 与 OfflineSegmentedDownloader / OfflineTaskManager 的写法保持一致。
+        //
+        // 走回环代理时降到 4 路：24 路并发同时读同一个进程内代理，会把那个已知的 okio
+        // `AsyncTimeout` 竞态放大到必现（2026-12-19 23:57:50 一条 `download start type=hls`
+        // 之后进程静默重启，就是这条路径）。
+        val threads = if (segmentsViaProxy(parsed)) HLS_THREADS_VIA_PROXY else THREADS
+        val pool: ExecutorService = Executors.newFixedThreadPool(threads) { runnable ->
+            Thread(runnable, "offline-hls").apply { isDaemon = true }
+        }
         val futures = ArrayList<Future<*>>(total)
         // 尚未结束的分片任务数：供等待循环用计数器轮询，避免每轮遍历 692 个 future
         val pending = AtomicInteger(0)

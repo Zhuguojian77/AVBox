@@ -234,6 +234,7 @@
 
     <string name="detail_switch_site">Switched to site %1$s</string>
     <string name="detail_switching_source">Switching source</string>
+    <string name="collect_source_mismatch_search">Source differs from current, searching again</string>
     <string name="detail_switch_failed">Source switch failed. Keeping the current source</string>
     <string name="detail_switch_failed_reason">Source switch failed: %1$s. Keeping the current source</string>
     <string name="toast_removed_from_collect">Removed from favorites</string>

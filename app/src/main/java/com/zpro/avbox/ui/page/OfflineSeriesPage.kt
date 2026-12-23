@@ -79,8 +79,10 @@ import com.zpro.avbox.data.OfflineEpisode
 import com.zpro.avbox.offline.OfflineStorage
 import com.zpro.avbox.ui.components.AppTopBarScaffold
 import com.zpro.avbox.ui.components.AVBoxAlertDialog
+import com.zpro.avbox.ui.components.AVBoxDialogButton
 import com.zpro.avbox.ui.components.LoadState
 import com.zpro.avbox.ui.components.LoadStateBox
+import com.zpro.avbox.ui.components.LocalSheetDismiss
 import com.zpro.avbox.ui.components.LocalSheetDismissThen
 import com.zpro.avbox.ui.components.ProvideTmdbPosterLookup
 import com.zpro.avbox.ui.components.TopBarActionBox
@@ -474,20 +476,26 @@ fun OfflineSeriesScreen(
             text = { Text(stringResource(R.string.offline_delete_selected_episodes_message, selectedIds.size)) },
             confirmButton = {
                 val dismissThen = LocalSheetDismissThen.current
-                TextButton(onClick = {
-                    val targets = selectedIds
-                    dismissThen {
-                        vm.deleteSelected(targets)
-                        confirmDeleteSelected = false
-                    }
-                }) {
-                    Text(stringResource(R.string.common_delete))
-                }
+                AVBoxDialogButton(
+                    text = stringResource(R.string.common_delete),
+                    onClick = {
+                        val targets = selectedIds
+                        dismissThen {
+                            vm.deleteSelected(targets)
+                            confirmDeleteSelected = false
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    emphasized = true,
+                )
             },
             dismissButton = {
-                TextButton(onClick = { confirmDeleteSelected = false }) {
-                    Text(stringResource(R.string.common_cancel))
-                }
+                val dismissAnimated = LocalSheetDismiss.current
+                AVBoxDialogButton(
+                    text = stringResource(R.string.common_cancel),
+                    onClick = { dismissAnimated() },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             },
         )
     }
@@ -506,20 +514,26 @@ fun OfflineSeriesScreen(
             },
             confirmButton = {
                 val dismissThen = LocalSheetDismissThen.current
-                TextButton(onClick = {
-                    val id = row.episode.id
-                    dismissThen {
-                        vm.delete(id)
-                        confirmDeleteEpisode = null
-                    }
-                }) {
-                    Text(stringResource(R.string.common_delete))
-                }
+                AVBoxDialogButton(
+                    text = stringResource(R.string.common_delete),
+                    onClick = {
+                        val id = row.episode.id
+                        dismissThen {
+                            vm.delete(id)
+                            confirmDeleteEpisode = null
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    emphasized = true,
+                )
             },
             dismissButton = {
-                TextButton(onClick = { confirmDeleteEpisode = null }) {
-                    Text(stringResource(R.string.common_cancel))
-                }
+                val dismissAnimated = LocalSheetDismiss.current
+                AVBoxDialogButton(
+                    text = stringResource(R.string.common_cancel),
+                    onClick = { dismissAnimated() },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             },
         )
     }

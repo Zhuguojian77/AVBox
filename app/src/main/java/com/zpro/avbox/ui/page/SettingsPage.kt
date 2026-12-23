@@ -22,7 +22,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -50,7 +49,9 @@ import com.zpro.avbox.ui.PreferenceSettingsActivity
 import com.zpro.avbox.ui.ThemeSettingsActivity
 import com.zpro.avbox.ui.components.AVBoxAlertDialog
 import com.zpro.avbox.ui.components.AVBoxBottomSheet
+import com.zpro.avbox.ui.components.AVBoxDialogButton
 import com.zpro.avbox.ui.components.AppTopBarScaffold
+import com.zpro.avbox.ui.components.LocalSheetDismiss
 import com.zpro.avbox.ui.components.LocalSheetDismissThen
 import com.zpro.avbox.ui.components.SettingsCard
 import com.zpro.avbox.ui.components.SettingsCardPosition
@@ -254,31 +255,36 @@ fun SettingsPage(
                         onClick = { showClearCacheDialog = true },
                     )
                     if (showClearCacheDialog) {
-                        val dismissThen = LocalSheetDismissThen.current
                         AVBoxAlertDialog(
                             onDismissRequest = { showClearCacheDialog = false },
                             title = { Text(stringResource(R.string.settings_clear_cache)) },
                             text = { Text(stringResource(R.string.settings_clear_cache_confirm_text)) },
                             dismissButton = {
-                                TextButton(onClick = { showClearCacheDialog = false }) {
-                                    Text(stringResource(R.string.common_cancel))
-                                }
+                                val dismissAnimated = LocalSheetDismiss.current
+                                AVBoxDialogButton(
+                                    text = stringResource(R.string.common_cancel),
+                                    onClick = { dismissAnimated() },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
                             },
                             confirmButton = {
-                                TextButton(onClick = {
-                                    showClearCacheDialog = false
-                                    dismissThen {
-                                        vm.clearCache {
-                                            Toast.makeText(
-                                                context,
-                                                context.getString(R.string.toast_cache_cleared),
-                                                Toast.LENGTH_LONG,
-                                            ).show()
+                                val dismissThen = LocalSheetDismissThen.current
+                                AVBoxDialogButton(
+                                    text = stringResource(R.string.common_confirm),
+                                    onClick = {
+                                        dismissThen {
+                                            vm.clearCache {
+                                                Toast.makeText(
+                                                    context,
+                                                    context.getString(R.string.toast_cache_cleared),
+                                                    Toast.LENGTH_LONG,
+                                                ).show()
+                                            }
                                         }
-                                    }
-                                }) {
-                                    Text(stringResource(R.string.common_confirm))
-                                }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    emphasized = true,
+                                )
                             },
                         )
                     }
@@ -415,9 +421,12 @@ fun TextEditDialog(
         },
         confirmButton = {
             val dismissThen = LocalSheetDismissThen.current
-            TextButton(onClick = { dismissThen { onConfirm(text.trim()) } }) {
-                Text(stringResource(R.string.common_confirm))
-            }
+            AVBoxDialogButton(
+                text = stringResource(R.string.common_confirm),
+                onClick = { dismissThen { onConfirm(text.trim()) } },
+                modifier = Modifier.fillMaxWidth(),
+                emphasized = true,
+            )
         },
     )
 }

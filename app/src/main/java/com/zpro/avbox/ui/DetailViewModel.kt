@@ -71,6 +71,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -480,6 +481,14 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     private var autoPlayPending = false
 
     /**
+     * 播放页入参明确指定的起始集（`sourceKey` 无关，只锁线路/集号）。
+     *
+     * 历史记录要等真正起播后才写，所以播放页内的 VM 在详情回来时读到的历史
+     * 可能仍是上一次的集号；这里记住入参集号，历史回填时不能把它盖掉。
+     */
+    private var pinnedPlaySelection: Pair<String?, Int>? = null
+
+    /**
      * 历史入口带进来的「上次看到哪一集」。
      *
      * 历史记录可能来自**另一条线路**（例如当初在缓存条目上播的），拿 `sourceKey+vodId`
@@ -655,13 +664,16 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
                         }
                     }
                     launch {
-                        controller.persistedPlayerCfg.collect { cfg ->
+                        // StateFlow 订阅会立刻收到当前值：必须丢掉首帧，并确认这段内容真的起播了，
+                        // 否则引擎残留的上一次会话会让「只打开详情页」也写入历史。
+                        controller.persistedPlayerCfg.drop(1).collect { cfg ->
                             val playing = controller.vod() ?: return@collect
                             val info = vodInfo ?: return@collect
                             if (playing.id != info.id) return@collect
+                            if (!controller.isSameStartedContent() || !controller.isPlaybackStarted()) return@collect
                             if (cfg != null && info.playerCfg != cfg) {
                                 commitVodInfo(info.copy(playerCfg = cfg))
-                                insertVod()
+                                updateHistoryIfExists()
                             }
                         }
                     }
@@ -722,9 +734,23 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
      */
     fun adoptPlaybackContent(info: VodInfo) {
         if (info.seriesMap.isNullOrEmpty()) return
-        if (!vodInfo?.seriesMap.isNullOrEmpty()) return
-        // publishVodInfo 会刷新离线索引并重建选集列表（见 observeOfflineIndices）。
-        publishVodInfo(info)
+        val current = vodInfo
+        if (current?.seriesMap.isNullOrEmpty()) {
+            // publishVodInfo 会刷新离线索引并重建选集列表（见 observeOfflineIndices）。
+            publishVodInfo(info)
+        } else if (current!!.playFlag != info.playFlag || current.playIndex != info.playIndex) {
+            // 快照缓存可能停在上一集：播放页入参带了明确起始集时以它为准，
+            // 否则后续 playSignal / 选集面板都会把起始集拉回旧值。
+            commitVodInfo(
+                current.copy(
+                    playFlag = info.playFlag,
+                    playIndex = info.playIndex,
+                    playNote = info.playNote,
+                    playerCfg = info.playerCfg.ifEmpty { current.playerCfg },
+                ),
+            )
+        }
+        pinnedPlaySelection = info.playFlag to info.playIndex
     }
 
     fun pushTargetFromIntent(intent: Intent?) {
@@ -768,6 +794,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         autoPlayPending = target.autoPlay
         resumeFromHistory = target.autoPlay
         historyResumeEpisode = null
+        pinnedPlaySelection = null
         // 只有历史入口（autoPlay）才启用小屏播放区：在线入口点播放是「直接进播放页」，
         // 回来后应回到大海报 Hero，不该出现小窗。
         _smallPlayerEnabled.value = target.autoPlay
@@ -1932,7 +1959,6 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
                 // 这里不再重复套用，否则会把「历史恢复算出来的集号」重新压回旧值。
                 val restored = restoredSelection(info)
                 info = info.copy(playFlag = restored.first, playIndex = restored.second)
-                val playingList = info.seriesMap?.get(info.playFlag)
                 // 按「上次那一集的集名」把集号折算到当前线路。
                 //
                 // ⚠️ 必须放在**所有**下标改写之后（reverse / restoredSelection），
@@ -1942,8 +1968,15 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
                 // ⚠️ 对所有入口都做：缓存入口写进历史的是**压缩下标**，直接拿它索引全量列表
                 // 会指到别的集（真机：缓存页播第 3 集，在线详情选中第 17 集）。
                 info = resolveHistoryResume(info, allowLineSwitch = resumeFromHistory)
-                if (!playingList.isNullOrEmpty()) {
-                    info = info.copy(playIndex = info.playIndex.coerceIn(0, playingList.size - 1))
+                // 播放页入参指定的起始集优先于历史回填（历史要起播后才更新，此刻可能还是旧集）。
+                pinnedPlaySelection?.let { (pinnedFlag, pinnedIndex) ->
+                    if (pinnedFlag != null && info.seriesMap?.containsKey(pinnedFlag) == true) {
+                        info = info.copy(playFlag = pinnedFlag, playIndex = pinnedIndex)
+                    }
+                }
+                val effectiveList = info.seriesMap?.get(info.playFlag)
+                if (!effectiveList.isNullOrEmpty()) {
+                    info = info.copy(playIndex = info.playIndex.coerceIn(0, effectiveList.size - 1))
                 }
                 // 首帧已经发布并置 Ready，这里只做增量修正：重发一次 info 让选集面板/
                 // 进度条切到恢复后的集号。`resetEngineState` 不能再调——首帧已调过，
@@ -1952,7 +1985,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
                 bumpRevision()
                 // 历史恢复改了选中集/线路，快照要跟着更新，否则下次进来会先停在第 0 集
                 DetailSnapshotCache.put(recordKey, recordId, info)
-                if (!playingList.isNullOrEmpty() && autoPlayPending) {
+                if (!effectiveList.isNullOrEmpty() && autoPlayPending) {
                     // 历史入口：进度恢复完成后才起播，避免从第 0 集播起。
                     autoPlayPending = false
                     AppLog.i("echo-detail autoplay key=$sourceKey id=$vodId index=${info.playIndex}")
@@ -2627,7 +2660,8 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         // 重建后的顺序就是连播顺序。
         commitVodInfo(info.copy(reverseSort = !info.reverseSort))
         // 落库：倒序是这部剧的观看偏好，下次进详情页 / 从缓存入口起播都要沿用。
-        insertVod()
+        // 但只能更新已有记录：没播过就点倒序不应凭空生成历史。
+        updateHistoryIfExists()
     }
 
     /**
@@ -2880,6 +2914,12 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         val info = vodInfo ?: return
         EpisodeTotals.putFromVod(info)
         HistoryWriter.write(firstsourceKey, info.copy(playNote = playNoteOf(info, info.playFlag, info.playIndex)))
+    }
+
+    private fun updateHistoryIfExists() {
+        val info = vodInfo ?: return
+        EpisodeTotals.putFromVod(info)
+        HistoryWriter.writeIfExists(firstsourceKey, info.copy(playNote = playNoteOf(info, info.playFlag, info.playIndex)))
     }
 
     private fun playNoteOf(info: VodInfo, flag: String?, index: Int): String {

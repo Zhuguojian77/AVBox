@@ -127,10 +127,10 @@ object EpisodeNameCleaner {
         RegexOption.IGNORE_CASE,
     )
 
-    /** 杜比：`杜比视界`、`杜比全景声`、`杜比`、`Dolby Vision`、`Dolby Atmos`、`Atmos`，统一归一为 `杜比`。 */
+    /** 杜比：`杜比视界`、`杜比全景声`、`杜比`、`Dolby Vision`、`Dolby Atmos`、`Atmos`、`DV`，统一归一为 `杜比`。 */
     private val DolbyPattern = Regex(
         "杜比视界|杜比全景声|杜比音效|杜比|" +
-            "(?:dolby\\s*vision|dolby\\s*atmos|dolby\\s*digital|dolby|atmos)(?![a-z])",
+            "(?:(?<![0-9a-z])dv(?![0-9a-z])|dolby\\s*vision|dolby\\s*atmos|dolby\\s*digital|dolby|atmos)(?![a-z])",
         RegexOption.IGNORE_CASE,
     )
 
@@ -143,8 +143,11 @@ object EpisodeNameCleaner {
             "|简繁中字|简体中字|繁體中字|繁体中文|简体中文|中字|简中|繁中|中文|双语|双字|中英",
     )
 
-    /** `国粤双语` 这类是音轨语言不是字幕，扫字幕前先抹掉。 */
-    private val AudioDualLanguagePattern = Regex("(?:国粤|国英|国语|粤语)\\s*双语")
+    /**
+     * `国粤双语` 这类是音轨语言不是字幕，扫字幕前先抹掉。
+     * 注意：`国英双语` 不是这里吞掉的，它按字幕处理（归一为 `中英`）。
+     */
+    private val AudioDualLanguagePattern = Regex("(?:国粤|国语|粤语)\\s*双语")
 
     /** 位深：`10bit`、`10-bit`、`10 bit`；带数字，必须整体剔除。 */
     private val BitDepthPattern = Regex(
@@ -154,7 +157,9 @@ object EpisodeNameCleaner {
 
     /** 音轨声道：`5.1`、`7.1.4`、`2.0声道`、`5.1ch`；否则点号转空格后会冒出 `5`、`1` 两个数字 token。 */
     private val AudioChannelPattern = Regex(
-        "(?<![\\d.])\\d\\.[0-8](?:\\.[0-8])?(?:\\s*(?:声道|channels?|ch|环绕))?(?![\\d.])",
+        // 允许前后是分隔符 `.`（`DTS.5.1` / `DTS5.1.mp4`）：这是真机 `E01`/`E05` 的根因。
+        // 只禁止紧邻数字（避免把 `91.5` 拆成 `1.5`），以及「点后还是数字」的小数延续。
+        "(?<!\\d)\\d\\.[0-8](?:\\.[0-8])?(?:\\s*(?:声道|channels?|ch|环绕))?(?!\\d|\\.\\d)",
         RegexOption.IGNORE_CASE,
     )
 
@@ -187,7 +192,8 @@ object EpisodeNameCleaner {
         Regex("(?<![0-9a-z])(?:web-?dl|webrip|blu-?ray|bdrip|hdtv|hdrip|dvdrip|remux)(?![0-9a-z])", RegexOption.IGNORE_CASE),
         Regex("(?<![0-9a-z])(?:aac|ac-?3|e-?ac-?3|ddp?\\d*(?:\\.\\d)?|flac|opus|truehd|atmos|dts(?:-hd)?)(?![0-9a-z])", RegexOption.IGNORE_CASE),
         Regex("(?<![0-9a-z])hdr(?![a-z])", RegexOption.IGNORE_CASE),
-        Regex("\\.(?:mp4|mkv|avi|flv|ts|m3u8|mov|wmv|rmvb|webm|iso)(?=\\s*$)", RegexOption.IGNORE_CASE),
+        // 扩展名不能只在 `$` 处匹配：`xxx.mkv【发布组】` 里扩展名后面还跟着中文括号。
+        Regex("\\.(?:mp4|mkv|avi|flv|ts|m3u8|mov|wmv|rmvb|webm|iso)(?![0-9a-z])", RegexOption.IGNORE_CASE),
     )
 
     /**
@@ -216,8 +222,16 @@ object EpisodeNameCleaner {
 
     /** 括号字符 / 分隔符：`stripNoise`、`bareEpisodeOf` 每次净化都会用到，必须预编译。 */
     private val BracketChars = Regex("[\\[\\]()【】{}]")
-    private val DotUnderscore = Regex("[._]+")
+    private val DotUnderscore = Regex("[._~]+")
     private val SpacedDash = Regex("\\s*-\\s*")
+
+    /** `【发布组/中文名】`：整段内容都不要（纯体积 `【3.96GB】` 例外，交给 `BracketedSize`）。 */
+    private val ReleaseGroupBracket = Regex("【\\s*[^】]*\\s*】")
+
+    private fun stripReleaseGroupBrackets(text: String): String =
+        ReleaseGroupBracket.replace(text) { match ->
+            if (BracketedSize.matches(match.value)) match.value else " "
+        }
 
     private class SizeHit(val raw: String, val tag: String)
 
@@ -247,8 +261,11 @@ object EpisodeNameCleaner {
      * @param index 当前名字在列表中的下标；列表为空或下标非法时按单集处理
      */
     fun clean(name: String?, episodeNames: List<String?>?, index: Int): String {
-        val raw = name?.trim().orEmpty()
-        if (raw.isEmpty()) return raw
+        val original = name?.trim().orEmpty()
+        if (original.isEmpty()) return original
+        // `【发布组/中文名】` 整段视为噪声（纯体积 `【3.96GB】` 除外）。
+        val raw = stripReleaseGroupBrackets(original).trim()
+        if (raw.isEmpty()) return original
         val ambiguousAsResolution = shouldTreatAmbiguousAsResolution(raw, episodeNames, index)
         val cacheKey = (if (ambiguousAsResolution) "A\u0000" else "E\u0000") + raw
         cleanCache[cacheKey]?.let { return it }
@@ -513,7 +530,8 @@ object EpisodeNameCleaner {
      * 的 `60` 被当成第 60 集，剧照角标显示 60。
      */
     internal fun stripEpisodeNoiseForMatch(text: String): String {
-        var rest = DuplicateCopyPattern.replace(text, " ")
+        var rest = stripReleaseGroupBrackets(text)
+        rest = DuplicateCopyPattern.replace(rest, " ")
         rest = BracketedSize.replace(rest, " ")
         rest = BareSize.replace(rest, " ")
         rest = DatePattern.replace(rest, " ")

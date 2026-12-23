@@ -82,6 +82,12 @@ class EpisodeMatcherTest {
     }
 
     @Test
+    fun episodeNumber_releaseGroupDigitsAreNotConcatenated() {
+        // 真机问题：`02` 和 `【G-广州13行】` 的 `13` 曾被拼成 213。
+        assertEquals(2, EpisodeMatcher.extractEpisodeNumber("[2.2GB]02_4K.mp4【G-广州13行】"))
+    }
+
+    @Test
     fun episodeNumber_cleanerContextStillResolves() {
         // 净化名必须能被解析回集号（历史续播依赖它）。
         assertEquals(2, EpisodeMatcher.extractEpisodeNumber(EpisodeNameCleaner.clean("斗破苍穹第4季 第02集")))

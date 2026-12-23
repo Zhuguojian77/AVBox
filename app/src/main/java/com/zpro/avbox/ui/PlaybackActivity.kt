@@ -18,6 +18,8 @@ import com.zpro.avbox.data.AppGraph
 import com.zpro.avbox.data.EpisodeMatcher
 import com.zpro.avbox.data.EpisodeTotals
 import com.zpro.avbox.data.HistoryWriter
+import com.zpro.avbox.event.UiChange
+import com.zpro.avbox.event.UiEvents
 import com.zpro.avbox.offline.OfflinePlayback
 import com.zpro.avbox.player.PageHost
 import com.zpro.avbox.player.PlaybackSession
@@ -31,6 +33,7 @@ import com.zpro.avbox.util.PermissionHelper
 import com.zpro.avbox.util.SpiderStorageNotice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -105,7 +108,7 @@ class PlaybackActivity : BaseActivity(), PageHost {
 
     private var playerCfgJob: Job? = null
 
-    private var selectionJob: Job? = null
+    private var historyJob: Job? = null
 
     private var startVod: VodInfo? = null
 
@@ -194,6 +197,7 @@ class PlaybackActivity : BaseActivity(), PageHost {
                 vm.prefetchOnlinePlaylist()
                 vm.setPlaylistListener { refreshSheetFromVm() }
                 startPlayback()
+                watchPlaybackStarted()
                 watchPlayerCfg()
                 watchEpisodeNameClean()
             }
@@ -214,6 +218,7 @@ class PlaybackActivity : BaseActivity(), PageHost {
         vm.prefetchOnlinePlaylist()
         vm.setPlaylistListener { refreshSheetFromVm() }
         startPlayback()
+        watchPlaybackStarted()
         watchPlayerCfg()
         watchEpisodeNameClean()
     }
@@ -286,7 +291,7 @@ class PlaybackActivity : BaseActivity(), PageHost {
      * 从缓存条目构造 `VodInfo`：只含已缓存完成的集，顺序跟随缓存页的自定义排序。
      *
      * 与旧 `OfflinePlayerActivity.beginPlayback` 同一口径；历史写入统一由 [HistoryWriter]
-     * 在 [startPlayback] 完成，不再单独写。
+     * 在真正起播后完成，不再单独写。
      */
     private suspend fun buildVodFromCache(groupKey: String, episodeIndex: Int): VodInfo? {
         val episodes = AppGraph.offlineRepository.allEpisodes()
@@ -357,11 +362,8 @@ class PlaybackActivity : BaseActivity(), PageHost {
             val container = ensurePlayContainer()
             val sourceKey = startSourceKey.ifEmpty { vod.sourceKey.orEmpty() }
             EpisodeTotals.putFromVod(vod)
-            HistoryWriter.writeEntry(
-                sourceKey,
-                historyInfo(vod),
-                cacheEntry = entryKind == PlaybackEntryKind.Cache,
-            )
+            // ⚠️ 历史不在这里写：此刻地址还没解析，失败/秒退也会留下记录。
+            // 真正起播（进度推进满 1 秒）后由 [watchPlaybackStarted] 写。
             // ⚠️ 入口类型与选集顺序必须在 setData **之前**声明：
             // 复用已有内核时 setData 可能同步走到 goPlayUrl，那里就会触发路径提示；
             // 晚一步设置会让首次提示被判定成「非首集」而静默跳过（真机表现：在线入口播缓存不提示）。
@@ -387,7 +389,9 @@ class PlaybackActivity : BaseActivity(), PageHost {
      */
     private fun watchPlaybackSignals() {
         lifecycleScope.launch {
-            vm.playSignal.collect {
+            // playSignal 是 StateFlow：订阅时会立刻收到初始值 0，
+            // 不能拿它再 setData 一次，否则会用 VM 里的旧集号覆盖 startVod 指定的起始集。
+            vm.playSignal.drop(1).collect {
                 val session = vm.preparePlaySession() ?: return@collect
                 playContainer?.setData(session)
                 scheduler().updateEpisodePlaylist(vm.playlist.value)
@@ -475,43 +479,57 @@ class PlaybackActivity : BaseActivity(), PageHost {
     }
 
     /**
+     * 真正开始播放后写历史。
+     *
+     * `UiChange.PlaybackStarted` 由 `PlaybackProgress` 在进度实际推进 ≥1 秒后发出，
+     * 与详情页「真正开始播这一集才算看过」同一口径；解析失败、没起播就退出时不会落库。
+     * 切集后新一集起播也会再次触发，顺带刷新 `playNote` / 集号。
+     */
+    private fun watchPlaybackStarted() {
+        historyJob?.cancel()
+        historyJob = lifecycleScope.launch {
+            UiEvents.changes.collect { change ->
+                if (change is UiChange.PlaybackStarted) writeHistoryForStartedPlayback()
+            }
+        }
+    }
+
+    private fun writeHistoryForStartedPlayback() {
+        val scheduler = playContainer?.scheduler ?: return
+        val playing = scheduler.vod() ?: return
+        if (!scheduler.isSameStartedContent()) return
+        val episodeName = playing.seriesMap?.get(playing.playFlag)
+            ?.getOrNull(playing.playIndex)?.name
+        val updated = playing.copy(
+            playNote = episodeName?.takeIf { it.isNotEmpty() } ?: playing.playNote.orEmpty(),
+        )
+        HistoryWriter.writeEntry(
+            updated.sourceKey.orEmpty().ifEmpty { startSourceKey },
+            historyInfo(updated),
+            cacheEntry = entryKind == PlaybackEntryKind.Cache,
+        )
+    }
+
+    /**
      * 播放参数（片头/片尾等）变化后写回历史。
      *
      * 与详情页同一条链路，只是这里没有 VM 的 `commitVodInfo`，直接按当前 vod 写。
+     * StateFlow 订阅的首个当前值必须丢弃，且只认已真正起播的当前内容。
      */
     private fun watchPlayerCfg() {
         playerCfgJob?.cancel()
         playerCfgJob = lifecycleScope.launch {
-            ensurePlayContainer().scheduler.persistedPlayerCfg.collect { cfg ->
-                val playing = playContainer?.scheduler?.vod() ?: return@collect
+            ensurePlayContainer().scheduler.persistedPlayerCfg.drop(1).collect { cfg ->
+                val scheduler = playContainer?.scheduler ?: return@collect
+                val playing = scheduler.vod() ?: return@collect
+                if (!scheduler.isSameStartedContent()) return@collect
                 if (cfg.isNullOrEmpty() || cfg == playing.playerCfg) return@collect
                 val updated = playing.copy(playerCfg = cfg)
                 HistoryWriter.writeEntry(
-                    updated.sourceKey.orEmpty(),
+                    updated.sourceKey.orEmpty().ifEmpty { startSourceKey },
                     historyInfo(updated),
                     cacheEntry = updated.offlineRecord,
                 )
-            }
-        }
-        watchSelection()
-    }
-
-    private fun watchSelection() {
-        selectionJob?.cancel()
-        selectionJob = lifecycleScope.launch {
-            ensurePlayContainer().scheduler.selection.collect {
-                val playing = playContainer?.scheduler?.vod() ?: return@collect
-                val updated = playing.copy(
-                    playNote = playing.seriesMap?.get(playing.playFlag)
-                        ?.getOrNull(playing.playIndex)?.name.orEmpty(),
-                )
-                HistoryWriter.writeEntry(
-                    updated.sourceKey.orEmpty(),
-                    historyInfo(updated),
-                    cacheEntry = updated.offlineRecord,
-                )
-                // 切集后的路径提示同样等「真正起播」那一刻（PlaybackController.goPlayUrl），
-                // 这里只同步历史，避免在地址解析完成前把在线误判成最终路径。
             }
         }
     }
@@ -532,7 +550,7 @@ class PlaybackActivity : BaseActivity(), PageHost {
     override fun onDestroy() {
         startJob?.cancel()
         playerCfgJob?.cancel()
-        selectionJob?.cancel()
+        historyJob?.cancel()
         playlistJob?.cancel()
         // 解绑：VM 的生命周期比页面长（复用同一份详情状态），留着会把刷新打到已销毁的容器上。
         vm.setPlaylistListener(null)

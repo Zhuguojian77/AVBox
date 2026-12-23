@@ -159,9 +159,11 @@ object EpisodeMatcher {
             if (matcher.find()) {
                 return Integer.parseInt(matcher.group(1))
             }
-            val number = text.replace(NonDigit, "")
-            if (!isEmpty(number)) {
-                return Integer.parseInt(number)
+            // 兜底只取**第一段**数字：此前是 `text.replace(NonDigit, "")` 把剩余数字全拼起来，
+            // 例如 `02` 和 `【G-广州13行】` 的 `13` 拼成 `213`（真机集号取成 213）。
+            val firstDigits = text.split(NonDigit).firstOrNull { it.isNotEmpty() }
+            if (!firstDigits.isNullOrEmpty()) {
+                return Integer.parseInt(firstDigits)
             }
         } catch (ignored: Exception) {
             AppLog.d("EpisodeMatcher", "episode number extract failed, name=$raw")

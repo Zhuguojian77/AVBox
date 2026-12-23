@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.imePadding
@@ -49,7 +48,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.LayerOutsets
@@ -909,11 +907,24 @@ private fun SheetTitleRow(
 /** 标题两端要给按钮让出的宽度（要容得下「下载 12 集」这类较长的确认文案）。 */
 private val SheetTitleSideInset = 96.dp
 
-/** 标题行按钮高度（行高本身自动，由标题或按钮撑开）。 */
-private val SheetHeaderButtonHeight = 38.dp
-
-/** 确认按钮禁用态的不透明度（与 ManageActionIcon 的 0.4 保持一致）。 */
-private const val SheetHeaderButtonDisabledAlpha = 0.4f
+/**
+ * 标题行按钮：与首页右上角按钮同一套液态玻璃（[AVBoxDialogButton]）。
+ */
+@Composable
+private fun SheetHeaderButton(
+    text: String,
+    onClick: () -> Unit,
+    emphasized: Boolean = false,
+    disabled: Boolean = false,
+) {
+    AVBoxDialogButton(
+        text = text,
+        onClick = onClick,
+        emphasized = emphasized,
+        enabled = !disabled,
+        height = 38.dp,
+    )
+}
 
 /** 侧滑面板没有拖拽把手，标题行自己留出与圆角匹配的上间距。 */
 private val SheetTitleRowTopEnd = 20.dp
@@ -930,46 +941,6 @@ private val SheetHandleHeight = 4.dp
 private val SheetHandleTopPadding = 12.dp
 private val SheetHandleBottomPadding = 20.dp
 private const val SheetHandleAlpha = 0.35f
-
-/**
- * 标题行按钮：与首页右上角按钮同一套液态玻璃（[dialogGlassButtonSurface]）。
- *
- * 弹窗 backdrop 不可用时（播放页面板等采样不到视频）自动退化成本地胶囊底色。
- */
-@Composable
-private fun SheetHeaderButton(
-    text: String,
-    onClick: () -> Unit,
-    emphasized: Boolean = false,
-    disabled: Boolean = false,
-) {
-    val fallbackColor = if (emphasized) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceBright
-    }
-    Box(
-        modifier = Modifier
-            .height(SheetHeaderButtonHeight)
-            .alpha(if (disabled) SheetHeaderButtonDisabledAlpha else 1f)
-            .dialogGlassButtonSurface(ContinuousCapsule, fallbackColor)
-            .clip(ContinuousCapsule)
-            .clickable(enabled = !disabled, onClick = onClick)
-            .padding(horizontal = 16.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (emphasized) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
-            maxLines = 1,
-        )
-    }
-}
 
 @Composable
 private fun sheetDragState(

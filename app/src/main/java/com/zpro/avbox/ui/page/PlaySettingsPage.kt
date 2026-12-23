@@ -3,13 +3,13 @@ package com.zpro.avbox.ui.page
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +28,7 @@ import com.zpro.avbox.player.effect.anime4k.Anime4kTier
 import com.zpro.avbox.player.state.PlaybackSettingsState
 import com.zpro.avbox.player.thirdparty.PlayerCatalog
 import com.zpro.avbox.ui.components.AVBoxAlertDialog
+import com.zpro.avbox.ui.components.AVBoxDialogButton
 import com.zpro.avbox.ui.components.AppTopBarScaffold
 import com.zpro.avbox.ui.components.LocalSheetDismiss
 import com.zpro.avbox.ui.components.LocalSheetDismissThen
@@ -300,21 +301,26 @@ fun PlaySettingsScreen(onNavigateBack: () -> Unit) {
             text = { Text(stringResource(R.string.dialog_kernel_prewarm_message)) },
             dismissButton = {
                 val dismiss = LocalSheetDismiss.current
-                TextButton(onClick = { dismiss() }) {
-                    Text(stringResource(R.string.dialog_kernel_prewarm_cancel))
-                }
+                AVBoxDialogButton(
+                    text = stringResource(R.string.dialog_kernel_prewarm_cancel),
+                    onClick = { dismiss() },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             },
             confirmButton = {
                 val dismissThen = LocalSheetDismissThen.current
-                TextButton(onClick = {
-                    dismissThen {
-                        PlaybackSettingsState.kernelPrewarm = true
-                        PlaybackService.onPrewarmPreferenceChanged(context, true)
-                        showPrewarmWarning = false
-                    }
-                }) {
-                    Text(stringResource(R.string.dialog_kernel_prewarm_confirm))
-                }
+                AVBoxDialogButton(
+                    text = stringResource(R.string.dialog_kernel_prewarm_confirm),
+                    onClick = {
+                        dismissThen {
+                            PlaybackSettingsState.kernelPrewarm = true
+                            PlaybackService.onPrewarmPreferenceChanged(context, true)
+                            showPrewarmWarning = false
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    emphasized = true,
+                )
             },
         )
     }

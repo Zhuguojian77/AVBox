@@ -74,8 +74,9 @@ fun SearchScreen(vm: SearchViewModel = rememberSearchViewModel()) {
     val running by vm.running.collectAsState()
     val hotSearch by vm.hotSearch.collectAsState()
     val suggest by vm.suggest.collectAsState()
+    val initialTitle = remember { activity?.intent?.getStringExtra("title").orEmpty() }
     var query by remember {
-        mutableStateOf(activity?.intent?.getStringExtra("title").orEmpty())
+        mutableStateOf(initialTitle)
     }
     var selectedSource by remember { mutableStateOf<String?>(null) }
     val history by vm.searchHistory.collectAsState()
@@ -120,6 +121,7 @@ fun SearchScreen(vm: SearchViewModel = rememberSearchViewModel()) {
                 query = query,
                 onQueryChange = { query = it },
                 onSearch = { submit(query) },
+                autoFocus = initialTitle.isEmpty(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 4.dp),

@@ -39,7 +39,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -64,6 +63,7 @@ import com.zpro.avbox.api.ApiConfig
 import com.zpro.avbox.ui.ConfigManageActivity
 import com.zpro.avbox.ui.components.AVBoxAlertDialog
 import com.zpro.avbox.ui.components.AVBoxBottomSheet
+import com.zpro.avbox.ui.components.AVBoxDialogButton
 import com.zpro.avbox.ui.components.CapsuleSegmentedButton
 import com.zpro.avbox.ui.components.AppTopBarScaffold
 import com.zpro.avbox.ui.components.EmptyStateView
@@ -432,13 +432,20 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
                 val dismissThen = LocalSheetDismissThen.current
                 // 必须把 pending 捕获进闭包：dismissThen 先跑 onDismissRequest（清空 pendingSwitch）
                 // 再跑附加动作，那时 VM 里已经读不到这次待切换的目标了。
-                TextButton(onClick = { dismissThen { vm.enableAndSwitch(pending) } }) {
-                    Text(stringResource(R.string.dialog_source_disabled_confirm))
-                }
+                AVBoxDialogButton(
+                    text = stringResource(R.string.dialog_source_disabled_confirm),
+                    onClick = { dismissThen { vm.enableAndSwitch(pending) } },
+                    modifier = Modifier.fillMaxWidth(),
+                    emphasized = true,
+                )
             },
             dismissButton = {
                 val dismissAnimated = LocalSheetDismiss.current
-                TextButton(onClick = { dismissAnimated() }) { Text(stringResource(R.string.common_cancel)) }
+                AVBoxDialogButton(
+                    text = stringResource(R.string.common_cancel),
+                    onClick = { dismissAnimated() },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             },
         )
     }
@@ -693,16 +700,17 @@ private fun AddSubscribeDialog(
     AVBoxAlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = title,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .fillMaxWidth()
+                        .padding(horizontal = 48.dp),
                 )
                 Box(
                     modifier = Modifier
+                        .align(Alignment.CenterEnd)
                         .size(40.dp)
                         .glassSurface(CircleShape, MaterialTheme.colorScheme.surfaceBright)
                         .clickable {
@@ -744,10 +752,13 @@ private fun AddSubscribeDialog(
         },
         confirmButton = {
             val dismissThen = LocalSheetDismissThen.current
-            TextButton(
+            AVBoxDialogButton(
+                text = stringResource(R.string.common_save),
                 onClick = { dismissThen { onSave(name.trim(), url.trim()) } },
+                modifier = Modifier.fillMaxWidth(),
+                emphasized = true,
                 enabled = url.isNotBlank(),
-            ) { Text(stringResource(R.string.common_save)) }
+            )
         },
     )
 }

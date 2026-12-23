@@ -101,14 +101,16 @@ fun Modifier.glassTopBarSurface(
     shape: Shape,
     fallbackColor: Color,
     pressEffect: Boolean = true,
-): Modifier = glassSurface(LocalTopBarGlassBackdrop.current, shape, fallbackColor, pressEffect)
+    dimAlpha: Float = 1f,
+): Modifier = glassSurface(LocalTopBarGlassBackdrop.current, shape, fallbackColor, pressEffect, dimAlpha)
 
 @Composable
 fun Modifier.glassSurface(
     shape: Shape,
     fallbackColor: Color,
     pressEffect: Boolean = true,
-): Modifier = glassSurface(emptyBackdrop(), shape, fallbackColor, pressEffect)
+    dimAlpha: Float = 1f,
+): Modifier = glassSurface(emptyBackdrop(), shape, fallbackColor, pressEffect, dimAlpha)
 
 /**
  * 弹窗标题行按钮底：沿用首页右上角按钮那套液态玻璃的**模糊 + 高光边框 + 阴影 + 按压形变**，
@@ -124,7 +126,9 @@ fun Modifier.glassSurface(
 internal fun Modifier.dialogGlassButtonSurface(
     shape: Shape,
     fallbackColor: Color,
+    dimAlpha: Float = 1f,
 ): Modifier {
+    if (dimAlpha < 1f) return disabledGlassSurface(shape, dimAlpha)
     val glassConfig = LiquidGlassState.config
     if (!glassConfig.controlsEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
         return this.clip(shape).background(fallbackColor)
@@ -161,6 +165,32 @@ internal fun Modifier.dialogGlassButtonSurface(
     )
         .then(interactiveHighlight.modifier)
         .then(interactiveHighlight.gestureModifier)
+}
+
+/**
+ * 禁用态玻璃按钮：改画不依赖背景的**中性灰底**，不做模糊/高光，
+ * 只保留投影（无 alpha 图层，投影不会被裁切），避免叠在深色背景上发黑。
+ */
+@Composable
+private fun Modifier.disabledGlassSurface(
+    shape: Shape,
+    dimAlpha: Float,
+): Modifier {
+    val isLightTheme = !isSystemInDarkTheme()
+    val containerColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    return this.drawBackdrop(
+        backdrop = emptyBackdrop(),
+        shape = { shape },
+        effects = {},
+        highlight = null,
+        shadow = {
+            Shadow(
+                radius = 8.dp,
+                color = Color.Black.copy((if (isLightTheme) 0.1f else 0.2f) * dimAlpha),
+            )
+        },
+        onDrawSurface = { drawRect(containerColor) },
+    )
 }
 
 /**
@@ -263,7 +293,9 @@ private fun Modifier.glassSurface(
     shape: Shape,
     fallbackColor: Color,
     pressEffect: Boolean,
+    dimAlpha: Float,
 ): Modifier {
+    if (dimAlpha < 1f) return disabledGlassSurface(shape, dimAlpha)
     val config = LiquidGlassState.config
     val glassEnabled = backdrop != null &&
         config.controlsEnabled &&

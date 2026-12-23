@@ -50,8 +50,8 @@ import com.zpro.avbox.ui.theme.ChipNoBorder
 import com.zpro.avbox.ui.theme.chipWhite
 import com.zpro.avbox.ui.components.AVBoxAlertDialog
 import com.zpro.avbox.ui.components.AVBoxBottomSheet
+import com.zpro.avbox.ui.components.AVBoxDialogButton
 import com.zpro.avbox.ui.components.LocalSheetDismissThen
-import androidx.compose.material3.TextButton
 
 private const val DownloadSheetHeightFraction = 0.62f
 
@@ -304,15 +304,20 @@ private fun OfflineNoticeDialog(onAccept: () -> Unit, onDismiss: () -> Unit) {
         text = { Text(stringResource(R.string.offline_notice_message)) },
         confirmButton = {
             val dismissThen = LocalSheetDismissThen.current
-            TextButton(onClick = { dismissThen { onAccept() } }) {
-                Text(stringResource(R.string.offline_notice_accept))
-            }
+            AVBoxDialogButton(
+                text = stringResource(R.string.offline_notice_accept),
+                onClick = { dismissThen { onAccept() } },
+                modifier = Modifier.fillMaxWidth(),
+                emphasized = true,
+            )
         },
         dismissButton = {
             val dismissThen = LocalSheetDismissThen.current
-            TextButton(onClick = { dismissThen { onDismiss() } }) {
-                Text(stringResource(R.string.common_cancel))
-            }
+            AVBoxDialogButton(
+                text = stringResource(R.string.common_cancel),
+                onClick = { dismissThen { onDismiss() } },
+                modifier = Modifier.fillMaxWidth(),
+            )
         },
     )
 }

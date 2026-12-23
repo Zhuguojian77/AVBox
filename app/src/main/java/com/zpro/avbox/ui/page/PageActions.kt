@@ -3,16 +3,15 @@ package com.zpro.avbox.ui.page
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
@@ -20,6 +19,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.zpro.avbox.R
 import com.zpro.avbox.ui.components.AVBoxAlertDialog
+import com.zpro.avbox.ui.components.AVBoxDialogButton
 import com.zpro.avbox.ui.components.LocalSheetDismiss
 import com.zpro.avbox.ui.components.LocalSheetDismissThen
 import com.zpro.avbox.ui.components.glassTopBarSurface
@@ -54,18 +54,22 @@ internal fun ManageActionIcon(
     onClick: () -> Unit,
     enabled: Boolean = true,
 ) {
+    val contentAlpha = if (enabled) 1f else 0.4f
     Box(
         modifier = Modifier
-            .alpha(if (enabled) 1f else 0.4f)
             .size(40.dp)
-            .glassTopBarSurface(CircleShape, MaterialTheme.colorScheme.surfaceBright)
+            .glassTopBarSurface(CircleShape, MaterialTheme.colorScheme.surfaceBright, dimAlpha = contentAlpha)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             painter = painterResource(iconRes),
             contentDescription = contentDescription,
-            tint = MaterialTheme.colorScheme.onSurface,
+            tint = if (enabled) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+            },
             modifier = Modifier.size(22.dp),
         )
     }
@@ -84,13 +88,20 @@ internal fun ConfirmDeleteDialog(
         text = { Text(text) },
         confirmButton = {
             val dismissThen = LocalSheetDismissThen.current
-            TextButton(onClick = { dismissThen { onConfirm(); onDismiss() } }) {
-                Text(stringResource(R.string.common_delete))
-            }
+            AVBoxDialogButton(
+                text = stringResource(R.string.common_delete),
+                onClick = { dismissThen { onConfirm(); onDismiss() } },
+                modifier = Modifier.fillMaxWidth(),
+                emphasized = true,
+            )
         },
         dismissButton = {
             val dismissAnimated = LocalSheetDismiss.current
-            TextButton(onClick = { dismissAnimated() }) { Text(stringResource(R.string.common_cancel)) }
+            AVBoxDialogButton(
+                text = stringResource(R.string.common_cancel),
+                onClick = { dismissAnimated() },
+                modifier = Modifier.fillMaxWidth(),
+            )
         },
     )
 }

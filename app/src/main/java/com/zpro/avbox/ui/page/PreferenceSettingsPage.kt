@@ -3,13 +3,13 @@ package com.zpro.avbox.ui.page
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.zpro.avbox.R
 import com.zpro.avbox.player.state.PlaybackSettingsState
 import com.zpro.avbox.ui.components.AVBoxAlertDialog
+import com.zpro.avbox.ui.components.AVBoxDialogButton
 import com.zpro.avbox.ui.components.AppTopBarScaffold
 import com.zpro.avbox.ui.components.LocalSheetDismiss
 import com.zpro.avbox.ui.components.LocalSheetDismissThen
@@ -310,16 +311,25 @@ private fun LanguageRow() {
             text = { Text(stringResource(R.string.settings_language_restart_message)) },
             dismissButton = {
                 val dismissAnimated = LocalSheetDismiss.current
-                TextButton(onClick = { dismissAnimated() }) { Text(stringResource(R.string.common_cancel)) }
+                AVBoxDialogButton(
+                    text = stringResource(R.string.common_cancel),
+                    onClick = { dismissAnimated() },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             },
             confirmButton = {
                 val dismissThen = LocalSheetDismissThen.current
-                TextButton(onClick = {
-                    dismissThen {
-                        pending = null
-                        restarting = true
-                    }
-                }) { Text(stringResource(R.string.common_confirm)) }
+                AVBoxDialogButton(
+                    text = stringResource(R.string.common_confirm),
+                    onClick = {
+                        dismissThen {
+                            pending = null
+                            restarting = true
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    emphasized = true,
+                )
             },
         )
     }

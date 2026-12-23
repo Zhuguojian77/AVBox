@@ -223,6 +223,34 @@ class EpisodeNameCleanerTest {
     }
 
     @Test
+    fun releaseGroupNameWithAudioAndBrackets_isHandled() {
+        // DTS5.1 / DTS.5.1 里的 5.1 不能被裸集号扫描成 E01/E05。
+        assertEquals(
+            "4K 60FPS[21.8GB]",
+            EpisodeNameCleaner.clean(
+                "[21.8GB]All.Wishes.Come.True.2026.2160p.HQ.WEB-DL.60fps.H.265.DTS5.1.mp4【B 8-仙】",
+            ),
+        )
+        // DV 归一为杜比；【⑧】整段视为发布组噪声。
+        assertEquals(
+            "4K HDR 60FPS 杜比[24.0GB]",
+            EpisodeNameCleaner.clean(
+                "[24.0GB]2026.2160p.60fps.HQ.WEB-DL.H265.DV.HDR.DTS.5.1.mkv【⑧】",
+            ),
+        )
+        // 国英双语 → 中英；.mkv 与【中文名】都不要。
+        assertEquals(
+            "中英[4.4GB]",
+            EpisodeNameCleaner.clean("[4.4GB]国英双语.mkv【蜘蛛侠4崭新之日(2026)】"),
+        )
+        // `01~4K` 里的 `~` 是分隔符：01 是集号，不能被 4K 抢走。
+        assertEquals(
+            "E01[977.1MB]",
+            EpisodeNameCleaner.clean("[977.1MB]01~4K.mp4【Z 蒸蒸丨R日上 (2026)】"),
+        )
+    }
+
+    @Test
     fun movie_doesNotKeepYearOrTitleWhenTagsExist() {
         // 年份不再保留。
         assertEquals("4K[1.2GB]", EpisodeNameCleaner.clean("[1.2GB]2026 4K.mp4"))

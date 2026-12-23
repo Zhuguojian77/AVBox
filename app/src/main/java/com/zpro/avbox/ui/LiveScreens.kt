@@ -48,7 +48,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,6 +82,7 @@ import com.zpro.avbox.bean.LiveChannelGroup
 import com.zpro.avbox.player.core.PlayState
 import com.zpro.avbox.ui.components.AVBoxAlertDialog
 import com.zpro.avbox.ui.components.AVBoxBottomSheet
+import com.zpro.avbox.ui.components.AVBoxDialogButton
 import com.zpro.avbox.ui.components.LoadStateBox
 import com.zpro.avbox.ui.components.LoadState
 import com.zpro.avbox.ui.components.LocalSheetDismiss
@@ -164,6 +164,7 @@ private fun LivePasswordDialog(
             OutlinedTextField(
                 value = password,
                 onValueChange = { password = it },
+                modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text(stringResource(R.string.live_password_hint)) },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
@@ -180,14 +181,21 @@ private fun LivePasswordDialog(
         },
         confirmButton = {
             val dismissThen = LocalSheetDismissThen.current
-            TextButton(
-                enabled = password.isNotBlank(),
+            AVBoxDialogButton(
+                text = stringResource(R.string.common_confirm),
                 onClick = { dismissThen { onConfirm(password.trim()) } },
-            ) { Text(stringResource(R.string.common_confirm)) }
+                modifier = Modifier.fillMaxWidth(),
+                emphasized = true,
+                enabled = password.isNotBlank(),
+            )
         },
         dismissButton = {
             val dismissAnimated = LocalSheetDismiss.current
-            TextButton(onClick = { dismissAnimated() }) { Text(stringResource(R.string.common_cancel)) }
+            AVBoxDialogButton(
+                text = stringResource(R.string.common_cancel),
+                onClick = { dismissAnimated() },
+                modifier = Modifier.fillMaxWidth(),
+            )
         },
     )
 }

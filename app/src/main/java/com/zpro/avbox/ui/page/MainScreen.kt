@@ -12,7 +12,6 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
@@ -30,8 +29,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
@@ -40,7 +37,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ShortNavigationBar
 import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -74,13 +70,12 @@ import com.zpro.avbox.R
 import com.zpro.avbox.server.ControlManager
 import com.zpro.avbox.ui.LivePlayActivity
 import com.zpro.avbox.ui.components.AVBoxAlertDialog
+import com.zpro.avbox.ui.components.AVBoxDialogButton
 import com.zpro.avbox.ui.components.LocalDialogBackdrop
 import com.zpro.avbox.ui.components.LocalDialogBackdropHostView
 import com.zpro.avbox.ui.components.LocalTopBarGlassPauseRecording
 import com.zpro.avbox.ui.components.LocalSheetDismissThen
 import com.zpro.avbox.ui.components.LocalSheetHost
-import com.zpro.avbox.ui.components.PressMorphButtonShapes
-import com.zpro.avbox.ui.components.pressScale
 import com.zpro.avbox.ui.components.SheetHost
 import com.zpro.avbox.ui.components.SheetHostState
 import com.zpro.avbox.ui.currentWindowWidthClass
@@ -124,25 +119,21 @@ private fun BootErrorDialog(msg: String) {
         title = { Text(stringResource(R.string.config_load_failed)) },
         text = { Text(msg) },
         confirmButton = {
-            // 与缺省页的重试按钮同款（有底色的胶囊），别用裸 TextButton：
-            // 断网首屏就停在这，用户看到的第一个按钮必须是可点的主按钮。
             val dismissThen = LocalSheetDismissThen.current
-            val interactionSource = remember { MutableInteractionSource() }
-            Button(
+            AVBoxDialogButton(
+                text = stringResource(R.string.common_retry),
                 onClick = { dismissThen { AppBootstrap.retry() } },
-                modifier = Modifier.pressScale(interactionSource),
-                shapes = PressMorphButtonShapes,
-                colors = ButtonDefaults.filledTonalButtonColors(),
-                interactionSource = interactionSource,
-            ) {
-                Text(stringResource(R.string.common_retry))
-            }
+                modifier = Modifier.fillMaxWidth(),
+                emphasized = true,
+            )
         },
         dismissButton = {
             val dismissThen = LocalSheetDismissThen.current
-            TextButton(onClick = { dismissThen { AppBootstrap.continueOffline() } }) {
-                Text(stringResource(R.string.common_cancel))
-            }
+            AVBoxDialogButton(
+                text = stringResource(R.string.common_cancel),
+                onClick = { dismissThen { AppBootstrap.continueOffline() } },
+                modifier = Modifier.fillMaxWidth(),
+            )
         },
     )
 }

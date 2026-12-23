@@ -22,6 +22,26 @@ object HistoryWriter {
     }
 
     /**
+     * 只在已有历史行时更新，不会新建记录。
+     *
+     * 详情页上有些偏好（例如倒序）挂在历史行里，但用户没播过这部剧时不该因此凭空生成一条历史。
+     */
+    fun writeIfExists(sourceKey: String, info: VodInfo) {
+        writer.execute {
+            val vodId = info.id.orEmpty()
+            if (vodId.isEmpty()) return@execute
+            val existing = try {
+                runBlocking { AppGraph.historyRepository.getVodInfo(sourceKey, vodId) }
+            } catch (th: Throwable) {
+                AppLog.e("HistoryWriter", "echo-history lookup failed: " + th, th)
+                return@execute
+            }
+            if (existing == null) return@execute
+            writeNow(sourceKey, info)
+        }
+    }
+
+    /**
      * 从**缓存入口**开始播放时写入。
      *
      * 「一部剧一条历史」之后与 [write] 落的是同一行，区别只在 `origin`（表达「最近一次从哪个入口播的」），

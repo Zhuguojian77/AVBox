@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -47,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import com.zpro.avbox.R
 import com.zpro.avbox.ui.components.AVBoxIconAction
 import com.zpro.avbox.ui.components.IconActionIconEdgeOffset
+import com.zpro.avbox.ui.components.IconActionTouchSize
 import com.zpro.avbox.ui.components.clearFocusOnDrag
 import com.zpro.avbox.ui.settings.UiSettingsState
 
@@ -168,7 +170,11 @@ internal fun SearchIdleContent(
                 stringResource(R.string.search_suggest)
             }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                // 固定最小高度与图标按钮点击区一致：输入文字后右侧隐藏按钮消失时行高不变，
+                // 下方建议内容不会突然往上跳。
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = IconActionTouchSize),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(

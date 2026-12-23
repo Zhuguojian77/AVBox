@@ -107,7 +107,7 @@ internal val PanelAlphaTweenSpec: TweenSpec<Float> =
 private val IconActionIconSize = 20.dp
 
 /** 图标按钮的点击区（含涟漪）直径；图标本身保持 20dp，只调整可点范围。 */
-private val IconActionTouchSize = 32.dp
+internal val IconActionTouchSize = 32.dp
 
 /** 无底色的图标按钮：只有图标与圆形涟漪点击态，供搜索栏尾随按钮与标题行操作共用。 */
 @Composable

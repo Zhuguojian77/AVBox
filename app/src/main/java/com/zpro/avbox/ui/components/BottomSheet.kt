@@ -860,6 +860,7 @@ private fun SheetTitleRow(
     onCancel: () -> Unit,
     onConfirm: () -> Unit,
 ) {
+    val hasSideButtons = cancelEnabled || confirmEnabled || confirmDisabled
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -879,11 +880,14 @@ private fun SheetTitleRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
-                // 标题铺满整行居中，两侧按钮浮在两端：只显示一个按钮时标题也不会被挤偏。
+                // 标题铺满整行居中，两侧按钮浮在两端：只显示一个按钮时标题也不会被挤偏；
+                // 两侧都没有按钮时不再预留按钮宽度，标题直接撑满整行。
                 modifier = Modifier
                     .align(Alignment.Center)
                     .fillMaxWidth()
-                    .padding(horizontal = SheetTitleSideInset),
+                    .then(
+                        if (hasSideButtons) Modifier.padding(horizontal = SheetTitleSideInset) else Modifier,
+                    ),
             )
         }
         if (cancelEnabled) {

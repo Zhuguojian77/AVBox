@@ -2,7 +2,6 @@ package com.zpro.avbox.ui.components
 
 import android.os.Build
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
+import com.zpro.avbox.ui.theme.Motion
 
 private const val HOME_HERO_BACKDROP_SCALE = 1.3f
 
@@ -57,7 +57,7 @@ internal fun HomeHeroBackdrop(
     ) {
         Crossfade(
             targetState = pic,
-            animationSpec = tween(200),
+            animationSpec = Motion.contentFadeSpring,
             label = "homeHeroBackdrop",
         ) { target ->
             if (target.isNotEmpty()) {

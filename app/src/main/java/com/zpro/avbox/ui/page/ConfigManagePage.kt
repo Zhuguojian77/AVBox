@@ -1,5 +1,7 @@
 package com.zpro.avbox.ui.page
 
+import com.zpro.avbox.ui.theme.Motion
+
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -168,9 +170,9 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
             AnimatedContent(
                 targetState = manageMode && currentItems.isNotEmpty() && !isTmdb,
                 transitionSpec = {
-                    (fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMedium)) +
-                        scaleIn(initialScale = 0.8f, animationSpec = spring(stiffness = Spring.StiffnessMedium)))
-                        .togetherWith(fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMedium)))
+                    (fadeIn(animationSpec = Motion.actionSpring) +
+                        scaleIn(initialScale = 0.8f, animationSpec = Motion.actionSpring))
+                        .togetherWith(fadeOut(animationSpec = Motion.actionSpring))
                 },
                 label = "configTopAction",
             ) { managing ->
@@ -261,13 +263,13 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
                 transitionSpec = {
                     val toRight = targetState.ordinal > initialState.ordinal
                     (
-                        slideInHorizontally(spring(stiffness = Spring.StiffnessMedium)) { full ->
+                        slideInHorizontally(Motion.actionSlideSpring) { full ->
                             if (toRight) full / 4 else -full / 4
-                        } + fadeIn(spring(stiffness = Spring.StiffnessMedium))
+                        } + fadeIn(Motion.actionSpring)
                         ).togetherWith(
-                        slideOutHorizontally(spring(stiffness = Spring.StiffnessMedium)) { full ->
+                        slideOutHorizontally(Motion.actionSlideSpring) { full ->
                             if (toRight) -full / 4 else full / 4
-                        } + fadeOut(spring(stiffness = Spring.StiffnessMedium))
+                        } + fadeOut(Motion.actionSpring)
                     )
                 },
                 label = "configSegment",
@@ -347,7 +349,11 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
                                         stringResource(R.string.config_current_vod_source, vodBadge)
                                     },
                                     onFollow = { vm.followLiveNow() },
-                                    modifier = Modifier.animateItem(),
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = Motion.contentFadeSpring,
+                                        placementSpec = Motion.placementSpring,
+                                        fadeOutSpec = Motion.contentFadeSpring,
+                                    ),
                                 )
                             }
                         }
@@ -362,7 +368,11 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
                                     )
                             }
                             SubscribeCard(
-                                modifier = Modifier.animateItem(),
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = Motion.contentFadeSpring,
+                                    placementSpec = Motion.placementSpring,
+                                    fadeOutSpec = Motion.contentFadeSpring,
+                                ),
                                 item = item,
                                 active = inUse,
                                 disabled = item.url in disabledUrls,
@@ -643,9 +653,9 @@ private fun SubscribeCard(
             AnimatedContent(
                 targetState = manageMode,
                 transitionSpec = {
-                    (fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMedium)) +
-                        scaleIn(initialScale = 0.7f, animationSpec = spring(stiffness = Spring.StiffnessMedium)))
-                        .togetherWith(fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMedium)))
+                    (fadeIn(animationSpec = Motion.actionSpring) +
+                        scaleIn(initialScale = 0.7f, animationSpec = Motion.actionSpring))
+                        .togetherWith(fadeOut(animationSpec = Motion.actionSpring))
                 },
                 label = "configRowControl",
             ) { managing ->

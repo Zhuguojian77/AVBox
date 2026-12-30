@@ -1,6 +1,7 @@
 package com.zpro.avbox.ui.components
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zpro.avbox.R
+import com.zpro.avbox.ui.theme.Motion
 import com.zpro.avbox.ui.theme.cardContainer
 
 private val RowLeadingIconSize = 24.dp
@@ -332,10 +334,15 @@ fun SettingsOptionRow(
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val titleColor by animateColorAsState(
+            targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            animationSpec = Motion.colorTween,
+            label = "settingsOptionColor",
+        )
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            color = titleColor,
             modifier = Modifier.weight(1f),
         )
         trailing?.invoke()

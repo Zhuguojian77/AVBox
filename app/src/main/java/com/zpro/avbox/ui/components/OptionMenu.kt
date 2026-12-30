@@ -68,41 +68,11 @@ import androidx.compose.ui.window.PopupProperties
 import com.zpro.avbox.R
 import com.zpro.avbox.ui.theme.ContinuousMenuContainer
 import com.zpro.avbox.ui.theme.ContinuousMenuItem
+import com.zpro.avbox.ui.theme.Motion
 private val OptionMenuMinWidth = 156.dp
 
 /** 与 Material3 菜单面板原有的上下内边距一致。 */
 private val MenuVerticalPadding = 8.dp
-
-/**
- * 面板类弹层（下拉菜单 / 底部弹窗 / 侧边弹窗）共用的进出场动效参数：
- * 缩放用偏稳的弹簧、透明度用平滑淡入淡出；弹簧与 tween 都天然可逆，
- * 出场直接复用同一条曲线反向播放。
- */
-internal const val PanelEnterScale = 0.9f
-
-internal val PanelScaleSpringSpec: SpringSpec<Float> =
-    spring(
-        dampingRatio = 0.82f,
-        stiffness = Spring.StiffnessMediumLow,
-        // 收紧收尾阈值：默认 0.01f 对 0..1 的进度来说等于在离终点还差 1% 时直接跳到目标值，
-        // 位移类动画（弹窗整屏滑动）会看到最后一帧「跳变」一下；调小后收尾肉眼不可察。
-        visibilityThreshold = 0.0005f,
-    )
-
-/**
- * 位移动画（底部 / 侧边弹窗滑入滑出）专用：临界阻尼、无过冲。
- * 同一弹簧用在整屏位移上时 1% 左右的过冲会放大成约 8~10dp 的回弹；
- * 临界阻尼既保留舒缓和收尾，又不会回弹。
- */
-internal val PanelSlideSpringSpec: SpringSpec<Float> =
-    spring(
-        dampingRatio = 1f,
-        stiffness = Spring.StiffnessMediumLow,
-        visibilityThreshold = 0.0003f,
-    )
-
-internal val PanelAlphaTweenSpec: TweenSpec<Float> =
-    tween(durationMillis = 210, easing = FastOutSlowInEasing)
 
 private val IconActionIconSize = 20.dp
 
@@ -160,7 +130,12 @@ internal fun AVBoxMenuPopup(
 ) {
     // 磨砂采样：Popup 是独立窗口，必须按屏幕坐标差校正 backdrop 采样位置（否则采到页面左上角）。
     // 没有 backdrop 的宿主会由 dropdownMenuSurface 自动回落到实色。
-    val popupBackdrop = rememberPopupBackdrop(LocalDialogBackdrop.current)
+    // 弹层内部打开的菜单：页面层 + 弹层内容层（白底列表等）一起采样；
+    // 不在弹层里时 overlay 为 null，退回只采页面。
+    val popupBackdrop = rememberPopupBackdrop(
+        base = LocalDialogBackdrop.current,
+        overlay = LocalSheetBackdrop.current,
+    )
     val density = LocalDensity.current
     val insetPx = with(density) { PopupMenuShadowInset.roundToPx() }
     val basePositionProvider = MenuDefaults.rememberDropdownMenuPopupPositionProvider(
@@ -185,11 +160,11 @@ internal fun AVBoxMenuPopup(
         transitionState.targetState = expanded && popupLaidOut
         val transition = rememberTransition(transitionState, label = "MenuPopup")
         val menuScale = transition.animateFloat(
-            transitionSpec = { PanelScaleSpringSpec },
+            transitionSpec = { Motion.panelScaleSpring },
             label = "menuScale",
-        ) { visible -> if (visible) 1f else PanelEnterScale }
+        ) { visible -> if (visible) 1f else Motion.PANEL_ENTER_SCALE }
         val menuAlpha = transition.animateFloat(
-            transitionSpec = { PanelAlphaTweenSpec },
+            transitionSpec = { Motion.panelAlphaTween },
             label = "menuAlpha",
         ) { visible -> if (visible) 1f else 0f }
         Popup(

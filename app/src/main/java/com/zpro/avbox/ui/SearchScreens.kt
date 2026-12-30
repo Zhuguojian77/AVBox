@@ -74,6 +74,7 @@ import com.zpro.avbox.ui.components.clearFocusOnDrag
 import com.zpro.avbox.ui.components.glassSurface
 import com.zpro.avbox.ui.WindowSize
 import com.zpro.avbox.ui.theme.ContinuousMenuItem
+import com.zpro.avbox.ui.theme.Motion
 import com.zpro.avbox.ui.theme.cardContainer
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -258,7 +259,11 @@ internal fun RailResults(
                     name = result.sourceName,
                     selected = selectedSource == result.sourceKey,
                     onClick = { onSelectSource(result.sourceKey) },
-                    modifier = Modifier.animateItem(),
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = Motion.contentFadeSpring,
+                        placementSpec = Motion.placementSpring,
+                        fadeOutSpec = Motion.contentFadeSpring,
+                    ),
                 )
             }
         }

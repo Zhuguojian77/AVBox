@@ -1,5 +1,6 @@
 package com.zpro.avbox.ui.music
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -83,6 +84,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.zpro.avbox.R
 import com.zpro.avbox.ui.player.CastSheet
 import com.zpro.avbox.ui.components.AVBoxBottomSheet
@@ -94,6 +98,8 @@ import com.zpro.avbox.ui.components.TopBarActionBox
 import com.zpro.avbox.ui.components.glassTopBarSurface
 import com.zpro.avbox.ui.player.PlayerTipState
 import com.zpro.avbox.ui.theme.AppThemeState
+import com.zpro.avbox.ui.theme.Motion
+import com.zpro.avbox.ui.theme.rememberReducedMotion
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.Dispatchers
@@ -416,12 +422,12 @@ private fun BottomActionItem(
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.94f else 1f,
-        animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = Motion.pressSpring,
         label = "bottomActionScale",
     )
     val background by animateColorAsState(
         targetValue = if (active) activeColor else MaterialTheme.colorScheme.surfaceBright,
-        animationSpec = tween(durationMillis = 250),
+        animationSpec = Motion.colorTween,
         label = "bottomActionColor",
     )
     Box(
@@ -471,6 +477,7 @@ private fun segmentShape(index: Int, count: Int): Shape = when (index) {
 @Composable
 private fun MusicCover(artwork: String, side: Dp, onSeed: (Int?) -> Unit) {
     val scope = rememberCoroutineScope()
+    val context = LocalPlatformContext.current
     Box(
         modifier = Modifier
             .size(side)
@@ -478,28 +485,42 @@ private fun MusicCover(artwork: String, side: Dp, onSeed: (Int?) -> Unit) {
             .background(MaterialTheme.colorScheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center,
     ) {
-        if (artwork.isNotEmpty()) {
-            AsyncImage(
-                model = artwork,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-                onSuccess = { result ->
-                    val image = result.result.image
-                    scope.launch {
-                        val argb = withContext(Dispatchers.Default) { ImagePalette.seedOf(image) }
-                        onSeed(argb)
-                    }
-                },
-                onError = { onSeed(null) },
-            )
-        } else {
-            Icon(
-                imageVector = Icons.Filled.MusicNote,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(72.dp),
-            )
+        // 切歌时封面交叉淡入淡出，新图加载完成再淡入，不再瞬间换图。
+        Crossfade(
+            targetState = artwork,
+            animationSpec = Motion.contentFadeSpring,
+            label = "musicCover",
+        ) { art ->
+            if (art.isNotEmpty()) {
+                val request = remember(art, context) {
+                    ImageRequest.Builder(context)
+                        .data(art)
+                        .crossfade(true)
+                        .build()
+                }
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                    onSuccess = { result ->
+                        if (art != artwork) return@AsyncImage
+                        val image = result.result.image
+                        scope.launch {
+                            val argb = withContext(Dispatchers.Default) { ImagePalette.seedOf(image) }
+                            onSeed(argb)
+                        }
+                    },
+                    onError = { if (art == artwork) onSeed(null) },
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.MusicNote,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(72.dp),
+                )
+            }
         }
     }
 }
@@ -554,10 +575,16 @@ private fun MusicLyrics(
     ) {
         itemsIndexed(lines) { index, line ->
             val active = index == current
+            // 当前句着色渐变，切句不硬闪。
+            val textColor by animateColorAsState(
+                targetValue = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                animationSpec = Motion.colorTween,
+                label = "lyricLineColor",
+            )
             Text(
                 text = line.text,
                 style = if (active) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
-                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = textColor,
                 fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
@@ -588,8 +615,9 @@ private fun MusicWaveProgress(
     val fraction = if (dragging) dragFraction else (positionMs.toFloat() / duration).coerceIn(0f, 1f)
 
     val phaseState = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(playing) {
-        if (!playing) {
+    val reducedMotion = rememberReducedMotion()
+    LaunchedEffect(playing, reducedMotion) {
+        if (!playing || reducedMotion) {
             phaseState.value = 0f
             return@LaunchedEffect
         }

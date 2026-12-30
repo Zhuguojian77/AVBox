@@ -3,6 +3,9 @@
 package com.zpro.avbox.ui
 
 import android.content.res.Configuration
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -92,10 +95,15 @@ import com.zpro.avbox.ui.components.SettingsCardPosition
 import com.zpro.avbox.ui.components.SettingsGroup
 import com.zpro.avbox.ui.components.SettingsOptionRow
 import com.zpro.avbox.ui.components.SettingsSwitchRow
+import com.zpro.avbox.ui.theme.Motion
 import com.zpro.avbox.ui.theme.cardContainer
 import java.util.ArrayList
 import java.util.Date
 import kotlin.math.max
+
+/** 直播画面叠层（分辨率角标 / 时移条等）淡入淡出，与全项目内容切换同一弹簧。 */
+private val TouchFadeIn = fadeIn(Motion.actionSpring)
+private val TouchFadeOut = fadeOut(Motion.actionSpring)
 
 @Composable
 internal fun LiveScreen(state: LivePlayUiState, actions: LivePlayActions) {
@@ -237,6 +245,10 @@ private fun LiveReadyContent(state: LivePlayUiState, actions: LivePlayActions) {
 @Composable
 private fun PlayerArea(state: LivePlayUiState, actions: LivePlayActions, modifier: Modifier) {
     val videoView = actions.player.videoView()
+    val hint = state.player.gestureHintText
+    // 提示退场期间文案要保留到淡出结束，否则会先变成空胶囊再消失。
+    var lastHint by remember { mutableStateOf("") }
+    LaunchedEffect(hint) { if (hint != null) lastHint = hint }
     Box(modifier = modifier.background(Color.Black)) {
         if (videoView != null) {
             AndroidView(
@@ -244,7 +256,12 @@ private fun PlayerArea(state: LivePlayUiState, actions: LivePlayActions, modifie
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        if (state.player.snapshotVisible) {
+        AnimatedVisibility(
+            visible = state.player.snapshotVisible,
+            enter = fadeIn(Motion.actionSpring),
+            exit = fadeOut(Motion.actionSpring),
+            modifier = Modifier.fillMaxSize(),
+        ) {
             Box(modifier = Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
                 state.player.snapshotBitmap?.let { bitmap ->
                     Image(
@@ -257,14 +274,22 @@ private fun PlayerArea(state: LivePlayUiState, actions: LivePlayActions, modifie
                 CircularProgressIndicator(modifier = Modifier.size(36.dp), strokeWidth = 3.dp)
             }
         }
-        if (!state.player.snapshotVisible &&
-            (state.player.playState == PlayState.PREPARING || state.player.playState == PlayState.BUFFERING)
+        AnimatedVisibility(
+            visible = !state.player.snapshotVisible &&
+                (state.player.playState == PlayState.PREPARING || state.player.playState == PlayState.BUFFERING),
+            enter = fadeIn(Motion.actionSpring),
+            exit = fadeOut(Motion.actionSpring),
+            modifier = Modifier.align(Alignment.Center),
         ) {
-            CircularProgressIndicator(modifier = Modifier.align(Alignment.Center).size(40.dp), color = Color.White)
+            CircularProgressIndicator(modifier = Modifier.size(40.dp), color = Color.White)
         }
-        if (state.player.resolutionVisible && state.player.resolutionText.isNotEmpty()) {
+        AnimatedVisibility(
+            visible = state.player.resolutionVisible && state.player.resolutionText.isNotEmpty(),
+            enter = TouchFadeIn,
+            exit = TouchFadeOut,
+            modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+        ) {
             Surface(
-                modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
                 shape = RoundedCornerShape(6.dp),
                 color = Color.Black.copy(alpha = 0.55f),
             ) {
@@ -276,27 +301,36 @@ private fun PlayerArea(state: LivePlayUiState, actions: LivePlayActions, modifie
                 )
             }
         }
-        state.player.gestureHintText?.let { hint ->
+        AnimatedVisibility(
+            visible = hint != null,
+            enter = Motion.scaleFadeEnter(initialScale = 0.94f),
+            exit = fadeOut(Motion.actionSpring),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
             Surface(
-                modifier = Modifier.align(Alignment.Center),
                 shape = RoundedCornerShape(10.dp),
                 color = Color.Black.copy(alpha = 0.6f),
             ) {
                 Text(
-                    text = hint,
+                    text = hint ?: lastHint,
                     color = Color.White,
                     fontSize = 14.sp,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                 )
             }
         }
-        if (state.timeshift.isBackState && state.overlay.visible) {
+        AnimatedVisibility(
+            visible = state.timeshift.isBackState && state.overlay.visible,
+            enter = TouchFadeIn,
+            exit = TouchFadeOut,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
             TimeshiftBar(
                 timeshift = state.timeshift,
                 paused = state.player.playState == PlayState.PAUSED,
                 onSeek = actions.player.onTimeshiftSeek,
                 onTogglePlay = actions.player.onTimeshiftTogglePlay,
-                modifier = Modifier.align(Alignment.BottomCenter),
+                modifier = Modifier,
             )
         }
         if (!state.frame.isFullBox) {

@@ -2,6 +2,8 @@
 
 package com.zpro.avbox.ui
 
+import com.zpro.avbox.ui.theme.Motion
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -123,8 +125,8 @@ internal fun SearchIdleContent(
                     contentKey = { it.isEmpty() },
                     transitionSpec = {
                         (
-                            fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) togetherWith
-                                fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+                            fadeIn(animationSpec = Motion.contentFadeSpring) togetherWith
+                                fadeOut(animationSpec = Motion.contentFadeSpring)
                             ).using(SizeTransform(clip = false))
                     },
                     label = "searchHistory",
@@ -203,8 +205,8 @@ internal fun SearchIdleContent(
                     contentKey = { it.isEmpty() },
                     transitionSpec = {
                         (
-                            fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) togetherWith
-                                fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+                            fadeIn(animationSpec = Motion.contentFadeSpring) togetherWith
+                                fadeOut(animationSpec = Motion.contentFadeSpring)
                             ).using(SizeTransform(clip = false))
                     },
                     label = "searchSuggest",

@@ -1,5 +1,8 @@
 package com.zpro.avbox.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +44,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.zpro.avbox.bean.Movie
 import com.zpro.avbox.bean.TMDB_SOURCE_KEY
+import com.zpro.avbox.ui.theme.Motion
 import com.zpro.avbox.util.AppLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -213,18 +217,27 @@ fun HeroSpotlight(
 
 @Composable
 private fun HeroSpotlightCaption(video: Movie.Video) {
-    Text(
-        text = video.name ?: "",
-        style = MaterialTheme.typography.headlineSmall,
-        fontWeight = FontWeight(800),
-        color = MaterialTheme.colorScheme.onSurface,
-        textAlign = TextAlign.Center,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 24.dp, end = 24.dp),
-    )
+    // 换页时剧名交叉淡入淡出，不再是滑到一半时硬切文字。
+    AnimatedContent(
+        targetState = video.name.orEmpty(),
+        transitionSpec = { Motion.contentTransform },
+        contentAlignment = Alignment.Center,
+        label = "heroCaption",
+        modifier = Modifier.fillMaxWidth(),
+    ) { title ->
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight(800),
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 24.dp, end = 24.dp),
+        )
+    }
 }
 
 @Composable
@@ -238,18 +251,27 @@ private fun HeroSpotlightDots(count: Int, selected: Int) {
     ) {
         repeat(count) { index ->
             val active = index == selected
+            // 指示点选中态：宽度弹性伸缩 + 颜色渐变，说明「切到哪一页」。
+            val width by animateDpAsState(
+                targetValue = if (active) 18.dp else 6.dp,
+                animationSpec = Motion.pressDpSpring,
+                label = "heroDotWidth",
+            )
+            val color by animateColorAsState(
+                targetValue = if (active) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f)
+                },
+                animationSpec = Motion.colorTween,
+                label = "heroDotColor",
+            )
             Box(
                 modifier = Modifier
                     .padding(horizontal = 3.dp)
-                    .size(width = if (active) 18.dp else 6.dp, height = 6.dp)
+                    .size(width = width, height = 6.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(
-                        if (active) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f)
-                        },
-                    ),
+                    .background(color),
             )
         }
     }

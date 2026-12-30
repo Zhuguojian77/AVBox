@@ -57,7 +57,8 @@ internal val LocalDialogBlurEnabled = compositionLocalOf { true }
  * 让模糊落在菜单真正背后那块内容上。
  */
 internal class PopupOffsetBackdrop(
-    private val layer: LayerBackdrop,
+    /** 按从下到上的顺序叠加：页面层在前，弹层内容层（如有）在后。 */
+    private val layers: List<LayerBackdrop>,
     private val hostView: View,
 ) : Backdrop {
     override val isCoordinatesDependent: Boolean = true
@@ -83,16 +84,22 @@ internal class PopupOffsetBackdrop(
         val dx = (popupPos[0] - hostPos[0]) + nodeOffsetX
         val dy = (popupPos[1] - hostPos[1]) + nodeOffsetY
         withTransform({ translate(-dx, -dy) }) {
-            drawLayer(layer.graphicsLayer)
+            // 先铺页面层，再叠弹层内容层：弹层里的菜单才能采到白底列表项 + 遮罩，
+            // 而不是只采到被弹层遮住的页面（页面层在弹层打开期间是冻结的）。
+            layers.forEach { drawLayer(it.graphicsLayer) }
         }
     }
 }
 
 @Composable
-internal fun rememberPopupBackdrop(base: LayerBackdrop?): PopupOffsetBackdrop? {
+internal fun rememberPopupBackdrop(
+    base: LayerBackdrop?,
+    overlay: LayerBackdrop? = null,
+): PopupOffsetBackdrop? {
     val hostView = LocalDialogBackdropHostView.current
-    return remember(base, hostView) {
-        if (base != null && hostView != null) PopupOffsetBackdrop(base, hostView) else null
+    val layers = remember(base, overlay) { listOfNotNull(base, overlay) }
+    return remember(layers, hostView) {
+        if (layers.isNotEmpty() && hostView != null) PopupOffsetBackdrop(layers, hostView) else null
     }
 }
 

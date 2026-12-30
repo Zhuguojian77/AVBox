@@ -38,10 +38,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -85,6 +88,7 @@ import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.zpro.avbox.R
 import com.zpro.avbox.ui.player.PLAYER_PRESS_SCALE
 import com.zpro.avbox.ui.components.AVBoxOptionMenu
@@ -105,6 +109,8 @@ import com.zpro.avbox.ui.components.resolveHeroRating
 import com.zpro.avbox.ui.components.tmdbUrlOf
 import com.zpro.avbox.ui.page.TmdbPosterStyle
 import com.zpro.avbox.ui.theme.AppThemeState
+import com.zpro.avbox.ui.theme.Motion
+import com.zpro.avbox.ui.theme.rememberReducedMotion
 import com.zpro.avbox.util.AppLog
 import com.zpro.avbox.util.TmdbImages
 import java.util.Locale
@@ -613,7 +619,7 @@ private fun DetailHeroInfoBlock(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .animateContentSize()
+            .animateContentSize(Motion.resizeSpring)
             .clipToBounds(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -761,6 +767,12 @@ private fun HeroCircleButton(
     // clip(CircleShape) 必须在 clickable 之前，否则涟漪被裁成方的；
     // 共享一个 interactionSource，涟漪与缩放由同一次按压驱动。
     val interaction = remember { MutableInteractionSource() }
+    // 收藏 / 追剧选中态：着色平滑过渡，图标本身缩放淡入切换，不再是「啪」地换一张图。
+    val tint by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = Motion.colorTween,
+        label = "heroActionTint",
+    )
     Box(
         modifier = Modifier
             .size(HeroCircleButtonSize)
@@ -769,12 +781,21 @@ private fun HeroCircleButton(
             .pressScale(interaction, PLAYER_PRESS_SCALE),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            painter = painterResource(iconRes),
-            contentDescription = contentDescription,
-            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(HeroCircleIconSize),
-        )
+        AnimatedContent(
+            targetState = iconRes,
+            transitionSpec = {
+                Motion.scaleFadeTransform(initialScale = 0.75f, spec = Motion.actionSpring)
+            },
+            contentAlignment = Alignment.Center,
+            label = "heroActionIcon",
+        ) { res ->
+            Icon(
+                painter = painterResource(res),
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(HeroCircleIconSize),
+            )
+        }
     }
 }
 
@@ -800,13 +821,20 @@ private fun DetailHeroTitle(vm: DetailViewModel, title: String, altTitle: String
     } else if (logo.isEmpty()) {
         DetailHeroTitleText(title, color)
     } else {
+        val context = LocalPlatformContext.current
+        val logoRequest = remember(logo, context) {
+            ImageRequest.Builder(context)
+                .data(TmdbImages.logoUrl(logo))
+                .crossfade(true)
+                .build()
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth(widthFraction)
                 .height(HeroLogoHeight),
         ) {
             AsyncImage(
-                model = TmdbImages.logoUrl(logo),
+                model = logoRequest,
                 contentDescription = title,
                 // `ContentScale.Fit` 的第二个参数就是图片在**容器内**的对齐方式。
                 // 容器尺寸由上面的 fillMaxWidth(widthFraction) + height(HeroLogoHeight)
@@ -1044,7 +1072,8 @@ internal fun DetailHeroPoster(
         if (style == TmdbPosterStyle.Random) Random.nextInt(urls.size) else 0
     }
     var index by remember(title, urls) { mutableIntStateOf(seedIndex) }
-    if (style == TmdbPosterStyle.Roll && urls.size > 1 && !paused) {
+    val reducedMotion = rememberReducedMotion()
+    if (style == TmdbPosterStyle.Roll && urls.size > 1 && !paused && !reducedMotion) {
         val lifecycleOwner = LocalLifecycleOwner.current
         LaunchedEffect(lifecycleOwner, urls) {
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -1067,9 +1096,11 @@ internal fun DetailHeroPoster(
     AnimatedContent(
         targetState = urls[index],
         transitionSpec = {
-            (slideInHorizontally(tween(HERO_ROLL_ANIM_MS)) { it } + fadeIn(tween(HERO_ROLL_ANIM_MS)))
+            (slideInHorizontally(tween(HERO_ROLL_ANIM_MS, easing = Motion.standardEasing)) { it } +
+                fadeIn(tween(HERO_ROLL_ANIM_MS, easing = Motion.standardEasing)))
                 .togetherWith(
-                    slideOutHorizontally(tween(HERO_ROLL_ANIM_MS)) { -it } + fadeOut(tween(HERO_ROLL_ANIM_MS)),
+                    slideOutHorizontally(tween(HERO_ROLL_ANIM_MS, easing = Motion.standardEasing)) { -it } +
+                        fadeOut(tween(HERO_ROLL_ANIM_MS, easing = Motion.standardEasing)),
                 )
         },
         label = "heroPosterRoll",

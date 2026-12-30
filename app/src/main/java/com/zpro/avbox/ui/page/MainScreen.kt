@@ -85,6 +85,7 @@ import com.zpro.avbox.ui.navbar.NavAxis
 import com.zpro.avbox.ui.navbar.NavMetrics
 import com.zpro.avbox.ui.settings.UiSettingsState
 import com.zpro.avbox.ui.theme.LiquidGlassState
+import com.zpro.avbox.ui.theme.Motion
 import com.zpro.avbox.util.ActivityStack
 import com.zpro.avbox.boot.BootGuard
 import com.zpro.avbox.util.HomeSettings
@@ -193,7 +194,8 @@ private fun MainContent() {
     val selectTab: (Int) -> Unit = { index ->
         scope.launch {
             if (navAnimationEnabled) {
-                pagerState.animateScrollToPage(index)
+                // 与面板整块位移同一弹簧：临界阻尼、无过冲，切 tab 不甩尾。
+                pagerState.animateScrollToPage(index, animationSpec = Motion.panelSlideSpring)
             } else {
                 pagerState.scrollToPage(index)
             }

@@ -1,9 +1,11 @@
 package com.zpro.avbox.ui.page
 
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -69,6 +71,8 @@ import com.zpro.avbox.ui.components.LoadFailureState
 import com.zpro.avbox.ui.components.SkeletonBox
 import com.zpro.avbox.ui.components.VodCard
 import com.zpro.avbox.ui.components.VodCardStyle
+import com.zpro.avbox.ui.components.pressScale
+import com.zpro.avbox.ui.theme.Motion
 import com.zpro.avbox.ui.theme.filterChipNeutralContainer
 import com.zpro.avbox.ui.theme.filterChipNeutralLabel
 import com.kyant.capsule.ContinuousCapsule
@@ -145,7 +149,7 @@ fun HomeGridLayout(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
             Crossfade(
                 targetState = selectedSortId,
-                animationSpec = tween(220),
+                animationSpec = Motion.contentFadeSpring,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
@@ -483,29 +487,44 @@ private fun HomeFilterChip(
     modifier: Modifier = Modifier,
     textAlign: TextAlign? = null,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    // 选中 / 取消选中：底色与文字色平滑过渡，按下轻微回弹，不再硬切。
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.filterChipNeutralContainer()
+        },
+        animationSpec = Motion.colorTween,
+        label = "homeFilterChipContainer",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.filterChipNeutralLabel()
+        },
+        animationSpec = Motion.colorTween,
+        label = "homeFilterChipLabel",
+    )
     Text(
         text = text,
         style = MaterialTheme.typography.labelLarge,
         // 未选中不再固定白底：深色主题下纯白胶囊会亮成一片、压过选中态，
         // 统一走 filterChipNeutral* 与筛选弹窗的 chip 保持一致。
-        color = if (selected) {
-            MaterialTheme.colorScheme.onPrimary
-        } else {
-            MaterialTheme.colorScheme.filterChipNeutralLabel()
-        },
+        color = contentColor,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         textAlign = textAlign,
         modifier = modifier
+            .pressScale(interactionSource)
             .clip(ContinuousCapsule)
-            .background(
-                if (selected) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.filterChipNeutralContainer()
-                }
+            .background(containerColor)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick,
             )
-            .clickable(onClick = onClick)
             .padding(horizontal = HomeFilterChipPadding, vertical = 7.dp),
     )
 }

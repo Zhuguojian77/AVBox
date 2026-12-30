@@ -2,6 +2,8 @@
 
 package com.zpro.avbox.ui
 
+import com.zpro.avbox.ui.theme.Motion
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -250,12 +252,12 @@ private fun SearchResultsContent(
         targetState = resultLayout,
         transitionSpec = {
             val toVertical = targetState == SearchSettingsState.SearchLayout.Vertical
-            (slideInHorizontally(spring(stiffness = Spring.StiffnessMedium)) { full ->
+            (slideInHorizontally(Motion.actionSlideSpring) { full ->
                 if (toVertical) full / 4 else -full / 4
-            } + fadeIn(spring(stiffness = Spring.StiffnessMedium))).togetherWith(
-                slideOutHorizontally(spring(stiffness = Spring.StiffnessMedium)) { full ->
+            } + fadeIn(Motion.actionSpring)).togetherWith(
+                slideOutHorizontally(Motion.actionSlideSpring) { full ->
                     if (toVertical) -full / 4 else full / 4
-                } + fadeOut(spring(stiffness = Spring.StiffnessMedium)),
+                } + fadeOut(Motion.actionSpring),
             )
         },
         label = "searchResultLayout",

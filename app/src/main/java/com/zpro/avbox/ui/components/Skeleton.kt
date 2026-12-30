@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -20,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import com.zpro.avbox.ui.theme.cardContainer
+import com.zpro.avbox.ui.theme.rememberReducedMotion
 import kotlin.math.hypot
 
 fun Modifier.shimmer(
@@ -28,6 +30,11 @@ fun Modifier.shimmer(
 ): Modifier = composed {
     val baseColor = base ?: MaterialTheme.colorScheme.cardContainer
     val shineColor = highlight ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
+    // 系统要求「移除动画」时不启动逐帧微光，只画静止底色。
+    val reducedMotion = rememberReducedMotion()
+    if (reducedMotion) {
+        return@composed drawBehind { drawRect(baseColor) }
+    }
     val transition = rememberInfiniteTransition(label = "shimmer")
     val progress by transition.animateFloat(
         initialValue = 0f,

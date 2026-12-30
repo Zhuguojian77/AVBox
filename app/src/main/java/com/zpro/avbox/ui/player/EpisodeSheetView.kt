@@ -6,6 +6,8 @@
 
 package com.zpro.avbox.ui.player
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,7 +65,24 @@ import com.zpro.avbox.ui.components.AVBoxBottomSheet
 import com.zpro.avbox.ui.components.CacheCornerBadge
 import com.zpro.avbox.ui.components.LocalSheetDismiss
 import com.zpro.avbox.ui.components.PressMorphButtonShapes
+import com.zpro.avbox.ui.theme.Motion
 import kotlinx.coroutines.launch
+
+@Composable
+private fun AnimatedCacheCornerBadge(
+    visible: Boolean,
+    chipSelected: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = Motion.scaleFadeEnter(initialScale = 0.7f),
+        exit = fadeOut(Motion.actionSpring),
+        modifier = modifier,
+    ) {
+        CacheCornerBadge(chipSelected = chipSelected)
+    }
+}
 
 /** 芯片行统一的下边距（行内芯片不再有 48dp 热区留白）。 */
 private val SheetChipRowBottom = 8.dp
@@ -355,14 +374,14 @@ internal fun EpisodeSheetView(
                                 colors = chipWhite(),
                                 border = ChipNoBorder,
                             )
-                            if (item.cached) {
-                                // 贴边角标：与芯片左上圆角重合，不内缩、不占文字宽度。
-                                // 选中态（主题色实底）改用次要色容器色阶，避免和底色同明度看不清。
-                                CacheCornerBadge(
-                                    modifier = Modifier.align(Alignment.TopStart),
-                                    chipSelected = selected,
-                                )
-                            }
+                            // 贴边角标：与芯片左上圆角重合，不内缩、不占文字宽度。
+                            // 选中态（主题色实底）改用次要色容器色阶，避免和底色同明度看不清。
+                            // 缓存状态变化时缩放淡入淡出。
+                            AnimatedCacheCornerBadge(
+                                visible = item.cached,
+                                chipSelected = selected,
+                                modifier = Modifier.align(Alignment.TopStart),
+                            )
                         }
                     }
                     }

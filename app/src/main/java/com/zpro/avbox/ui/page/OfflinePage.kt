@@ -2,6 +2,8 @@
 
 package com.zpro.avbox.ui.page
 
+import com.zpro.avbox.ui.theme.Motion
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -83,8 +85,8 @@ internal fun OfflineTab(
             targetState = cards,
             contentKey = { it.isEmpty() },
             transitionSpec = {
-                fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) togetherWith
-                    fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+                fadeIn(animationSpec = Motion.contentFadeSpring) togetherWith
+                    fadeOut(animationSpec = Motion.contentFadeSpring)
             },
             label = "offlineContent",
         ) { content ->
@@ -130,13 +132,9 @@ internal fun OfflineTab(
                                 editMode = editMode,
                                 selected = groupKey in selected,
                                 modifier = Modifier.animateItem(
-                                    fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                    placementSpec = if (placementAnim) {
-                                        spring(stiffness = Spring.StiffnessMediumLow)
-                                    } else {
-                                        null
-                                    },
-                                    fadeOutSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                    fadeInSpec = Motion.contentFadeSpring,
+                                    placementSpec = if (placementAnim) Motion.placementSpring else null,
+                                    fadeOutSpec = Motion.contentFadeSpring,
                                 ),
                                 onClick = {
                                     if (editMode) onToggleSelected(groupKey) else onOpenGroup(card)

@@ -2,6 +2,8 @@
 
 package com.zpro.avbox.ui.page
 
+import com.zpro.avbox.ui.theme.Motion
+
 import androidx.activity.compose.BackHandler
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
@@ -103,9 +105,9 @@ fun FollowingPage(
             AnimatedContent(
                 targetState = editMode,
                 transitionSpec = {
-                    (fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMedium)) +
-                        scaleIn(initialScale = 0.8f, animationSpec = spring(stiffness = Spring.StiffnessMedium)))
-                        .togetherWith(fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMedium)))
+                    (fadeIn(animationSpec = Motion.actionSpring) +
+                        scaleIn(initialScale = 0.8f, animationSpec = Motion.actionSpring))
+                        .togetherWith(fadeOut(animationSpec = Motion.actionSpring))
                 },
                 label = "followingTopAction",
             ) { managing ->
@@ -224,9 +226,9 @@ fun FollowingPage(
                                 selectedDay = selectedDay,
                                 today = today,
                                 modifier = Modifier.animateItem(
-                                    fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                    placementSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                    fadeOutSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                    fadeInSpec = Motion.contentFadeSpring,
+                                    placementSpec = Motion.placementSpring,
+                                    fadeOutSpec = Motion.contentFadeSpring,
                                 ),
                                 onClick = {
                                     if (editMode) {

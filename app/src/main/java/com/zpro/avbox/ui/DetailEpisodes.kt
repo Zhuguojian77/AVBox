@@ -1,5 +1,9 @@
 package com.zpro.avbox.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -41,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -64,6 +69,7 @@ import com.zpro.avbox.ui.components.AVBoxOptionSheet
 import com.zpro.avbox.ui.components.CacheBadge
 import com.zpro.avbox.ui.components.PosterSize
 import com.zpro.avbox.ui.components.VodPoster
+import com.zpro.avbox.ui.theme.Motion
 import com.zpro.avbox.util.TmdbImages
 
 /** 剧集封面卡片宽度（已缩到 180dp）。 */
@@ -332,9 +338,28 @@ private fun EpisodeCard(
         // 松手（或滑动取消）后清掉长按标记，浮层随按压状态一起消失。
         if (!isPressed) longPressed = false
     }
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.96f else 1f,
+        animationSpec = Motion.pressSpring,
+        label = "episodePressScale",
+    )
+    val selectedBorder by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = Motion.contentFadeSpring,
+        label = "episodeSelectedBorder",
+    )
+    val titleColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+        animationSpec = Motion.colorTween,
+        label = "episodeTitleColor",
+    )
     Column(
         modifier = Modifier
             .width(EpisodeThumbWidth)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .clip(RoundedCornerShape(12.dp))
             .combinedClickable(
                 interactionSource = interactionSource,
@@ -353,12 +378,11 @@ private fun EpisodeCard(
                 .aspectRatio(16f / 9f)
                 .clip(RoundedCornerShape(12.dp))
                 .background(detailCardColor())
-                .then(
-                    if (selected) {
-                        Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
-                    } else {
-                        Modifier
-                    },
+                // 选中描边常驻、只动透明度：选中 / 取消时描边淡入淡出，布局不重排。
+                .border(
+                    1.5.dp,
+                    MaterialTheme.colorScheme.primary.copy(alpha = selectedBorder),
+                    RoundedCornerShape(12.dp),
                 ),
         ) {
             if (stillPath.isNotEmpty()) {
@@ -393,28 +417,52 @@ private fun EpisodeCard(
                     .padding(horizontal = 7.dp, vertical = 1.dp),
             )
             // 缓存标识：与选集面板同一份数据源，两条入口看到的信息一致。
-            if (cached) {
-                CacheBadge(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(4.dp),
-                )
-            }
+            // 下载完成 / 删除后角标缩放淡入淡出，不再凭空出现或消失。
+            AnimatedEpisodeCacheBadge(
+                visible = cached,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp),
+            )
             // 长按期间：在封面上盖一层原文浮层。最多 3 行，且不超出封面可用高度。
-            if (longPressed && isPressed && !rawName.isNullOrEmpty()) {
-                EpisodeRawNameOverlay(rawName)
-            }
+            AnimatedEpisodeRawOverlay(
+                visible = longPressed && isPressed && !rawName.isNullOrEmpty(),
+                rawName = rawName,
+            )
         }
         Text(
             text = displayTitle,
             style = titleStyle,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            color = titleColor,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 6.dp),
         )
+    }
+}
+
+@Composable
+private fun AnimatedEpisodeCacheBadge(visible: Boolean, modifier: Modifier = Modifier) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = Motion.scaleFadeEnter(initialScale = 0.7f),
+        exit = fadeOut(Motion.actionSpring),
+        modifier = modifier,
+    ) {
+        CacheBadge()
+    }
+}
+
+@Composable
+private fun AnimatedEpisodeRawOverlay(visible: Boolean, rawName: String?) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = Motion.scaleFadeEnter(initialScale = 0.96f),
+        exit = fadeOut(Motion.actionSpring),
+    ) {
+        EpisodeRawNameOverlay(rawName.orEmpty())
     }
 }
 
@@ -426,7 +474,7 @@ private fun EpisodeCard(
  * 一个单词、第一行只剩几个字符，这里自己切保证每行都填满。
  */
 @Composable
-private fun BoxScope.EpisodeRawNameOverlay(rawName: String) {
+private fun EpisodeRawNameOverlay(rawName: String) {
     val style = MaterialTheme.typography.labelSmall.copy(
         fontSize = RawOverlayFontSize,
         lineHeight = RawOverlayLineHeight,

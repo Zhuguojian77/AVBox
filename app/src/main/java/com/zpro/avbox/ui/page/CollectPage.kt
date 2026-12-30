@@ -5,6 +5,8 @@
 
 package com.zpro.avbox.ui.page
 
+import com.zpro.avbox.ui.theme.Motion
+
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
@@ -95,8 +97,8 @@ internal fun CollectTab(
             targetState = items,
             contentKey = { it.isEmpty() },
             transitionSpec = {
-                fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) togetherWith
-                    fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+                fadeIn(animationSpec = Motion.contentFadeSpring) togetherWith
+                    fadeOut(animationSpec = Motion.contentFadeSpring)
             },
             label = "collectContent",
         ) { list ->
@@ -144,13 +146,9 @@ internal fun CollectTab(
                                 editMode = editMode,
                                 selected = item.id in selected,
                                 modifier = Modifier.animateItem(
-                                    fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                    placementSpec = if (placementAnim) {
-                                        spring(stiffness = Spring.StiffnessMediumLow)
-                                    } else {
-                                        null
-                                    },
-                                    fadeOutSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                    fadeInSpec = Motion.contentFadeSpring,
+                                    placementSpec = if (placementAnim) Motion.placementSpring else null,
+                                    fadeOutSpec = Motion.contentFadeSpring,
                                 ),
                                 onClick = {
                                     if (editMode) {

@@ -2,6 +2,8 @@
 
 package com.zpro.avbox.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
@@ -13,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.zpro.avbox.R
+import com.zpro.avbox.ui.theme.Motion
 
 sealed interface LoadState {
     data object Loading : LoadState
@@ -39,24 +42,39 @@ fun LoadStateBox(
     loadingContent: @Composable () -> Unit = { ContainedLoadingIndicator(Modifier.size(64.dp)) },
 ) {
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        when (state) {
-            LoadState.Loading -> loadingContent()
+        // 加载中 ↔ 空态 ↔ 失败态：原地交叉淡入淡出（带一点放大），
+        // 内容变化有来有去；同一类状态内部（如错误文案刷新）不重播动画。
+        AnimatedContent(
+            targetState = state,
+            transitionSpec = {
+                Motion.scaleFadeTransform(
+                    initialScale = 0.96f,
+                    spec = Motion.contentFadeSpring,
+                ).using(SizeTransform(clip = false))
+            },
+            contentKey = { it::class },
+            contentAlignment = Alignment.Center,
+            label = "loadState",
+        ) { current ->
+            when (current) {
+                LoadState.Loading -> loadingContent()
 
-            LoadState.Empty -> EmptyStateView(
-                title = emptyText,
-                iconRes = emptyIconRes,
-                compact = compact,
-                card = false,
-                modifier = Modifier.padding(EmptyStateInset),
-            )
+                LoadState.Empty -> EmptyStateView(
+                    title = emptyText,
+                    iconRes = emptyIconRes,
+                    compact = compact,
+                    card = false,
+                    modifier = Modifier.padding(EmptyStateInset),
+                )
 
-            is LoadState.Error -> LoadFailureState(
-                onRetry = onRetry,
-                title = state.message ?: errorText,
-                retryLabel = retryText.ifBlank { stringResource(R.string.common_retry) },
-                compact = compact,
-                modifier = Modifier.padding(EmptyStateInset),
-            )
+                is LoadState.Error -> LoadFailureState(
+                    onRetry = onRetry,
+                    title = current.message ?: errorText,
+                    retryLabel = retryText.ifBlank { stringResource(R.string.common_retry) },
+                    compact = compact,
+                    modifier = Modifier.padding(EmptyStateInset),
+                )
+            }
         }
     }
 }

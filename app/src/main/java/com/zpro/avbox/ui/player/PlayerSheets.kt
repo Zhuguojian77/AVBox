@@ -6,8 +6,6 @@ import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DimenRes
 import androidx.annotation.DrawableRes
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -81,10 +79,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 
-private const val PANEL_ENTER_DURATION_MS = 220
-private const val PANEL_ENTER_SCALE = 0.90f
-private const val PANEL_SCRIM_ALPHA = 0.6f
-
 internal val LocalPlayerSheetDismiss = staticCompositionLocalOf<() -> Unit> { {} }
 
 internal val LocalPlayerSheetDismissThen = staticCompositionLocalOf<(action: () -> Unit) -> Unit> { { it() } }
@@ -102,14 +96,9 @@ internal fun PlayerDialog(
     cancelEnabled: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val progress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     var closing by remember { mutableStateOf(false) }
     var dismissed by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        progress.animateTo(1f, tween(PANEL_ENTER_DURATION_MS))
-    }
 
     DisposableEffect(Unit) {
         onDispose { if (closing && !dismissed) onDismiss() }
@@ -119,7 +108,7 @@ internal fun PlayerDialog(
         if (!closing) {
             closing = true
             scope.launch {
-                progress.animateTo(0f, tween(PANEL_ENTER_DURATION_MS))
+                // 面板进出场统一由 AVBoxBottomSheet 的弹簧驱动，这里只等收起收尾回调。
                 dismissed = true
                 onDismiss()
             }
@@ -129,7 +118,6 @@ internal fun PlayerDialog(
         if (!closing) {
             closing = true
             scope.launch {
-                progress.animateTo(0f, tween(PANEL_ENTER_DURATION_MS))
                 action()
                 dismissed = true
                 onDismiss()

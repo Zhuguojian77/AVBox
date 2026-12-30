@@ -4,9 +4,12 @@ package com.zpro.avbox.ui
 
 import android.content.res.Configuration
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import com.kyant.backdrop.Backdrop
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -85,6 +88,7 @@ import com.zpro.avbox.ui.components.PosterBackdrop
 import com.zpro.avbox.ui.components.VodCardMenu
 import com.zpro.avbox.ui.components.rememberVodCardMenuState
 import com.zpro.avbox.ui.theme.AppThemeState
+import com.zpro.avbox.ui.theme.Motion
 import com.zpro.avbox.util.AppLog
 import com.zpro.avbox.ui.settings.UiSettingsState
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -341,7 +345,12 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
     LaunchedEffect(enteringFullscreen, exitingFullscreen) {
         when {
             exitingFullscreen -> {
-                slideAnim.animateTo(0f, tween(EntrySlideDurationMs, easing = FastOutSlowInEasing))
+                // 接住当前速度反向：滑入途中点返回也能顺滑折返，不顿一下。
+                slideAnim.animateTo(
+                    0f,
+                    tween(EntrySlideDurationMs, easing = Motion.standardEasing),
+                    initialVelocity = slideAnim.velocity,
+                )
                 try {
                     vm.onExitSlideFinished()
                 } finally {
@@ -351,7 +360,11 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
 
             enteringFullscreen -> {
                 activity.settleRotationAfterExit()
-                slideAnim.animateTo(1f, tween(EntrySlideDurationMs, easing = FastOutSlowInEasing))
+                slideAnim.animateTo(
+                    1f,
+                    tween(EntrySlideDurationMs, easing = Motion.standardEasing),
+                    initialVelocity = slideAnim.velocity,
+                )
                 vm.onEntrySlideFinished()
             }
         }
@@ -574,7 +587,11 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
 
             // 加载遮罩：**不加任何底色**（与改造前一致）—— 底下的模糊海报直接透上来，
             // 铺 surface 会偏白。顶部栏在加载态已不渲染，所以不需要靠遮罩去盖它。
-            if ((!fullBox || exitingFullscreen) && pageState is DetailViewModel.PageState.Loading) {
+            AnimatedVisibility(
+                visible = (!fullBox || exitingFullscreen) && pageState is DetailViewModel.PageState.Loading,
+                enter = fadeIn(Motion.actionSpring),
+                exit = fadeOut(Motion.actionSpring),
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -705,9 +722,14 @@ private fun DetailEmptyState(vm: DetailViewModel, msg: String?, onRetry: () -> U
 
 @Composable
 private fun PlayerCastOverlay(state: PlayerUiState, opaque: Boolean) {
-    if (state.castPreparing) {
-        // 点投屏到拿到地址之间要解析（最长 5s）：给一个轻量 loading，
-        // 否则这段时间界面毫无变化，用户会以为按钮坏了并反复点
+    // 点投屏到拿到地址之间要解析（最长 5s）：给一个轻量 loading，
+    // 否则这段时间界面毫无变化，用户会以为按钮坏了并反复点。
+    // 出现 / 消失都淡入淡出，不硬切。
+    AnimatedVisibility(
+        visible = state.castPreparing,
+        enter = Motion.scaleFadeEnter(initialScale = 0.94f),
+        exit = fadeOut(Motion.actionSpring),
+    ) {
         CastPreparingOverlay()
     }
     state.castSheet?.let { sheet ->

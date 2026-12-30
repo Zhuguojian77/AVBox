@@ -10,6 +10,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import com.zpro.avbox.ui.theme.rememberReducedMotion
 
 /**
  * 播放器顶部「剧名」行：超长时自动滚动。
@@ -53,6 +54,7 @@ internal fun MarqueeTitle(
     fontWeight: FontWeight,
     modifier: Modifier = Modifier,
 ) {
+    val reducedMotion = rememberReducedMotion()
     Text(
         text = text,
         color = color,
@@ -63,7 +65,7 @@ internal fun MarqueeTitle(
         // 就把尾巴替换成省略号，看起来像「滚到一半突然截断」。
         overflow = TextOverflow.Clip,
         modifier = modifier.then(
-            if (animate) {
+            if (animate && !reducedMotion) {
                 Modifier.basicMarquee(
                     animationMode = MarqueeAnimationMode.Immediately,
                     // 开头与结尾都停留，避免文字一直高速往返很晃眼。

@@ -1,5 +1,7 @@
 package com.zpro.avbox.ui.page
 
+import com.zpro.avbox.ui.theme.Motion
+
 import com.zpro.avbox.api.AppBootstrap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -164,9 +166,9 @@ fun RecordsPage(
             AnimatedContent(
                 targetState = editing && canEdit,
                 transitionSpec = {
-                    (fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMedium)) +
-                        scaleIn(initialScale = 0.8f, animationSpec = spring(stiffness = Spring.StiffnessMedium)))
-                        .togetherWith(fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMedium)))
+                    (fadeIn(animationSpec = Motion.actionSpring) +
+                        scaleIn(initialScale = 0.8f, animationSpec = Motion.actionSpring))
+                        .togetherWith(fadeOut(animationSpec = Motion.actionSpring))
                 },
                 label = "recordsTopAction",
             ) { managing ->
@@ -263,8 +265,8 @@ fun RecordsPage(
                 // 只能淡变，不能左右滑动：分段控件就在各 Tab 的滚动内容里（首项），
                 // 滑动会把它一起拖走（两个 Tab 的分段控件同时滑出/滑入），看着像控件在乱跑。
                 // 淡变时两侧的分段控件内容与位置一致 ⇒ 视觉上它就是静止的。
-                fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) togetherWith
-                    fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+                fadeIn(animationSpec = Motion.contentFadeSpring) togetherWith
+                    fadeOut(animationSpec = Motion.contentFadeSpring)
             },
             modifier = Modifier.fillMaxSize(),
             label = "recordsSegment",

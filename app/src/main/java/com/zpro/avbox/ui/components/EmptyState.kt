@@ -4,8 +4,6 @@ package com.zpro.avbox.ui.components
 
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -40,8 +38,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.zpro.avbox.R
-
-private const val EmptyStateAppearMs = 220
+import com.zpro.avbox.ui.theme.Motion
 
 private val EmptyStateRise = 10.dp
 
@@ -85,7 +82,7 @@ fun EmptyStateView(
     // 每次滚回来都重播一次淡入，看起来像闪烁。
     val appear = remember { Animatable(if (compact) 1f else 0f) }
     LaunchedEffect(Unit) {
-        if (!compact) appear.animateTo(1f, tween(EmptyStateAppearMs, easing = FastOutSlowInEasing))
+        if (!compact) appear.animateTo(1f, Motion.appearTween)
     }
     Column(
         modifier = modifier

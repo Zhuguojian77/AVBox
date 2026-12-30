@@ -2,9 +2,7 @@
 
 package com.zpro.avbox.ui.components
 
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import com.zpro.avbox.ui.theme.Motion
 
 internal val PressMorphCornerRadius = 8.dp
 
@@ -21,8 +20,6 @@ internal val PressMorphButtonShapes = ButtonShapes(
     shape = RoundedCornerShape(percent = 50),
     pressedShape = RoundedCornerShape(PressMorphCornerRadius),
 )
-
-private const val PressScaleDamping = 0.6f
 
 @Composable
 internal fun Modifier.pressScale(
@@ -32,10 +29,7 @@ internal fun Modifier.pressScale(
     val pressed by interactionSource.collectIsPressedAsState()
     val scale = animateFloatAsState(
         targetValue = if (pressed) pressedScale else 1f,
-        animationSpec = spring(
-            dampingRatio = PressScaleDamping,
-            stiffness = Spring.StiffnessMediumLow,
-        ),
+        animationSpec = Motion.pressSpring,
         label = "pressScale",
     )
     return graphicsLayer {

@@ -70,6 +70,7 @@ import com.zpro.avbox.R
 import com.zpro.avbox.ui.theme.ContinuousDialog
 import com.zpro.avbox.ui.theme.ContinuousSheetStart
 import com.zpro.avbox.ui.theme.ContinuousSheetTop
+import com.zpro.avbox.ui.theme.Motion
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -387,6 +388,18 @@ internal val LocalDialogBackdrop = staticCompositionLocalOf<LayerBackdrop?> { nu
  */
 internal val LocalDialogBackdropHostView = staticCompositionLocalOf<View?> { null }
 
+/**
+ * 弹层内容层（遮罩 + 面板）的采样层。
+ *
+ * 弹层内部打开的下拉菜单（如订阅源弹窗搜索框右侧的站点切换菜单）需要模糊到
+ * **弹层本身**（白底列表项）而不是弹层背后的页面；[LocalDialogBackdrop] 只录页面、
+ * 且弹层打开期间被冻结，直接拿它会让菜单模糊底取到被遮住的旧页面。
+ * 这里在弹层根节点再录一层（遮罩 + 面板），弹窗菜单把它叠在页面层之上采样。
+ *
+ * 菜单是独立 Popup 窗口，不在这个采样节点里，不会自采样。
+ */
+internal val LocalSheetBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
+
 @Composable
 fun SheetHost(state: SheetHostState) {
     state.request?.let { req ->
@@ -478,7 +491,7 @@ private fun SheetOverlay(
     // collapse：1 = 隐藏（贴边缩回 / 滑出屏外）、0 = 展示（底部 / 侧边滑动的位移进度的唯一来源）。
     val collapse = remember { Animatable(1f) }
     // 居中对话框：与下拉菜单同一套「缩放弹簧 + 透明度 tween」，进出场互为反向曲线。
-    val presenceScale = remember { Animatable(PanelEnterScale) }
+    val presenceScale = remember { Animatable(Motion.PANEL_ENTER_SCALE) }
     val presenceAlpha = remember { Animatable(0f) }
     var entered by remember { mutableStateOf(false) }
     var dismissing by remember { mutableStateOf(false) }
@@ -490,17 +503,20 @@ private fun SheetOverlay(
     LaunchedEffect(Unit) {
         if (centered) {
             coroutineScope {
-                launch { presenceScale.animateTo(1f, PanelScaleSpringSpec) }
-                launch { presenceAlpha.animateTo(1f, PanelAlphaTweenSpec) }
+                launch { presenceScale.animateTo(1f, Motion.panelScaleSpring) }
+                launch { presenceAlpha.animateTo(1f, Motion.panelAlphaTween) }
             }
         } else {
             // 底部上滑 / 侧边滑入：仍是位移滑入，只把曲线换成舒缓的临界阻尼弹簧（无回弹）。
-            collapse.animateTo(0f, PanelSlideSpringSpec)
+            collapse.animateTo(0f, Motion.panelSlideSpring)
         }
         entered = true
     }
 
-    fun dismissWithAnimation(after: (() -> Unit)? = null) {
+    fun dismissWithAnimation(
+        after: (() -> Unit)? = null,
+        initialVelocity: Float = 0f,
+    ) {
         if (dismissing) return
         if (!dismissible && after == null) {
             onDismissRequest()
@@ -514,12 +530,13 @@ private fun SheetOverlay(
             if (centered) {
                 // 入场同一套参数反向播放：弹簧缩回 + 同曲线淡出。
                 coroutineScope {
-                    launch { presenceScale.animateTo(PanelEnterScale, PanelScaleSpringSpec) }
-                    launch { presenceAlpha.animateTo(0f, PanelAlphaTweenSpec) }
+                    launch { presenceScale.animateTo(Motion.PANEL_ENTER_SCALE, Motion.panelScaleSpring) }
+                    launch { presenceAlpha.animateTo(0f, Motion.panelAlphaTween) }
                 }
             } else {
                 // 同一物理弹簧天然可逆：出场就是入场的反向曲线（临界阻尼，无回弹）。
-                collapse.animateTo(1f, PanelSlideSpringSpec)
+                // 拖拽松手时把手指速度交给弹簧，甩出去不会「先停一下再滑走」。
+                collapse.animateTo(1f, Motion.panelSlideSpring, initialVelocity = initialVelocity)
             }
             // 收尾一律由弹窗自己通知关闭：`after` 只是额外动作，不负责关弹窗。
             // 否则调用方没在回调里翻状态时，遮罩会留在屏幕上吃掉所有触摸（页面「卡死」）。
@@ -541,33 +558,45 @@ private fun SheetOverlay(
         BottomSheetDefaults.ScrimColor
     }
 
-    SheetSurface(
-        collapse = collapse,
-        presenceScale = presenceScale,
-        presenceAlpha = presenceAlpha,
-        scrimColor = scrimColor,
-        entered = entered,
-        variant = variant,
-        scope = scope,
-        dismiss = { dismissWithAnimation() },
-        dismissThen = { action -> dismissWithAnimation(action) },
-        modifier = modifier,
-        title = title,
-        containerColor = containerColor,
-        isScrollable = isScrollable,
-        opaque = opaque,
-        headerContent = headerContent,
-        cancelText = cancelText,
-        confirmText = confirmText,
-        cancelEnabled = cancelEnabled,
-        confirmEnabled = confirmEnabled,
-        confirmDisabled = confirmDisabled,
-        dismissOnCancel = dismissOnCancel,
-        dismissOnConfirm = dismissOnConfirm,
-        onCancel = onCancel,
-        onConfirm = onConfirm,
-        content = content,
+    // 弹层内容层采样：录「遮罩 + 面板」整屏（弹层静止时只录一次，开销可控）。
+    // 供弹层内部打开的 Popup 菜单做叠加采样，见 [LocalSheetBackdrop]。
+    val sheetBackdrop = rememberLayerBackdrop(
+        graphicsLayer = rememberGraphicsLayer().also {
+            it.compositingStrategy = LayerCompositingStrategy.Offscreen
+        },
+        onDraw = { drawContent() },
     )
+    CompositionLocalProvider(LocalSheetBackdrop provides sheetBackdrop) {
+        SheetSurface(
+            collapse = collapse,
+            presenceScale = presenceScale,
+            presenceAlpha = presenceAlpha,
+            scrimColor = scrimColor,
+            entered = entered,
+            variant = variant,
+            scope = scope,
+            dismiss = { dismissWithAnimation() },
+            dismissWithVelocity = { velocity -> dismissWithAnimation(initialVelocity = velocity) },
+            dismissThen = { action -> dismissWithAnimation(action) },
+            recordBackdrop = sheetBackdrop,
+            modifier = modifier,
+            title = title,
+            containerColor = containerColor,
+            isScrollable = isScrollable,
+            opaque = opaque,
+            headerContent = headerContent,
+            cancelText = cancelText,
+            confirmText = confirmText,
+            cancelEnabled = cancelEnabled,
+            confirmEnabled = confirmEnabled,
+            confirmDisabled = confirmDisabled,
+            dismissOnCancel = dismissOnCancel,
+            dismissOnConfirm = dismissOnConfirm,
+            onCancel = onCancel,
+            onConfirm = onConfirm,
+            content = content,
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -581,7 +610,9 @@ private fun SheetSurface(
     variant: SheetVariant,
     scope: CoroutineScope,
     dismiss: () -> Unit,
+    dismissWithVelocity: (Float) -> Unit,
     dismissThen: (action: () -> Unit) -> Unit,
+    recordBackdrop: LayerBackdrop,
     modifier: Modifier = Modifier,
     title: String? = null,
     containerColor: Color? = null,
@@ -604,7 +635,8 @@ private fun SheetSurface(
     val dialogBackdrop = LocalDialogBackdrop.current
     var panelHeightPx by remember { mutableIntStateOf(0) }
     var panelWidthPx by remember { mutableIntStateOf(0) }
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val recordModifier = remember(recordBackdrop) { Modifier.layerBackdrop(recordBackdrop) }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().then(recordModifier)) {
         val panelMaxHeight = maxHeight * SheetMaxHeightFraction
         // 下限不超过上限：横屏 / 小窗等可用高度很小的情况下不会把面板顶到超出屏幕。
         val panelMinHeight = minOf(maxHeight * SheetMinHeightFraction, panelMaxHeight)
@@ -683,7 +715,9 @@ private fun SheetSurface(
                             scaleY = scale
                             alpha = presenceAlpha.value.coerceIn(0f, 1f)
                         } else {
-                            val slide = collapse.value
+                            // 动画带着松手速度收尾时可能略微过冲，渲染值钳在 [0,1]：
+                            // 面板不会越过静止位反向抬起，也不会超过完全隐藏的位置。
+                            val slide = collapse.value.coerceIn(0f, 1f)
                             if (fromEnd) {
                                 // 侧边保持从右侧横向滑入 / 滑出。
                                 translationX = slide * size.width
@@ -777,13 +811,22 @@ private fun SheetSurface(
                                     ),
                                     orientation = if (fromEnd) Orientation.Horizontal else Orientation.Vertical,
                                     onDragStopped = { velocity ->
+                                        val span = (if (fromEnd) panelWidthPx else panelHeightPx).coerceAtLeast(1)
                                         val dismiss = collapse.value > SHEET_DRAG_DISMISS_FRACTION ||
                                                 velocity > SHEET_DRAG_DISMISS_VELOCITY
                                         if (dismiss) {
-                                            dismiss()
+                                            // 带着松手速度滑出：手指甩出去时面板不会先「停一下」再滑走。
+                                            dismissWithVelocity(velocity / span)
                                         } else {
-                                            // 未达关闭阈值：用与进出场同一条临界阻尼弹簧曲线滑回原位。
-                                            scope.launch { collapse.animateTo(0f, PanelSlideSpringSpec) }
+                                            // 未达关闭阈值：同一条临界阻尼弹簧接住当前速度滑回原位，
+                                            // 拖到一半再反向拖也能立即打断并重新跟手（snapTo 会取消本动画）。
+                                            scope.launch {
+                                                collapse.animateTo(
+                                                    targetValue = 0f,
+                                                    animationSpec = Motion.panelSlideSpring,
+                                                    initialVelocity = velocity / span,
+                                                )
+                                            }
                                         }
                                     },
                                 ),

@@ -5,6 +5,8 @@
 
 package com.zpro.avbox.ui.page
 
+import com.zpro.avbox.ui.theme.Motion
+
 import com.zpro.avbox.api.SearchSourcesState
 import android.content.Intent
 import android.widget.Toast
@@ -180,7 +182,7 @@ fun HomePage(
             ?.takeIf { homeLayout == HomeSettings.HomeLayout.Horizontal }
             ?.let { Color(HomeBackdrop.surfaceOf(it, darkTheme)) }
             ?: MaterialTheme.colorScheme.surfaceContainer,
-        animationSpec = tween(200),
+        animationSpec = Motion.colorTween,
         label = "homeBackdrop",
     )
 
@@ -630,7 +632,7 @@ fun HomePullRefreshIndicator(
         containerColor = Color.Transparent,
         elevation = 0.dp,
     ) {
-        Crossfade(targetState = isRefreshing) { refreshing ->
+        Crossfade(targetState = isRefreshing, animationSpec = Motion.contentFadeSpring) { refreshing ->
             if (refreshing) {
                 ContainedLoadingIndicator(modifier = Modifier.size(48.dp))
             } else {

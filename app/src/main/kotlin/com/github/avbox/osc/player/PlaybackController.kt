@@ -7,8 +7,15 @@ import com.github.avbox.osc.bean.ParseBean
 import com.github.avbox.osc.bean.SourceBean
 import com.github.avbox.osc.bean.VodInfo
 import com.github.avbox.osc.data.WatchProgressStore
+import com.github.avbox.osc.data.settings.UiSettingsStore
+import com.github.avbox.osc.util.EpisodeNameCleaner
+import com.github.avbox.osc.offline.OfflinePlayback
+import com.github.avbox.osc.player.state.PlaybackEntryKind
+import com.github.avbox.osc.player.state.PlaybackPath
+import com.github.avbox.osc.player.state.PlaybackPathPrompt
 import com.github.avbox.osc.player.core.SlowOpenSignal
 import com.github.avbox.osc.player.core.VideoCodecInfo
+import com.github.avbox.osc.server.CastFileServer
 import com.github.avbox.osc.server.ControlManager
 import com.github.avbox.osc.sourcedata.SourceHelper
 import com.github.avbox.osc.sourcedata.SourceQueries
@@ -42,6 +49,10 @@ class PlaybackController {
     @Volatile
     private var playerCfg: JSONObject? = null
     private var sourceKey: String = ""
+    private var playbackEntry: PlaybackEntryKind = PlaybackEntryKind.Online
+    private var playbackEntryKey: String? = null
+    private var lastEvaluatedPath: PlaybackPath? = null
+    private var firstPlayPending: Boolean = true
     private var sourceBean: SourceBean? = null
 
     data class PlaybackSelection(val flag: String?, val index: Int)
@@ -260,12 +271,40 @@ class PlaybackController {
 
     fun getCastUrl(url: String?): String? {
         if (url == null || url.isEmpty()) return url
+        val localFile = localFileOf(url)
+        if (localFile != null) {
+            val token = CastFileServer.register(localFile)
+            if (token != null) {
+                val remote = CastFileServer.urlFor(token)
+                if (remote.isNotEmpty()) {
+                    AppLog.i("echo-cast: local -> " + remote)
+                    return remote
+                }
+            }
+            return null
+        }
         val local = ControlManager.get().getAddress(true)
         val server = ControlManager.get().getAddress(false)
         if (!TextUtils.isEmpty(local) && !TextUtils.isEmpty(server) && url.startsWith(local)) {
             return server + url.substring(local.length)
         }
         return url
+    }
+
+    private fun localFileOf(url: String): java.io.File? {
+        if (!OfflinePlayback.isLocalPath(url)) return null
+        return try {
+            val raw = if (url.startsWith("file://")) {
+                val decoded = java.net.URI(url)
+                decoded.path ?: url.removePrefix("file://")
+            } else {
+                url
+            }
+            val file = java.io.File(raw)
+            if (file.exists() && file.isFile) file else null
+        } catch (th: Throwable) {
+            null
+        }
     }
 
     fun vod(): VodInfo? = vod
@@ -951,11 +990,57 @@ class PlaybackController {
         this.progress.setPendingInherit(key, progress)
     }
 
+    fun setPlaybackEntry(entry: PlaybackEntryKind, contentKey: String? = null) {
+        if (contentKey != null && contentKey != playbackEntryKey) {
+            playbackEntryKey = contentKey
+            lastEvaluatedPath = null
+            firstPlayPending = true
+        }
+        playbackEntry = entry
+    }
+
+    fun armPathEntry(kind: PlaybackEntryKind, contentKey: String?, reset: Boolean) {
+        if (reset) resetPlaybackPathPrompt()
+        setPlaybackEntry(kind, contentKey)
+    }
+
+    fun resetPlaybackPathPrompt() {
+        playbackEntry = PlaybackEntryKind.Online
+        playbackEntryKey = null
+        lastEvaluatedPath = null
+        firstPlayPending = true
+    }
+
+    fun notifyPlaybackPathIfNeeded() {
+        val current = vod() ?: return
+        val bridge = view ?: return
+        val vs = current.seriesMap?.get(current.playFlag)?.getOrNull(current.playIndex)
+        val local = OfflinePlayback.isLocalPath(vs?.url) ||
+            OfflinePlayback.cachedFileForName(sourceKey(), current.id, current.playFlag, vs?.name) != null ||
+            OfflinePlayback.cachedFileFor(sourceKey(), current.id, current.playFlag, current.playIndex) != null
+        val path = if (local) PlaybackPath.Local else PlaybackPath.Online
+        val target = PlaybackPathPrompt.next(path, lastEvaluatedPath, firstPlayPending, playbackEntry)
+        lastEvaluatedPath = path
+        firstPlayPending = false
+        if (target != null) {
+            AppLog.i("echo-path-hint path=" + path + " first=" + firstPlayPending + " entry=" + playbackEntry)
+            bridge.showPathHint(target)
+        }
+    }
+
     fun publishTitle() {
         if (view == null) return
         val currentVod = vod() ?: return
         val vs = currentSeries(currentVod.playFlag, currentVod.playIndex) ?: return
-        view?.setTitle(currentVod.name + " " + vs.name)
+        view?.setTitle(currentVod.name + " " + displayEpisodeName(currentVod, vs))
+    }
+
+    private fun displayEpisodeName(vod: VodInfo, series: VodInfo.VodSeries?): String? {
+        val raw = series?.name
+        if (!UiSettingsStore.current.episodeNameClean) return raw
+        val line = vod.seriesMap?.get(vod.playFlag)
+        val names = line?.map { it.name }
+        return EpisodeNameCleaner.clean(raw, names, vod.playIndex)
     }
 
     private val starter: PlaybackStarter = PlaybackStarter(object : PlaybackStarter.Host {
@@ -1091,6 +1176,7 @@ class PlaybackController {
 
     fun play(reset: Boolean) {
         clearCastAbort()
+        notifyPlaybackPathIfNeeded()
         starter.play(reset)
     }
 

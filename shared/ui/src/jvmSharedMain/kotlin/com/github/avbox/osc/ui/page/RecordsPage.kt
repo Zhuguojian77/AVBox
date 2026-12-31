@@ -79,6 +79,11 @@ data class RecordsUiState(
     val collectColumns: Int = 3,
     val collectEdit: Boolean = false,
     val collectSelected: Set<Int> = emptySet(),
+    val offlineCards: List<RecordsOfflineCard> = emptyList(),
+    val offlineLoading: Boolean = true,
+    val offlinePlacementAnim: Boolean = false,
+    val offlineEdit: Boolean = false,
+    val offlineSelected: Set<String> = emptySet(),
 )
 
 @Immutable
@@ -96,6 +101,12 @@ data class RecordsUiActions(
     val clearCollect: () -> Unit,
     val openHistoryItem: (VodInfo) -> Unit,
     val openCollectItem: (CollectRowModel) -> Unit,
+    val enterOfflineEdit: () -> Unit = {},
+    val toggleOfflineSelected: (String) -> Unit = {},
+    val pruneOfflineSelection: (Set<String>) -> Unit = {},
+    val deleteOfflineGroups: (Collection<String>) -> Unit = {},
+    val clearOffline: () -> Unit = {},
+    val openOfflineItem: (RecordsOfflineCard) -> Unit = {},
 )
 
 @Composable
@@ -293,6 +304,8 @@ fun RecordsPage(
 @Composable
 private fun recordsOverlayData(state: RecordsUiState, isHistory: Boolean): LoadStateOverlayData? =
     when (recordsEmptyKind(state, isHistory)) {
+        RecordsEmptyKind.OfflineLoading, RecordsEmptyKind.OfflineEmpty -> null
+
         RecordsEmptyKind.HistoryIncognito -> LoadStateOverlayData(
             state = LoadState.Empty,
             emptyText = stringResource(Res.string.history_incognito),

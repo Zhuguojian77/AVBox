@@ -12,6 +12,7 @@ import com.github.avbox.osc.server.ControlManager
 import com.github.avbox.osc.server.RemoteServer
 import com.github.avbox.osc.util.AppContextHolder
 import com.github.avbox.osc.util.AppLog
+import com.github.avbox.osc.util.BootGuard
 import com.github.avbox.osc.util.MD5
 import com.github.avbox.osc.util.RegexUtils
 import com.github.avbox.osc.util.net.Http
@@ -40,15 +41,22 @@ class JarLoader {
     private val locks = ConcurrentHashMap<String, Any>()
     private val siteJarKeys = ConcurrentHashMap<String, String>()
     private val aliases = ConcurrentHashMap<String, String>()
+    private val liveJars = ConcurrentHashMap.newKeySet<String>()
 
     @Volatile
     private var recent: String = MAIN_KEY
+
+    @Volatile
+    private var mainJarFile: String? = null
 
     private val clearGeneration: AtomicLong = AtomicLong(0)
 
     fun load(cache: String): Boolean {
         val success = load(MAIN_KEY, File(cache))
-        if (success) recent = MAIN_KEY
+        if (success) {
+            mainJarFile = cache
+            recent = MAIN_KEY
+        }
         return success
     }
 
@@ -60,6 +68,7 @@ class JarLoader {
 
     fun loadLiveJar(jar: String?) {
         val key = jarKey(jar)
+        liveJars.add(key)
         parseJar(key, jar)
         setRecentJarKey(key)
     }
@@ -74,6 +83,7 @@ class JarLoader {
         spiders.clear()
         siteJarKeys.clear()
         aliases.clear()
+        liveJars.clear()
         recent = MAIN_KEY
         for (spider in stale) {
             SpiderReaper.retire(spider)
@@ -84,6 +94,14 @@ class JarLoader {
         if (Thread.interrupted()) return false
         if (!exists(file)) return false
         if (loaders.containsKey(key)) return true
+        if (BootGuard.isJarDisabled(file.absolutePath)) {
+            AppLog.i("echo-boot-guard: blocked jar key=" + key + " file=" + file.absolutePath)
+            return false
+        }
+        if (key != MAIN_KEY) {
+            val scope = if (liveJars.contains(key)) BootGuard.SCOPE_LIVE else BootGuard.SCOPE_VOD
+            BootGuard.onJarLoadStart(file.absolutePath, scope)
+        }
         try {
             file.setReadOnly()
             val cachePath = jarDir().absolutePath
@@ -93,6 +111,7 @@ class JarLoader {
             invokeDanmaku(key, loader)
             injectProxyPort(loader)
             loaders[key] = loader
+            if (key != MAIN_KEY) BootGuard.scheduleStableRunReset()
             AppLog.i("echo--jar-load success key=" + key + ", file=" + file.absolutePath)
             return true
         } catch (e: Throwable) {
@@ -212,7 +231,7 @@ class JarLoader {
             if (cachedAgain != null) return cachedAgain
             try {
                 if (MAIN_KEY != jaKey) parseJar(jaKey, spiderJar)
-                val loader = loaders[jaKey]
+                val loader = loaders[jaKey] ?: ensureMainJarLoaded(jaKey)
                 if (loader == null) return SpiderNull()
                 val spider = loader.loadClass("com.github.catvod.spider." + className(spiderApi)).newInstance() as Spider
                 spider.siteKey = spiderKey
@@ -228,6 +247,25 @@ class JarLoader {
                 return SpiderNull()
             }
         }
+    }
+
+    private fun ensureMainJarLoaded(jaKey: String): DexClassLoader? {
+        if (jaKey != MAIN_KEY) return null
+        val path = mainJarFile ?: return null
+        val file = File(path)
+        if (!exists(file)) return null
+        AppLog.i("echo--jar-load recover: main jar missing, reloading " + path)
+        return if (load(MAIN_KEY, file)) loaders[MAIN_KEY] else null
+    }
+
+    fun invalidateSpider(key: String?, jar: String?) {
+        val spiderKey = key ?: return
+        val spiderJar = jar ?: ""
+        val jaKey = if (TextUtils.isEmpty(spiderJar)) MAIN_KEY else jarKey(spiderJar)
+        val spKey = jaKey + spiderKey
+        val stale = spiders.remove(spKey) ?: return
+        AppLog.i("echo--spider-invalidate key=" + spKey)
+        SpiderReaper.retire(stale)
     }
 
     fun searchDanmuUi(name: String, episode: String, longClick: Boolean) {

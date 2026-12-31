@@ -11,6 +11,7 @@ import com.github.avbox.osc.api.ApiConfig
 import com.github.avbox.osc.api.ConfigRepository
 import com.github.avbox.osc.io.removeLocalCopy
 import com.github.avbox.osc.util.ApiLineSignal
+import com.github.avbox.osc.util.BootGuard
 import com.github.avbox.osc.util.AppContextHolder
 import com.github.avbox.osc.util.KVKeys
 import com.github.avbox.osc.util.HistoryHelper
@@ -48,6 +49,10 @@ class ConfigManageViewModel(
     val liveActiveUrl = _liveActiveUrl.asStateFlow()
     private val _liveFollow = MutableStateFlow(ApiConfig.isLiveFollowVod())
     val liveFollow = _liveFollow.asStateFlow()
+    private val _disabledUrls = MutableStateFlow(BootGuard.disabledSources().toSet())
+    val disabledUrls = _disabledUrls.asStateFlow()
+    private val _pendingSwitch = MutableStateFlow<PendingSwitch?>(null)
+    val pendingSwitch = _pendingSwitch.asStateFlow()
     private val _selected = MutableStateFlow(emptySet<String>())
     val selected = _selected.asStateFlow()
     private val _manageMode = MutableStateFlow(false)
@@ -282,10 +287,27 @@ class ConfigManageViewModel(
     }
 
     fun requestSwitch(item: SubscribeSource, vod: Boolean) {
-        if (vod) {
-            switchToVod(item)
+        if (item.url in _disabledUrls.value || BootGuard.isDisabledSource(item.url)) {
+            _pendingSwitch.value = PendingSwitch(item, vod)
+            return
+        }
+        if (vod) switchToVod(item) else switchToLive(item)
+    }
+
+    fun cancelPendingSwitch() {
+        _pendingSwitch.value = null
+    }
+
+    fun enableAndSwitch(pending: PendingSwitch) {
+        if (_pendingSwitch.value == pending) _pendingSwitch.value = null
+        BootGuard.enableSource(pending.item.url)
+        _disabledUrls.value = _disabledUrls.value - pending.item.url
+        if (pending.vod) {
+            if (_activeUrl.value == pending.item.url) AppBootstrap.retry() else switchToVod(pending.item)
+        } else if (!_liveFollow.value && _liveActiveUrl.value == pending.item.url) {
+            ApiConfig.get().invalidateLiveConfig()
         } else {
-            switchToLive(item)
+            switchToLive(pending.item)
         }
     }
 
@@ -306,6 +328,8 @@ class ConfigManageViewModel(
         val remaining = items.filterNot { it in target }
         KV.put(subscribeKeyOf(mode), ArrayList(remaining))
         val removedUrls = target.map { parseSubscribe(it).url }
+        BootGuard.forgetSources(removedUrls)
+        _disabledUrls.value = _disabledUrls.value - removedUrls.toSet()
         val copyUrls = removedUrls.filterNot {
             activeInEitherMode(it) || referencedBySubscribes(it) || referencedByRepo(it)
         }

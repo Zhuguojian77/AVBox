@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.github.avbox.osc.bean.TmdbPosterCache
 import com.github.avbox.osc.bean.VodInfo
 import com.github.avbox.osc.ui.components.LoadState
@@ -61,13 +62,14 @@ import com.itos.coui.segmentbutton.SegmentedControl
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.theme.LocalCouiTextStyle
 import com.itos.coui.topappbar.CouiTopAppBarDefaults
-import com.itos.coui.topappbar.LargeTopAppBar
+import com.itos.coui.topappbar.TopAppBar
 import com.itos.coui.topappbar.TopAppBarButton
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 private enum class CouiRecordsMode {
     History,
+    Offline,
     Collect,
 }
 
@@ -78,10 +80,13 @@ private val RecordsModeSelectorBottomGap = 12.dp
 private sealed interface CouiRecordsDialog {
     data object ClearHistory : CouiRecordsDialog
     data object ClearCollect : CouiRecordsDialog
+    data object ClearOffline : CouiRecordsDialog
     data class DeleteSelectedHistory(val count: Int) : CouiRecordsDialog
     data class DeleteSelectedCollect(val count: Int) : CouiRecordsDialog
+    data class DeleteSelectedOffline(val count: Int) : CouiRecordsDialog
     data class DeleteHistoryItem(val item: VodInfo) : CouiRecordsDialog
     data class DeleteCollectItem(val item: CollectRowModel) : CouiRecordsDialog
+    data class DeleteOfflineGroup(val card: RecordsOfflineCard) : CouiRecordsDialog
 }
 
 @Composable
@@ -104,15 +109,17 @@ fun CouiRecordsPage(
     var lastDialog by remember { mutableStateOf<CouiRecordsDialog?>(null) }
 
     val historyListState = rememberLazyGridState()
+    val offlineListState = rememberLazyGridState()
     val collectListState = rememberLazyGridState()
 
     val isHistory = mode == CouiRecordsMode.History
-    val editState = recordsEditState(state, isHistory)
+    val isOffline = mode == CouiRecordsMode.Offline
+    val editState = recordsEditState(state, isHistory, isOffline)
     val editing = editState.editing
     val canEdit = editState.canEdit
     val selectedCount = editState.selectedCount
 
-    val overlayData = recordsOverlayData(state, isHistory)
+    val overlayData = recordsOverlayData(state, isHistory, isOffline)
 
     PlatformBackHandler(enabled = editing) { actions.exitEdit() }
 
@@ -127,6 +134,10 @@ fun CouiRecordsPage(
 
     LaunchedEffect(state.collectItems) {
         actions.pruneCollectSelection(state.collectItems.map { it.id }.toSet())
+    }
+
+    LaunchedEffect(state.offlineCards) {
+        actions.pruneOfflineSelection(state.offlineCards.map { it.groupKey }.toSet())
     }
 
     LaunchedEffect(dialog) {
@@ -160,25 +171,21 @@ fun CouiRecordsPage(
 
     val dark = CouiTheme.isDark
     val pageColors = couiSettingsPageColors(dark)
-    val density = LocalDensity.current
-    val scrollBehavior = CouiTopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val topBarInsets = statusBarInsetsIgnoringVisibility().union(WindowInsets.displayCutout)
 
     Scaffold(
         backdrop = backdrop,
-        modifier = Modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier.fillMaxSize(),
         containerColor = pageColors.background,
         windowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                LargeTopAppBar(
+                TopAppBar(
                     modifier = Modifier.padding(start = navStart),
                     title = {
                         BasicText(
                             text = stringResource(Res.string.tab_records),
-                            style = LocalCouiTextStyle.current,
+                            style = LocalCouiTextStyle.current.copy(fontSize = 20.sp),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -197,29 +204,33 @@ fun CouiRecordsPage(
                                 managing = managing,
                                 canEdit = canEdit,
                                 isHistory = isHistory,
+                                isOffline = isOffline,
                                 selectedCount = selectedCount,
                                 onExitEdit = actions.exitEdit,
                                 onDeleteSelected = {
-                                    dialog = if (isHistory) {
-                                        CouiRecordsDialog.DeleteSelectedHistory(state.historySelected.size)
-                                    } else {
-                                        CouiRecordsDialog.DeleteSelectedCollect(state.collectSelected.size)
+                                    dialog = when {
+                                        isHistory -> CouiRecordsDialog.DeleteSelectedHistory(state.historySelected.size)
+                                        isOffline -> CouiRecordsDialog.DeleteSelectedOffline(state.offlineSelected.size)
+                                        else -> CouiRecordsDialog.DeleteSelectedCollect(state.collectSelected.size)
                                     }
                                 },
                                 onEnterEdit = {
-                                    if (isHistory) actions.enterHistoryEdit() else actions.enterCollectEdit()
+                                    when {
+                                        isHistory -> actions.enterHistoryEdit()
+                                        isOffline -> actions.enterOfflineEdit()
+                                        else -> actions.enterCollectEdit()
+                                    }
                                 },
                                 onClear = {
-                                    dialog = if (isHistory) {
-                                        CouiRecordsDialog.ClearHistory
-                                    } else {
-                                        CouiRecordsDialog.ClearCollect
+                                    dialog = when {
+                                        isHistory -> CouiRecordsDialog.ClearHistory
+                                        isOffline -> CouiRecordsDialog.ClearOffline
+                                        else -> CouiRecordsDialog.ClearCollect
                                     }
                                 },
                             )
                         }
                     },
-                    scrollBehavior = scrollBehavior,
                     dark = dark,
                     colors = CouiTopAppBarDefaults.colors(
                         backgroundColor = pageColors.background,
@@ -228,9 +239,6 @@ fun CouiRecordsPage(
                         dark = dark,
                     ),
                     windowInsets = topBarInsets,
-                    bottomExtension = RecordsModeSelectorTopGap +
-                        CouiSegmentedControlDefaults.height +
-                        RecordsModeSelectorBottomGap,
                 )
                 SegmentedControl(
                     modifier = Modifier
@@ -243,11 +251,20 @@ fun CouiRecordsPage(
                         ),
                     labels = listOf(
                         stringResource(Res.string.history_title),
+                        stringResource(Res.string.offline_tab),
                         stringResource(Res.string.common_collect),
                     ),
-                    selectedIndex = if (isHistory) 0 else 1,
+                    selectedIndex = when (mode) {
+                        CouiRecordsMode.History -> 0
+                        CouiRecordsMode.Offline -> 1
+                        CouiRecordsMode.Collect -> 2
+                    },
                     onSelected = { index ->
-                        mode = if (index == 0) CouiRecordsMode.History else CouiRecordsMode.Collect
+                        mode = when (index) {
+                            0 -> CouiRecordsMode.History
+                            1 -> CouiRecordsMode.Offline
+                            else -> CouiRecordsMode.Collect
+                        }
                     },
                     backdrop = backdrop,
                     dark = dark,
@@ -256,9 +273,7 @@ fun CouiRecordsPage(
             }
         },
     ) { padding ->
-        val currentPadding = remember(scrollBehavior, padding, density) {
-            scrollBehavior.state.contentPadding(padding, density)
-        }
+        val currentPadding = padding
         Box(modifier = Modifier.fillMaxSize()) {
             AnimatedContent(
                 targetState = mode,
@@ -278,6 +293,16 @@ fun CouiRecordsPage(
                 label = "recordsSegment",
             ) { m ->
                 when (m) {
+                    CouiRecordsMode.Offline -> OfflinePane(
+                        state = state,
+                        actions = actions,
+                        listState = offlineListState,
+                        contentPadding = currentPadding,
+                        navStart = navStart,
+                        navBottom = navBottom,
+                        onRequestDelete = { dialog = CouiRecordsDialog.DeleteOfflineGroup(it) },
+                    )
+
                     CouiRecordsMode.History -> HistoryPane(
                         state = state,
                         actions = actions,
@@ -321,8 +346,8 @@ fun CouiRecordsPage(
 }
 
 @Composable
-private fun recordsOverlayData(state: RecordsUiState, isHistory: Boolean): LoadStateOverlayData? =
-    when (recordsEmptyKind(state, isHistory)) {
+private fun recordsOverlayData(state: RecordsUiState, isHistory: Boolean, isOffline: Boolean = false): LoadStateOverlayData? =
+    when (recordsEmptyKind(state, isHistory, isOffline)) {
         RecordsEmptyKind.HistoryIncognito -> LoadStateOverlayData(
             state = LoadState.Empty,
             emptyText = stringResource(Res.string.history_incognito),
@@ -334,6 +359,13 @@ private fun recordsOverlayData(state: RecordsUiState, isHistory: Boolean): LoadS
         RecordsEmptyKind.HistoryEmpty -> LoadStateOverlayData(
             state = LoadState.Empty,
             emptyText = stringResource(Res.string.history_empty),
+            emptyIconRes = Res.drawable.ic_empty_record,
+        )
+
+        RecordsEmptyKind.OfflineLoading -> LoadStateOverlayData(state = LoadState.Loading)
+        RecordsEmptyKind.OfflineEmpty -> LoadStateOverlayData(
+            state = LoadState.Empty,
+            emptyText = stringResource(Res.string.offline_empty),
             emptyIconRes = Res.drawable.ic_empty_record,
         )
 
@@ -353,6 +385,7 @@ private fun RecordsTopActions(
     managing: Boolean,
     canEdit: Boolean,
     isHistory: Boolean,
+    isOffline: Boolean = false,
     selectedCount: Int,
     onExitEdit: () -> Unit,
     onDeleteSelected: () -> Unit,
@@ -386,16 +419,42 @@ private fun RecordsTopActions(
             TopAppBarButton(onClick = onClear) {
                 Icon(
                     painter = painterResource(Res.drawable.ic_delete),
-                    contentDescription = if (isHistory) {
-                        stringResource(Res.string.history_clear)
-                    } else {
-                        stringResource(Res.string.collect_clear)
+                    contentDescription = when {
+                        isHistory -> stringResource(Res.string.history_clear)
+                        isOffline -> stringResource(Res.string.offline_clear)
+                        else -> stringResource(Res.string.collect_clear)
                     },
                     modifier = Modifier.size(24.dp),
                 )
             }
         }
     }
+}
+
+@Composable
+private fun OfflinePane(
+    state: RecordsUiState,
+    actions: RecordsUiActions,
+    listState: LazyGridState,
+    contentPadding: PaddingValues,
+    navStart: Dp,
+    navBottom: Dp,
+    onRequestDelete: (RecordsOfflineCard) -> Unit,
+) {
+    if (state.offlineLoading) return
+    CouiRecordsOfflineGrid(
+        cards = state.offlineCards,
+        placementAnim = state.offlinePlacementAnim,
+        listState = listState,
+        editMode = state.offlineEdit,
+        selected = state.offlineSelected,
+        onToggleSelected = actions.toggleOfflineSelected,
+        onRequestDelete = onRequestDelete,
+        onOpenItem = actions.openOfflineItem,
+        contentPadding = contentPadding,
+        navStart = navStart,
+        navBottom = navBottom,
+    )
 }
 
 @Composable
@@ -488,15 +547,19 @@ private fun RecordsDeleteDialog(
             null -> null
             CouiRecordsDialog.ClearHistory -> stringResource(Res.string.history_clear)
             CouiRecordsDialog.ClearCollect -> stringResource(Res.string.collect_clear)
+            CouiRecordsDialog.ClearOffline -> stringResource(Res.string.offline_clear)
             is CouiRecordsDialog.DeleteSelectedHistory -> stringResource(Res.string.common_delete_selected)
             is CouiRecordsDialog.DeleteSelectedCollect -> stringResource(Res.string.common_delete_selected)
+            is CouiRecordsDialog.DeleteSelectedOffline -> stringResource(Res.string.common_delete_selected)
             is CouiRecordsDialog.DeleteHistoryItem -> stringResource(Res.string.history_delete_title)
             is CouiRecordsDialog.DeleteCollectItem -> stringResource(Res.string.detail_uncollect)
+            is CouiRecordsDialog.DeleteOfflineGroup -> stringResource(Res.string.offline_delete_title)
         },
         message = when (active) {
             null -> null
             CouiRecordsDialog.ClearHistory -> stringResource(Res.string.history_clear_message)
             CouiRecordsDialog.ClearCollect -> stringResource(Res.string.collect_clear_message)
+            CouiRecordsDialog.ClearOffline -> stringResource(Res.string.offline_clear_message)
             is CouiRecordsDialog.DeleteSelectedHistory -> stringResource(
                 Res.string.history_delete_selected_message,
                 active.count,
@@ -505,6 +568,16 @@ private fun RecordsDeleteDialog(
             is CouiRecordsDialog.DeleteSelectedCollect -> stringResource(
                 Res.string.collect_delete_selected_message,
                 active.count,
+            )
+
+            is CouiRecordsDialog.DeleteSelectedOffline -> stringResource(
+                Res.string.offline_delete_selected_message,
+                active.count,
+            )
+
+            is CouiRecordsDialog.DeleteOfflineGroup -> stringResource(
+                Res.string.offline_delete_message,
+                active.card.vodName,
             )
 
             is CouiRecordsDialog.DeleteHistoryItem -> stringResource(
@@ -524,6 +597,7 @@ private fun RecordsDeleteDialog(
                 null -> Unit
                 CouiRecordsDialog.ClearHistory -> actions.clearHistory()
                 CouiRecordsDialog.ClearCollect -> actions.clearCollect()
+                CouiRecordsDialog.ClearOffline -> actions.clearOffline()
                 is CouiRecordsDialog.DeleteSelectedHistory -> {
                     val targets = state.historyItems.filter { historyKey(it) in state.historySelected }
                     actions.deleteHistoryItems(targets)
@@ -538,6 +612,15 @@ private fun RecordsDeleteDialog(
 
                 is CouiRecordsDialog.DeleteHistoryItem -> actions.deleteHistoryItems(listOf(active.item))
                 is CouiRecordsDialog.DeleteCollectItem -> actions.deleteCollectItems(listOf(active.item))
+                is CouiRecordsDialog.DeleteSelectedOffline -> {
+                    val targets = state.offlineCards
+                        .filter { it.groupKey in state.offlineSelected }
+                        .map { it.groupKey }
+                    actions.deleteOfflineGroups(targets)
+                    actions.exitEdit()
+                }
+
+                is CouiRecordsDialog.DeleteOfflineGroup -> actions.deleteOfflineGroups(listOf(active.card.groupKey))
             }
             onDismiss()
         },

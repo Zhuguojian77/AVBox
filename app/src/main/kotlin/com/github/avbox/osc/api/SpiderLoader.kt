@@ -482,6 +482,13 @@ class SpiderLoader {
         jarLoader.clear()
     }
 
+    fun invalidateSpider(sourceBean: SourceBean) {
+        val api = sourceBean.api ?: ""
+        if (api.endsWith(".js") || api.contains(".js?")) return
+        if (api.contains(".py")) return
+        jarLoader.invalidateSpider(sourceBean.key, sourceBean.jar)
+    }
+
     fun clearLoader() {
         invalidateJarLoads()
         val startedAt = System.currentTimeMillis()

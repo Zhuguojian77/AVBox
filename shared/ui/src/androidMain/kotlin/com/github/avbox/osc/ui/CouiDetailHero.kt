@@ -170,6 +170,7 @@ internal fun CouiDetailHero(
     onPlay: () -> Unit,
     onMusic: () -> Unit,
     onCast: () -> Unit,
+    onDownload: () -> Unit,
     onCollect: () -> Unit,
     onFollow: () -> Unit,
     state: DetailUiState,
@@ -251,6 +252,7 @@ internal fun CouiDetailHero(
                     onCollect = onCollect,
                     onMusic = onMusic,
                     onCast = onCast,
+                    onDownload = onDownload,
                     onFollow = onFollow,
                     captionColor = captionColor,
                     backdrop = flatBackdrop,
@@ -345,6 +347,7 @@ internal fun CouiDetailHero(
             onCollect = onCollect,
             onMusic = onMusic,
             onCast = onCast,
+            onDownload = onDownload,
             onFollow = onFollow,
             captionColor = captionColor,
             backdrop = heroBackdrop,
@@ -373,6 +376,7 @@ private fun CouiDetailHeroInfoBlock(
     onCollect: () -> Unit,
     onMusic: () -> Unit,
     onCast: () -> Unit,
+    onDownload: () -> Unit,
     onFollow: () -> Unit,
     captionColor: Color,
     backdrop: CouiBackdrop?,
@@ -433,6 +437,12 @@ private fun CouiDetailHeroInfoBlock(
                 contentDescription = stringResource(Res.string.common_cast),
                 tint = captionColor,
                 onClick = onCast,
+            )
+            CouiBareIconAction(
+                iconRes = Res.drawable.ic_play_cache,
+                contentDescription = stringResource(Res.string.offline_tab),
+                tint = captionColor,
+                onClick = onDownload,
             )
             CouiBareIconAction(
                 iconRes = Res.drawable.ic_tab_following,

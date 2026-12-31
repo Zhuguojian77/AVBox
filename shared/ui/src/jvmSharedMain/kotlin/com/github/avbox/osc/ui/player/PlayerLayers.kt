@@ -72,6 +72,34 @@ private fun HintPillLayer(content: @Composable RowScope.() -> Unit) {
     }
 }
 
+
+@Composable
+fun PlayerPathHintLayer(state: PlayerUiState) {
+    val path = state.pathHint
+    LaunchedEffect(state.pathHintSeq) {
+        if (state.pathHint == null) return@LaunchedEffect
+        val remaining = state.pathHintDeadlineMs - System.currentTimeMillis()
+        if (remaining > 0L) kotlinx.coroutines.delay(remaining)
+        state.hidePathHint()
+    }
+    if (path == null) return
+    HintPillLayer {
+        Text(
+            text = stringResource(
+                if (path == com.github.avbox.osc.player.state.PlaybackPath.Local) {
+                    Res.string.player_playing_cache
+                } else {
+                    Res.string.player_playing_online
+                },
+            ),
+            color = Color.White,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
 @Composable
 fun PlayerTipLayer(state: PlayerUiState, indicatorSize: Dp? = null) {
     if (!state.tipVisible) return

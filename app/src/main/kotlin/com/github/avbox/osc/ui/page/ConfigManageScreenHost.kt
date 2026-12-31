@@ -18,6 +18,8 @@ fun ConfigManageScreenHost(mode: ConfigMode, onNavigateBack: () -> Unit) {
     val activeUrl by vm.activeUrl.collectAsState()
     val liveActiveUrl by vm.liveActiveUrl.collectAsState()
     val liveFollow by vm.liveFollow.collectAsState()
+    val disabledUrls by vm.disabledUrls.collectAsState()
+    val pendingSwitch by vm.pendingSwitch.collectAsState()
     val selected by vm.selected.collectAsState()
     val manageMode by vm.manageMode.collectAsState()
     val editTarget by vm.editTarget.collectAsState()
@@ -40,6 +42,8 @@ fun ConfigManageScreenHost(mode: ConfigMode, onNavigateBack: () -> Unit) {
             tmdb = tmdbState,
             tmdbTesting = tmdbTesting,
             liveApiLineMode = vm.isLiveApiLineMode,
+            disabledUrls = disabledUrls,
+            pendingSwitch = pendingSwitch,
         ),
         actions = ConfigManageUiActions(
             clearToast = { vm.clearToast() },
@@ -50,6 +54,8 @@ fun ConfigManageScreenHost(mode: ConfigMode, onNavigateBack: () -> Unit) {
             toggleSelected = { vm.toggleSelected(it) },
             longPressSelect = { vm.longPressSelect(it) },
             requestSwitch = { item, vod -> vm.requestSwitch(item, vod) },
+            cancelPendingSwitch = { vm.cancelPendingSwitch() },
+            enableAndSwitch = { vm.enableAndSwitch(it) },
             followLiveNow = { vm.followLiveNow() },
             deleteSelected = { vm.deleteSelected(it) },
             commitAdd = { vod, name, url -> vm.commitAdd(vod, name, url) },

@@ -6,6 +6,7 @@ import com.github.avbox.osc.event.UiEvents
 import com.github.avbox.osc.bean.VodInfo
 import com.github.avbox.osc.data.settings.UiSettingsStore
 import com.github.avbox.osc.util.AppLog
+import com.github.avbox.osc.util.EpisodeNameCleaner
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlinx.coroutines.runBlocking
@@ -51,8 +52,17 @@ object HistoryWriter {
         sourceKey?.takeIf { it.isNotEmpty() } ?: info.sourceKey.orEmpty()
 
     internal fun prepareRecord(sourceKey: String, info: VodInfo): VodInfo {
-        val playNote = info.seriesMap?.get(info.playFlag)?.getOrNull(info.playIndex)?.name ?: info.playNote.orEmpty()
-        return info.copy(sourceKey = sourceKey, playNote = playNote)
+        val note = info.seriesMap?.get(info.playFlag)?.getOrNull(info.playIndex)?.name ?: info.playNote.orEmpty()
+        val raw = info.playNoteRaw?.takeIf { it.isNotEmpty() } ?: note
+        if (raw.isEmpty()) return info.copy(sourceKey = sourceKey, playNote = raw)
+        if (!UiSettingsStore.current.episodeNameClean) {
+            return info.copy(sourceKey = sourceKey, playNote = raw, playNoteRaw = raw)
+        }
+        val line = info.seriesMap?.get(info.playFlag)
+        val names = line?.map { it.name }
+        val index = line?.indexOfFirst { it.name == raw }?.takeIf { it >= 0 } ?: info.playIndex
+        val cleaned = EpisodeNameCleaner.clean(raw, names, index)
+        return info.copy(sourceKey = sourceKey, playNote = cleaned, playNoteRaw = raw)
     }
 
     private fun touchNow(sourceKey: String, vodId: String) {

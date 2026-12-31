@@ -66,6 +66,7 @@ import coil3.compose.AsyncImage
 import com.github.avbox.osc.bean.TmdbEpisode
 import com.github.avbox.osc.bean.VodInfo
 import com.github.avbox.osc.util.EpisodeMatcher
+import com.github.avbox.osc.util.EpisodeNameCleaner
 import com.github.avbox.osc.ui.platform.navigationBarInsetsIgnoringVisibility
 import com.github.avbox.osc.ui.components.AVBoxBottomSheet
 import com.github.avbox.osc.ui.components.LocalSheetDismiss
@@ -114,6 +115,13 @@ internal fun EpisodeRow(
                     .padding(start = 8.dp),
             )
             PillAction(
+                iconRes = Res.drawable.ic_episode_name_clean,
+                text = stringResource(Res.string.detail_episode_clean),
+                onClick = { host.onToggleEpisodeNameClean() },
+                selected = state.episodeNameClean,
+            )
+            Spacer(Modifier.width(2.dp))
+            PillAction(
                 iconRes = if (info.reverseSort) {
                     Res.drawable.ic_episode_order_asc
                 } else {
@@ -134,6 +142,9 @@ internal fun EpisodeRow(
             host.seasonHintFor(info.name, currentFlag)
         }
         val episodeNumbers = remember(episodes) { episodeNumbersOf(episodes) }
+        val displayNames = remember(episodes, state.episodeNameClean) {
+            displayEpisodeNames(episodes, state.episodeNameClean)
+        }
         val episodeMeta = rememberEpisodeMeta(
             state,
             host,
@@ -156,10 +167,12 @@ internal fun EpisodeRow(
                 contentPadding = PaddingValues(horizontal = edgePadding),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                itemsIndexed(episodes) { index, ep ->
+                itemsIndexed(episodes) { index, _ ->
+                    val displayName = displayNames.getOrNull(index)?.takeIf { it.isNotBlank() }
+                        ?: (index + 1).toString()
                     if (thumbnails) {
                         EpisodeCard(
-                            name = ep.name?.takeIf { it.isNotBlank() } ?: (index + 1).toString(),
+                            name = displayName,
                             episodeNumber = episodeNumbers.getOrNull(index)?.takeIf { it > 0 } ?: (index + 1),
                             episode = episodeMeta?.getOrNull(index),
                             selected = index == playIndex,
@@ -167,7 +180,7 @@ internal fun EpisodeRow(
                         )
                     } else if (!info.pic.isNullOrBlank()) {
                         EpisodeCard(
-                            name = ep.name?.takeIf { it.isNotBlank() } ?: (index + 1).toString(),
+                            name = displayName,
                             episodeNumber = episodeFallbackNumber(episodes.size, index, info.reverseSort),
                             episode = null,
                             coverUrl = info.pic,
@@ -176,7 +189,7 @@ internal fun EpisodeRow(
                         )
                     } else {
                         EpisodeNameCard(
-                            name = ep.name?.takeIf { it.isNotBlank() } ?: (index + 1).toString(),
+                            name = displayName,
                             selected = index == playIndex,
                             onClick = { host.onEpisodeClick(index) },
                             maxWidth = nameCardMaxWidth,
@@ -223,7 +236,7 @@ private fun EpisodeCard(
     coverUrl: String? = null,
 ) {
     val stillPath = episode?.stillPath.orEmpty()
-    val title = episode?.name?.takeIf { it.isNotBlank() } ?: name
+    val title = name
     Column(
         modifier = Modifier
             .width(EpisodeThumbWidth)
@@ -329,7 +342,13 @@ private fun EpisodeNameCard(
 }
 
 @Composable
-private fun PillAction(iconRes: DrawableResource, text: String, onClick: () -> Unit) {
+private fun PillAction(
+    iconRes: DrawableResource,
+    text: String,
+    onClick: () -> Unit,
+    selected: Boolean = false,
+) {
+    val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -340,13 +359,13 @@ private fun PillAction(iconRes: DrawableResource, text: String, onClick: () -> U
         Icon(
             painter = painterResource(iconRes),
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurface,
+            tint = tint,
             modifier = Modifier.size(16.dp),
         )
         Text(
             text = text,
             style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = tint,
             modifier = Modifier.padding(start = 4.dp),
         )
     }
@@ -362,6 +381,9 @@ fun EpisodeSheet(state: DetailUiState, host: DetailHost, slideFromEnd: Boolean, 
     val playIndex = info.playIndex
     val qualityOptions = state.qualityOptions
     val qualitySelected = state.qualitySelected
+    val displayNames = remember(episodes, state.episodeNameClean) {
+        displayEpisodeNames(episodes, state.episodeNameClean)
+    }
 
     val groupCount = episodeSheetGroupCount(episodes.size)
     val groups = episodeSheetGroups(episodes.size)
@@ -511,7 +533,8 @@ fun EpisodeSheet(state: DetailUiState, host: DetailHost, slideFromEnd: Boolean, 
                                         .height(40.dp),
                                     label = {
                                         Text(
-                                            text = ep.name?.takeIf { it.isNotBlank() } ?: (index + 1).toString(),
+                                            text = displayNames.getOrNull(index)?.takeIf { it.isNotBlank() }
+                                                ?: (index + 1).toString(),
                                             maxLines = 1,
                                             softWrap = false,
                                             textAlign = TextAlign.Center,
@@ -573,6 +596,15 @@ internal fun episodeGridColumns(
 
 internal fun episodeNumbersOf(episodes: List<VodInfo.VodSeries>): List<Int> =
     episodes.map { EpisodeMatcher.extractEpisodeNumber(it.name) }
+
+internal fun displayEpisodeNames(
+    episodes: List<VodInfo.VodSeries>,
+    cleanEnabled: Boolean,
+): List<String?> {
+    val names = episodes.map { it.name }
+    if (!cleanEnabled) return names
+    return episodes.mapIndexed { index, ep -> EpisodeNameCleaner.clean(ep.name, names, index) }
+}
 
 fun episodeFallbackNumber(episodeCount: Int, index: Int, reversed: Boolean): Int =
     if (reversed) episodeCount - index else index + 1

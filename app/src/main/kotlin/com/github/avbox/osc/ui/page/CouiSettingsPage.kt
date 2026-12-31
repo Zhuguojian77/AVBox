@@ -1,7 +1,6 @@
 package com.github.avbox.osc.ui.page
 
 import android.net.Uri
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,12 +14,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
@@ -42,13 +43,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.github.avbox.osc.ui.components.CouiSettingsGroup
 import com.github.avbox.osc.ui.components.CouiSettingsRow
 import com.github.avbox.osc.ui.components.couiSettingsPageColors
@@ -64,8 +64,6 @@ import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Scaffold
 import com.itos.coui.scroll.couiVerticalScroll
-import com.itos.coui.search.SearchBar
-import com.itos.coui.search.rememberCouiSearchBarState
 import com.itos.coui.shape.CouiShape
 import com.itos.coui.sheet.BottomSheet
 import com.itos.coui.sheet.CouiSheetButton
@@ -73,8 +71,9 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text as CouiText
 import com.itos.coui.text.rememberCouiTextStyle
 import com.itos.coui.theme.CouiTheme
-import com.itos.coui.topappbar.CollapsingTopAppBar
 import com.itos.coui.topappbar.CouiTopAppBarDefaults
+import com.itos.coui.topappbar.TopAppBar
+import com.itos.coui.theme.LocalCouiTextStyle
 import org.jetbrains.compose.resources.stringResource
 
 private val HeaderAvatarSize = 56.dp
@@ -108,35 +107,15 @@ fun CouiSettingsPage(
     }
 
     val listState = rememberScrollState()
-    // 搜索结果与全量列表各用一条滚动状态：顶栏的恢复判定只读页面那条（exitUntilCollapsedScrollBehavior
-    // 绑定的是 listState），搜索期间滚结果不会污染它；取消后内容切回页面那条，位置与顶栏状态同向。
-    val searchListState = rememberScrollState()
-    val scrollBehavior = CouiTopAppBarDefaults.exitUntilCollapsedScrollBehavior(listState)
-    val density = LocalDensity.current
     val contentInsets = statusBarInsetsIgnoringVisibility().union(WindowInsets.displayCutout)
-    val keyboard = LocalSoftwareKeyboardController.current
-    var query by rememberSaveable { mutableStateOf("") }
-    var searchExpanded by rememberSaveable { mutableStateOf(false) }
-    val searchState = rememberCouiSearchBarState(searchExpanded)
-    val queryText = query.trim()
-    val contentScroll = if (queryText.isNotEmpty()) searchListState else listState
-
-    BackHandler(searchExpanded) {
-        searchExpanded = false
-        query = ""
-    }
-    // 结果列表每换一次关键词就从顶部开始（与上游 demo 的 componentSearchScroll 同口径）；
-    // 页面那条不受影响，取消搜索后仍在原位置。
-    LaunchedEffect(query) {
-        searchListState.scrollTo(0)
-    }
+    val contentScroll = listState
 
     val groups = settingsGroups(
         ui = ui,
         actions = actions,
         openConfigPage = openConfigPage,
         showLive = showLive,
-        query = queryText,
+        query = "",
         clearCacheOpen = clearCacheVisible.value,
         aboutOpen = aboutSheetVisible.value,
         onOpenClearCache = { clearCacheVisible.value = true },
@@ -145,38 +124,31 @@ fun CouiSettingsPage(
 
     Scaffold(
         backdrop = backdrop,
-        modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier.fillMaxSize(),
         containerColor = colors.background,
         windowInsets = contentInsets,
         topBar = {
-            CollapsingTopAppBar(
-                state = scrollBehavior.state,
-                searchState = searchState,
-                title = stringResource(Res.string.tab_settings),
-                dark = dark,
-                searchBar = {
-                    SearchBar(
-                        state = searchState,
-                        query = query,
-                        onQueryChange = { query = it },
-                        onExpandedChange = { expanded ->
-                            searchExpanded = expanded
-                            if (!expanded) query = ""
-                        },
-                        onSearch = { keyboard?.hide() },
-                        placeholder = stringResource(Res.string.settings_search_hint),
-                        cancelText = stringResource(Res.string.common_cancel),
-                        clearDescription = stringResource(Res.string.common_clear),
-                        dark = dark,
-                        shadowProgress = scrollBehavior.state.collapsedFraction,
+            TopAppBar(
+                title = {
+                    BasicText(
+                        text = stringResource(Res.string.tab_settings),
+                        style = LocalCouiTextStyle.current.copy(fontSize = 20.sp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 },
+                dark = dark,
+                colors = CouiTopAppBarDefaults.colors(
+                    backgroundColor = colors.background,
+                    titleColor = colors.title,
+                    actionIconColor = colors.title,
+                    dark = dark,
+                ),
+                windowInsets = contentInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
             )
         },
     ) { padding ->
-        val pagePadding = remember(scrollBehavior, padding, density) {
-            scrollBehavior.state.contentPadding(padding, density)
-        }
+        val pagePadding = padding
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -185,16 +157,14 @@ fun CouiSettingsPage(
                 .consumeWindowInsets(padding)
                 .padding(start = navStart, bottom = 8.dp + navBottom),
         ) {
-            if (queryText.isEmpty()) {
-                CouiSettingsGroup(title = null) {
-                    CouiSettingsHeaderRow(
-                        appIcon = ui.appIcon,
-                        avatar = avatar.saved,
-                        versionName = ui.versionName,
-                        pressFeedback = !avatarSheetVisible.value,
-                        onClick = { avatarSheetVisible.value = true },
-                    )
-                }
+            CouiSettingsGroup(title = null) {
+                CouiSettingsHeaderRow(
+                    appIcon = ui.appIcon,
+                    avatar = avatar.saved,
+                    versionName = ui.versionName,
+                    pressFeedback = !avatarSheetVisible.value,
+                    onClick = { avatarSheetVisible.value = true },
+                )
             }
 
             if (groups.isEmpty()) {

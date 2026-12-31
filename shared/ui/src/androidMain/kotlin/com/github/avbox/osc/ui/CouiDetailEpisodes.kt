@@ -94,6 +94,9 @@ internal fun CouiDetailEpisodeRow(
         host.seasonHintFor(info.name, currentFlag)
     }
     val episodeNumbers = remember(episodes) { episodeNumbersOf(episodes) }
+    val displayNames = remember(episodes, state.episodeNameClean) {
+        displayEpisodeNames(episodes, state.episodeNameClean)
+    }
     val displayNumbers = remember(episodeNumbers, info.reverseSort) {
         episodeDisplayNumbers(episodeNumbers, episodes.size, info.reverseSort)
     }
@@ -139,6 +142,12 @@ internal fun CouiDetailEpisodeRow(
                 },
             )
             Spacer(Modifier.weight(1f))
+            CouiEpisodeHeaderAction(
+                iconRes = Res.drawable.ic_episode_name_clean,
+                text = stringResource(Res.string.detail_episode_clean),
+                onClick = { host.onToggleEpisodeNameClean() },
+                selected = state.episodeNameClean,
+            )
             CouiEpisodeHeaderAction(
                 iconRes = if (info.reverseSort) {
                     Res.drawable.ic_episode_order_asc
@@ -189,27 +198,36 @@ internal fun CouiDetailEpisodeRow(
             ) {
                 itemsIndexed(episodes) { index, ep ->
                     val number = displayNumbers.getOrElse(index) { index + 1 }
+                    val displayName = displayNames.getOrNull(index)?.takeIf { it.isNotBlank() }
+                        ?: (index + 1).toString()
+                    val cached = index in state.offlineCachedIndices
                     if (thumbnails) {
                         CouiEpisodeCard(
-                            name = ep.name?.takeIf { it.isNotBlank() } ?: (index + 1).toString(),
+                            name = displayName,
                             episodeNumber = number,
                             episode = episodeMeta.getOrNull(index),
                             selected = index == playIndex,
+                            cached = cached,
+                            info = info,
+                            tmdbPosterPath = state.tmdbPosterPath?.path,
                             onClick = { host.onEpisodeClick(index) },
                         )
                     } else if (!info.pic.isNullOrBlank()) {
                         CouiEpisodeCard(
-                            name = ep.name?.takeIf { it.isNotBlank() } ?: (index + 1).toString(),
+                            name = displayName,
                             episodeNumber = number,
                             episode = null,
-                            coverUrl = info.pic,
                             selected = index == playIndex,
+                            cached = cached,
+                            info = info,
+                            tmdbPosterPath = state.tmdbPosterPath?.path,
                             onClick = { host.onEpisodeClick(index) },
                         )
                     } else {
                         CouiEpisodeNameCard(
-                            name = ep.name?.takeIf { it.isNotBlank() } ?: (index + 1).toString(),
+                            name = displayName,
                             selected = index == playIndex,
+                            cached = cached,
                             onClick = { host.onEpisodeClick(index) },
                             maxWidth = nameCardMaxWidth,
                         )
@@ -277,9 +295,11 @@ private fun CouiEpisodeHeaderAction(
     iconRes: DrawableResource,
     text: String,
     onClick: () -> Unit,
+    selected: Boolean = false,
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors(dark)
+    val tint = if (selected) colors.accent else colors.summary
     val interaction = remember { MutableInteractionSource() }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -296,13 +316,13 @@ private fun CouiEpisodeHeaderAction(
         Icon(
             painter = painterResource(iconRes),
             contentDescription = null,
-            tint = colors.summary,
+            tint = tint,
             modifier = Modifier.size(CouiEpisodeHeaderActionIconSize),
         )
         CouiText(
             text = text,
             kind = CouiTextKind.GroupFooter,
-            color = colors.summary,
+            color = tint,
             maxLines = 1,
             modifier = Modifier.padding(start = 4.dp),
         )
@@ -316,15 +336,17 @@ private fun CouiEpisodeCard(
     episode: TmdbEpisode?,
     selected: Boolean,
     onClick: () -> Unit,
-    coverUrl: String? = null,
+    info: VodInfo? = null,
+    tmdbPosterPath: String? = null,
+    cached: Boolean = false,
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors(dark)
     val shape = CouiShape(16.dp, 2.5f)
     val interaction = remember { MutableInteractionSource() }
     val stillPath = episode?.stillPath.orEmpty()
-    val tmdbName = episode?.name?.takeIf { it.isNotBlank() }
-    val title = tmdbName?.let { "E${episodeNumber.toString().padStart(2, '0')} · $it" } ?: name
+    // 集名以源站名（沿用净化开关）为准，TMDB 剧名不再覆盖
+    val title = name
     val overview = episode?.overview?.takeIf { it.isNotBlank() }
     Column(
         modifier = Modifier
@@ -359,20 +381,28 @@ private fun CouiEpisodeCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
-            } else if (!coverUrl.isNullOrBlank()) {
+            } else {
+                // 没有分集剧照时回退当前海报：优先 TMDB 高清海报，其次站点海报，绝不空白
                 VodPoster(
-                    name = title,
-                    pic = coverUrl,
-                    resolveTmdb = false,
+                    name = info?.name ?: title,
+                    pic = info?.pic,
+                    year = info?.year ?: 0,
+                    sourceKey = info?.sourceKey,
+                    altName = info?.en,
+                    resolveTmdb = true,
+                    tmdbPath = tmdbPosterPath,
                     modifier = Modifier.fillMaxSize(),
                 )
+            }
+            if (cached) {
+                CouiCachedBadge(modifier = Modifier.align(Alignment.TopEnd).padding(4.dp))
             }
         }
         CouiText(
             text = title,
             kind = CouiTextKind.ItemSummary,
             color = colors.title,
-            textAlign = TextAlign.Start,
+            textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
@@ -402,6 +432,7 @@ private fun CouiEpisodeNameCard(
     onClick: () -> Unit,
     maxWidth: Dp,
     modifier: Modifier = Modifier,
+    cached: Boolean = false,
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors(dark)
@@ -434,6 +465,27 @@ private fun CouiEpisodeNameCard(
             kind = CouiTextKind.ItemTitle,
             color = if (selected) colors.accent else colors.title,
             textAlign = TextAlign.Center,
+        )
+        if (cached) {
+            CouiCachedBadge(modifier = Modifier.align(Alignment.TopEnd).padding(4.dp))
+        }
+    }
+}
+
+@Composable
+private fun CouiCachedBadge(modifier: Modifier = Modifier) {
+    val colors = CouiPageDefaults.themeColors(CouiTheme.isDark)
+    Box(
+        modifier = modifier
+            .clip(CouiShape(6.dp, 2f))
+            .background(colors.card)
+            .padding(horizontal = 5.dp, vertical = 2.dp),
+    ) {
+        CouiText(
+            text = stringResource(Res.string.offline_state_done),
+            kind = CouiTextKind.GroupFooter,
+            color = colors.accent,
+            maxLines = 1,
         )
     }
 }

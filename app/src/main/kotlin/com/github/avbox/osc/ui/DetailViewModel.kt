@@ -12,6 +12,12 @@ import com.github.avbox.osc.bean.Movie
 import com.github.avbox.osc.bean.VodInfo
 import com.github.avbox.osc.data.AppGraph
 import com.github.avbox.osc.data.HistoryWriter
+import com.github.avbox.osc.data.OfflineEpisode
+import com.github.avbox.osc.offline.OfflineEpisodeOrder
+import com.github.avbox.osc.offline.OfflineNetwork
+import com.github.avbox.osc.offline.OfflineNotice
+import com.github.avbox.osc.offline.OfflineTaskManager
+import com.github.avbox.osc.util.EpisodeNameCleaner
 import com.github.avbox.osc.data.VodFollow
 import com.github.avbox.osc.net.SearchHelper
 import com.github.avbox.osc.player.PlaybackEngine
@@ -47,7 +53,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import com.github.avbox.osc.ui.components.toVodInfo
 import org.json.JSONObject
@@ -57,6 +65,196 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     val musicAutoOpenPage: StateFlow<Boolean> = UiSettingsStore.state
         .map { it.musicAutoOpenPage }
         .stateIn(viewModelScope, SharingStarted.Eagerly, UiSettingsStore.current.musicAutoOpenPage)
+
+    private val _offlineSheet = MutableStateFlow(false)
+    val offlineSheet: StateFlow<Boolean> = _offlineSheet.asStateFlow()
+
+    private val _offlineNotice = MutableStateFlow(false)
+    val offlineNotice: StateFlow<Boolean> = _offlineNotice.asStateFlow()
+
+    /** 当前线路已缓存完成的集号（源站集号）：下载弹层置灰 + 选集缓存角标共用。 */
+    private val _offlineCachedIndices = MutableStateFlow<Set<Int>>(emptySet())
+    val offlineCachedIndices: StateFlow<Set<Int>> = _offlineCachedIndices.asStateFlow()
+
+    /** 已加入下载任务、尚未完成的集号：再入队只会把任务重置回等待态，弹层里同样置灰。 */
+    private val _offlineQueuedIndices = MutableStateFlow<Set<Int>>(emptySet())
+    val offlineQueuedIndices: StateFlow<Set<Int>> = _offlineQueuedIndices.asStateFlow()
+
+    /** 已缓存集名（含净化原名），给选集卡片角标用。 */
+    private val _offlineCachedKeys = MutableStateFlow<Set<String>>(emptySet())
+    val offlineCachedKeys: StateFlow<Set<String>> = _offlineCachedKeys.asStateFlow()
+
+    private var offlineEpisodesCache: List<OfflineEpisode> = emptyList()
+
+    private val _cleanEpoch = MutableStateFlow(0)
+
+    /** 净化开关版本号：选集网格按集名做普通参数，开关切换后要靠它强制重算展示名。 */
+    val cleanEpoch: StateFlow<Int> = _cleanEpoch.asStateFlow()
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                AppGraph.offlineRepository.observeAllEpisodes().collect { episodes ->
+                    offlineEpisodesCache = episodes
+                    withContext(Dispatchers.Main) {
+                        observeOfflineIndices()
+                        _offlineCachedKeys.value = episodes.asSequence()
+                            .filter { it.status == OfflineEpisode.STATUS_DONE }
+                            .mapNotNull { ep ->
+                                val name = (ep.episodeNameRaw ?: ep.episodeName)?.takeIf { it.isNotEmpty() }
+                                    ?: return@mapNotNull null
+                                (ep.sourceKey ?: "") + "|" + (ep.vodId ?: "") + "|" + (ep.flag ?: "") + "|" + name
+                            }
+                            .toSet()
+                    }
+                }
+            } catch (th: Throwable) {
+                AppLog.e("DetailViewModel", th)
+            }
+        }
+    }
+
+    /** 当前线路已缓存完成 / 已加入下载任务的集下标（下载弹层里都显示为不可选）。 */
+    private fun observeOfflineIndices() {
+        if (vodId.isEmpty()) {
+            _offlineCachedIndices.value = emptySet()
+            _offlineQueuedIndices.value = emptySet()
+            return
+        }
+        val mine = offlineEpisodesCache.filter {
+            it.sourceKey == sourceKey && it.vodId == vodId && it.flag == vodInfo?.playFlag
+        }
+        _offlineCachedIndices.value = mine
+            .filter { it.status == OfflineEpisode.STATUS_DONE }
+            .map { it.episodeIndex }
+            .toSet()
+        _offlineQueuedIndices.value = mine
+            .filter { it.status != OfflineEpisode.STATUS_DONE }
+            .map { it.episodeIndex }
+            .toSet()
+    }
+
+    fun openOfflineSheet() {
+        if (vodInfo?.seriesMap?.get(vodInfo?.playFlag).isNullOrEmpty()) {
+            _toastEvent.tryEmit(str(R.string.detail_no_playable_content))
+            return
+        }
+        if (!OfflineNotice.accepted()) {
+            _offlineNotice.value = true
+            return
+        }
+        _offlineSheet.value = true
+    }
+
+    fun closeOfflineSheet() {
+        _offlineSheet.value = false
+    }
+
+    fun acceptOfflineNotice() {
+        OfflineNotice.accept()
+        _offlineNotice.value = false
+        _offlineSheet.value = true
+    }
+
+    fun dismissOfflineNotice() {
+        _offlineNotice.value = false
+    }
+
+    val episodeNameClean: StateFlow<Boolean> = UiSettingsStore.state
+        .map { it.episodeNameClean }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, UiSettingsStore.current.episodeNameClean)
+
+    fun enqueueOfflineDownload(indices: Collection<Int>) {
+        val info = vodInfo ?: return
+        val flag = info.playFlag
+        val list = info.seriesMap?.get(flag).orEmpty()
+        if (list.isEmpty() || indices.isEmpty()) return
+        if (OfflineNotice.wifiOnly() && !OfflineNetwork.isWifiConnected(AppContextHolder.context())) {
+            _toastEvent.tryEmit(str(R.string.offline_wifi_required))
+            return
+        }
+        val key = sourceKey
+        val id = vodId
+        val name = info.name
+        val pic = info.pic
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = AppGraph.offlineRepository.allEpisodes()
+                .filter { it.sourceKey == key && it.vodId == id && it.flag == flag }
+                .associateBy { it.episodeIndex }
+            val now = System.currentTimeMillis()
+            val ordered = indices.distinct()
+                .filter { it >= 0 && it < list.size }
+                .let { picked -> if (info.reverseSort) picked.sortedDescending() else picked.sorted() }
+            val episodeNames = list.map { it.name }
+            val targets = ordered.mapNotNull { index ->
+                val series = list.getOrNull(index) ?: return@mapNotNull null
+                if (existing[index]?.status == OfflineEpisode.STATUS_DONE) return@mapNotNull null
+                OfflineNotice.buildEpisode(
+                    sourceKey = key,
+                    vodId = id,
+                    vodName = name,
+                    vodPic = pic,
+                    flag = flag,
+                    episodeIndex = index,
+                    // 集名按下载当时的净化开关取值并落库；之后关掉开关只影响界面。
+                    episodeName = displayEpisodeName(series.name, episodeNames, index),
+                    rawEpisodeName = series.name,
+                    rawUrl = series.url,
+                    existing = existing[index],
+                    now = now,
+                )
+            }
+            withContext(Dispatchers.Main) {
+                if (targets.isEmpty()) {
+                    _toastEvent.tryEmit(str(R.string.offline_already_cached))
+                    return@withContext
+                }
+                OfflineTaskManager.enqueue(targets)
+                val groupKey = OfflineEpisode.groupKeyOf(key, id, flag)
+                applyDownloadOrder(groupKey, ordered)
+                _offlineSheet.value = false
+                observeOfflineIndices()
+                _toastEvent.tryEmit(str(R.string.offline_enqueued, targets.size))
+            }
+        }
+    }
+
+    /** 展示名跟随净化开关；歧义数字（裸 720/480）要结合同一线路的上下集名判断。 */
+    fun displayEpisodeName(
+        name: String?,
+        episodeNames: List<String?>? = null,
+        index: Int = -1,
+    ): String? {
+        if (!UiSettingsStore.current.episodeNameClean) return name
+        return EpisodeNameCleaner.clean(name, episodeNames, index)
+    }
+
+    fun toggleEpisodeNameClean() {
+        val next = !UiSettingsStore.current.episodeNameClean
+        UiSettingsStore.setEpisodeNameClean(next)
+        // 光改 StateFlow 不够：选集网格 / 下载弹层的集名是普通参数，
+        // itemsIndexed 的 key 没变时不会重新求值，需要版本号驱动重组。
+        _cleanEpoch.value = _cleanEpoch.value + 1
+        _toastEvent.tryEmit(
+            str(if (next) R.string.detail_episode_clean_on else R.string.detail_episode_clean_off),
+        )
+    }
+
+    /**
+     * 把本次入队顺序落成该组的自定义缓存顺序，让缓存二级页与下载弹窗一致。
+     * 已有自定义顺序时保留原序，新集按本次展示顺序追加在后。
+     */
+    private fun applyDownloadOrder(groupKey: String, ordered: List<Int>) {
+        if (groupKey.isEmpty() || ordered.isEmpty()) return
+        val saved = OfflineEpisodeOrder.load(groupKey)
+        if (saved.isNullOrEmpty()) {
+            OfflineEpisodeOrder.save(groupKey, ordered)
+            return
+        }
+        val known = saved.toHashSet()
+        val appended = saved + ordered.filter { it !in known }
+        if (appended != saved) OfflineEpisodeOrder.save(groupKey, appended)
+    }
 
     val tmdbPosterStyleCode: StateFlow<Int> = TmdbImages.configEpoch
         .map { KV.get(KVKeys.TMDB_POSTER_STYLE, 0) }
@@ -295,12 +493,24 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         }
     }
 
+    private val probeQueries = SourceQueries.create()
+    private val probeSeq = java.util.concurrent.atomic.AtomicInteger(0)
+    private val sourceProbe: DetailSourceProbe = DetailSourceProbe { key, id ->
+        val token = probeSeq.incrementAndGet()
+        probeQueries.getDetail(key, id, false, token)
+        val result = withTimeoutOrNull(5_000L) {
+            probeQueries.detailResult.flow.first { it?.detailToken == token }
+        }
+        !result?.movie?.videoList.isNullOrEmpty()
+    }
+
     private val sourceSwitcher: DetailSourceSwitchCoordinator = DetailSourceSwitchCoordinator(
         scope = viewModelScope,
         search = createSearchGateway(searchCaller),
         directory = sourceDirectory,
         host = sourceHost,
         nextSearchGeneration = { SEARCH_SEQ.incrementAndGet() },
+        probeGateway = sourceProbe,
     )
     val sourceChips = sourceSwitcher.sourceChips
     val sourcesSearching = sourceSwitcher.sourcesSearching
@@ -326,6 +536,10 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
 
         override fun publishVodInfo(info: VodInfo?) {
             this@DetailViewModel.publishVodInfo(info)
+        }
+
+        override fun cacheDetailSnapshot(info: VodInfo) {
+            DetailSnapshotCache.put(sourceKey, vodId, info)
         }
 
         override fun setPageState(state: DetailPageState) {
@@ -361,6 +575,9 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             override fun invalidateDetail(sourceKey: String, vodId: String) {
                 sourceViewModel.invalidateDetail(sourceKey, vodId)
             }
+
+            override fun hasCachedDetail(sourceKey: String, vodId: String): Boolean =
+                sourceViewModel.hasCachedDetail(sourceKey, vodId)
 
             override fun cancelDetail() {
                 sourceViewModel.cancelDetail()
@@ -429,6 +646,70 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         host = playbackSyncHost,
     )
 
+    private var forceFullscreenOnce = false
+
+    /**
+     * 缓存页直接起播：只从离线仓库构造播放内容（断网可播），不进详情加载链路。
+     * 造好内容后立刻按全屏播放入口起播。
+     */
+    fun startOfflineCachePlay(groupKey: String, episodeIndex: Int) {
+        viewModelScope.launch {
+            val vod = withContext(Dispatchers.IO) {
+                try {
+                    buildOfflineCacheVod(groupKey, episodeIndex)
+                } catch (th: Throwable) {
+                    AppLog.e("DetailViewModel", th)
+                    null
+                }
+            }
+            if (vod == null) {
+                _toastEvent.tryEmit(str(R.string.offline_file_missing))
+                return@launch
+            }
+            sourceKey = vod.sourceKey.orEmpty()
+            firstsourceKey = sourceKey
+            vodId = vod.id.orEmpty()
+            vodName = vod.name.orEmpty()
+            vodPicture = vod.pic.orEmpty()
+            navStack.push(DetailNavStack.Target(vodId, sourceKey, vodName, vodPicture, false))
+            publishVodInfo(vod)
+            _pageState.value = DetailPageState.Ready
+            bumpRevision()
+            forceFullscreenOnce = true
+            applyPlaybackEntry(DetailPlaybackEntry.Episode)
+        }
+    }
+
+    private suspend fun buildOfflineCacheVod(groupKey: String, episodeIndex: Int): VodInfo? {
+        val episodes = AppGraph.offlineRepository.allEpisodes()
+            .filter { it.groupKey() == groupKey }
+        val ordered = com.github.avbox.osc.offline.OfflinePlayback.doneEpisodes(episodes)
+        if (ordered.isEmpty()) return null
+        val first = ordered.first()
+        val flag = first.flag.orEmpty()
+        val series = ordered.map { ep ->
+            VodInfo.VodSeries(
+                ep.episodeNameRaw?.takeIf { it.isNotEmpty() } ?: ep.episodeName,
+                com.github.avbox.osc.offline.OfflinePlayback.toPlayableUri(ep.localFilePath.orEmpty()),
+            )
+        }.toMutableList()
+        val map = LinkedHashMap<String?, MutableList<VodInfo.VodSeries>>()
+        map[flag] = series
+        val flags = ArrayList<VodInfo.VodSeriesFlag>().apply { add(VodInfo.VodSeriesFlag(flag)) }
+        val chosen = ordered.indexOfFirst { it.episodeIndex == episodeIndex }.let { if (it >= 0) it else 0 }
+        return VodInfo(
+            id = first.vodId,
+            name = first.vodName,
+            pic = first.vodPic,
+            sourceKey = first.sourceKey,
+            sourceName = ApiConfig.get().getSource(first.sourceKey)?.name.orEmpty(),
+            seriesFlags = flags,
+            seriesMap = map,
+            playFlag = flag,
+            playIndex = chosen,
+        )
+    }
+
     fun initFromIntent(intent: Intent?) {
         if (vodId.isNotEmpty()) return
         val target = parseTarget(intent) ?: return
@@ -461,22 +742,59 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
 
     private fun applyTarget(target: DetailNavStack.Target) {
         cancelInFlightContent()
-        resetContentState()
+        val cached = sourceViewModel.hasCachedDetail(target.sourceKey, target.vodId)
+        resetContentState(skipLoading = cached)
         sendCommand(PlaybackCommand.StopForContentSwitch)
         sendCommand(PlaybackCommand.SetEpisodeSheetOpen(false))
         fromCollect = target.fromCollect
         vodName = target.title
         vodPicture = target.picture
+        val snapshot = DetailSnapshotCache.getEntry(target.sourceKey, target.vodId)
+        if (snapshot != null) {
+            applySnapshotEntry(target, snapshot)
+        } else {
+            viewModelScope.launch {
+                val disk = withContext(Dispatchers.IO) {
+                    DetailSnapshotCache.getEntryFromDisk(target.sourceKey, target.vodId)
+                }
+                if (disk != null && sourceKey == target.sourceKey && vodId == target.vodId &&
+                    vodInfo == null && _pageState.value == DetailPageState.Loading
+                ) {
+                    applySnapshotEntry(target, disk)
+                }
+            }
+        }
         loadCoordinator.load(target.vodId, target.sourceKey)
         AppLog.i("echo-detail-open collect=$fromCollect key=$sourceKey id=$vodId")
         if (vodName.isNotEmpty()) sourceSwitcher.startSourceSearch()
+    }
+
+    private fun applySnapshotEntry(target: DetailNavStack.Target, snapshot: DetailSnapshotCache.Entry) {
+        publishVodInfo(snapshot.info)
+        sourceKey = snapshot.info.sourceKey ?: sourceKey
+        _pageState.value = DetailPageState.Ready
+        bumpRevision()
+        val pic = snapshot.info.pic
+        if (snapshot.seedArgb != null && !pic.isNullOrEmpty()) {
+            com.github.avbox.osc.ui.components.HomeBackdrop.put(pic, snapshot.seedArgb)
+        }
+        AppLog.i(
+            "echo-detail-snapshot: hit key=" + target.sourceKey + " id=" + target.vodId +
+                " flag=" + snapshot.info.playFlag + " seed=" + snapshot.seedArgb,
+        )
+    }
+
+    fun rememberBackdropSeed(seedArgb: Int?) {
+        if (seedArgb == null) return
+        val info = vodInfo ?: return
+        DetailSnapshotCache.put(sourceKey, vodId, info, seedArgb)
     }
 
     private fun cancelInFlightContent() {
         sourceSwitcher.cancelInFlightContent()
     }
 
-    private fun resetContentState() {
+    private fun resetContentState(skipLoading: Boolean = false) {
         publishVodInfo(null)
         firstsourceKey = ""
         manualLineSwitchPending = false
@@ -485,7 +803,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         _qualityOptions.value = emptyList()
         _qualitySelected.value = 0
         _episodeSheet.value = false
-        _pageState.value = DetailPageState.Loading
+        if (!skipLoading) _pageState.value = DetailPageState.Loading
         sourceSwitcher.resetContentState()
     }
 
@@ -497,6 +815,10 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     fun resetPlayMode() = playbackMode.reset()
 
     private fun effectiveEntryPreference(): DetailPlayEntryMode {
+        if (forceFullscreenOnce) {
+            forceFullscreenOnce = false
+            return DetailPlayEntryMode.Fullscreen
+        }
         val preference = DetailPlayEntryMode.from(UiSettingsStore.current.detailPlayEntryMode)
         if (preference != DetailPlayEntryMode.Inline) return DetailPlayEntryMode.Fullscreen
         val context = AppContextHolder.context() ?: return DetailPlayEntryMode.Fullscreen
@@ -513,11 +835,13 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     private fun commitVodInfo(info: VodInfo) {
         vodInfo = info
         _vodUi.update { it?.copy(info = info, rev = it.rev + 1) }
+        observeOfflineIndices()
     }
 
     private fun publishVodInfo(info: VodInfo?) {
         vodInfo = info
         _vodUi.value = info?.let { VodUiSnapshot(0, it) }
+        observeOfflineIndices()
     }
 
     internal fun onPlayRequested(entry: DetailPlaybackEntry) {

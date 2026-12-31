@@ -33,6 +33,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.github.avbox.osc.ui.components.CouiCardShape
 import com.github.avbox.osc.ui.components.LoadState
 import com.github.avbox.osc.ui.components.LoadStateOverlayData
@@ -84,7 +88,7 @@ import com.itos.coui.text.Text as CouiText
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.theme.LocalCouiTextStyle
 import com.itos.coui.topappbar.CouiTopAppBarDefaults
-import com.itos.coui.topappbar.LargeTopAppBar
+import com.itos.coui.topappbar.TopAppBar
 import com.itos.coui.topappbar.TopAppBarButton
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -109,7 +113,6 @@ fun CouiConfigManageScreen(
     val repoSheet = remember { mutableStateOf(false) }
     var addName by rememberSaveable { mutableStateOf("") }
     var addUrl by rememberSaveable { mutableStateOf("") }
-    val scrollBehavior = CouiTopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val contentInsets = statusBarInsetsIgnoringVisibility()
         .union(navigationBarInsetsIgnoringVisibility())
         .union(WindowInsets.displayCutout)
@@ -136,6 +139,24 @@ fun CouiConfigManageScreen(
     LaunchedEffect(mode) {
         actions.onModeChanged()
         repoSheet.value = false
+    }
+
+    state.pendingSwitch?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { actions.cancelPendingSwitch() },
+            title = { Text(stringResource(Res.string.dialog_source_disabled_title)) },
+            text = { Text(stringResource(Res.string.dialog_source_disabled_message, pending.item.name)) },
+            confirmButton = {
+                TextButton(onClick = { actions.enableAndSwitch(pending) }) {
+                    Text(stringResource(Res.string.dialog_source_disabled_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { actions.cancelPendingSwitch() }) {
+                    Text(stringResource(Res.string.common_cancel))
+                }
+            },
+        )
     }
 
     PlatformBackHandler(enabled = state.manageMode) { actions.exitManageMode() }
@@ -168,15 +189,15 @@ fun CouiConfigManageScreen(
     }
 
     Scaffold(
-        modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier.fillMaxSize(),
         containerColor = colors.background,
         windowInsets = contentInsets,
         topBar = {
-            LargeTopAppBar(
+            TopAppBar(
                 title = {
                     BasicText(
                         text = stringResource(configModeTitleRes(mode)),
-                        style = LocalCouiTextStyle.current,
+                        style = LocalCouiTextStyle.current.copy(fontSize = 20.sp),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -227,14 +248,11 @@ fun CouiConfigManageScreen(
                         )
                     }
                 },
-                scrollBehavior = scrollBehavior,
                 windowInsets = contentInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
             )
         },
     ) { padding ->
-        val contentPadding = remember(scrollBehavior, padding, density) {
-            scrollBehavior.state.contentPadding(padding, density)
-        }
+        val contentPadding = padding
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -481,6 +499,7 @@ private fun SubscribeListPane(
                 ),
                 item = item,
                 active = inUse,
+                disabled = item.url in state.disabledUrls,
                 manageMode = state.manageMode,
                 selected = value in state.selected,
                 onClick = {
@@ -579,6 +598,7 @@ private fun CouiSubscribeCard(
     item: SubscribeSource,
     active: Boolean,
     manageMode: Boolean,
+    disabled: Boolean = false,
     selected: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
@@ -616,6 +636,14 @@ private fun CouiSubscribeCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (disabled) {
+                    CouiText(
+                        text = stringResource(Res.string.config_source_disabled_tag),
+                        kind = CouiTextKind.GroupFooter,
+                        color = colors.summary,
+                        maxLines = 1,
+                    )
+                }
             }
             Spacer(Modifier.height(CouiPageDefaults.summarySpacing))
             CouiText(

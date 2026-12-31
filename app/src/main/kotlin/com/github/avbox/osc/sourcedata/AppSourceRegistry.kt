@@ -31,6 +31,10 @@ object AppSourceRegistry : SourceRegistry {
     override fun vipParseFlags(): List<String> = ApiConfig.get().vipParseFlags.orEmpty()
 
     override fun remoteGateway(): RemoteSourceGateway = AppRemoteGateway
+
+    override fun invalidateSpider(bean: SourceBean) {
+        ApiConfig.get().invalidateSpider(bean)
+    }
 }
 
 private class AppSpiderHost(private val spider: Spider, private val bean: SourceBean) : SpiderHost {

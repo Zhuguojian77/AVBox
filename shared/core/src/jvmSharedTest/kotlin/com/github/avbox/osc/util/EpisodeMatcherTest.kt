@@ -156,4 +156,48 @@ class EpisodeMatcherTest {
         assertEquals(-1, EpisodeMatcher.lineFlagIndex(flags, null))
         assertEquals(-1, EpisodeMatcher.lineFlagIndex(flags, ""))
     }
+
+    @Test
+    fun episodeNumber_seasonNumberDoesNotWin() {
+        assertEquals(10, EpisodeMatcher.extractEpisodeNumber("斗破第2季 斗破第2季 第10集_4K.mp4"))
+        assertEquals(9, EpisodeMatcher.extractEpisodeNumber("斗破苍穹第1-4季/斗破第2季 第09集_4K.mp4"))
+        assertEquals(11, EpisodeMatcher.extractEpisodeNumber("斗破第1季 第11集_4K.mp4"))
+        assertEquals(6, EpisodeMatcher.extractEpisodeNumber("斗破苍穹年番第3季 第06集"))
+    }
+
+    @Test
+    fun episodeNumber_ignoresSeasonRangeAndLatinForms() {
+        assertEquals(12, EpisodeMatcher.extractEpisodeNumber("斗破苍穹第1-4季 第12集_4K.mp4"))
+        assertEquals(7, EpisodeMatcher.extractEpisodeNumber("Show Season 2 Episode 7"))
+        assertEquals(3, EpisodeMatcher.extractEpisodeNumber("S02E03"))
+    }
+
+    @Test
+    fun episodeNumber_ignoresFpsHdrAndDuplicateMarker() {
+        assertEquals(
+            -1,
+            EpisodeMatcher.extractEpisodeNumber(
+                "[16.9GB]Dear.You.2026.2160p.HQ.WEB-DL.60fps.H.265.DDP2.0(1).mp4【G 给-阿嬷-的-情书】",
+            ),
+        )
+        assertEquals(-1, EpisodeMatcher.extractEpisodeNumber("某片 4K HDR10 60FPS 5.1声道 DDP2.0(1).mp4"))
+        assertEquals(-1, EpisodeMatcher.extractEpisodeNumber("某片 2160p.HQ.WEB-DL.60fps.x265"))
+        assertEquals(
+            5,
+            EpisodeMatcher.extractEpisodeNumber("[16.9GB]某片.2026.2160p.60fps.H.265.DDP2.0(1).mp4 第05集"),
+        )
+        assertEquals(12, EpisodeMatcher.extractEpisodeNumber("某片 4K HDR 60FPS 第12集"))
+    }
+
+    @Test
+    fun episodeNumber_releaseGroupDigitsAreNotConcatenated() {
+        assertEquals(2, EpisodeMatcher.extractEpisodeNumber("[2.2GB]02_4K.mp4【G-广州13行】"))
+    }
+
+    @Test
+    fun episodeNumber_cleanerContextStillResolves() {
+        assertEquals(2, EpisodeMatcher.extractEpisodeNumber(EpisodeNameCleaner.clean("斗破苍穹第4季 第02集")))
+        assertEquals(4, EpisodeMatcher.extractEpisodeNumber(EpisodeNameCleaner.clean("某剧 第4季 第4集")))
+        assertEquals(-1, EpisodeMatcher.extractEpisodeNumber(EpisodeNameCleaner.clean("[1GB]4K_HDR_60内封双语.mkv")))
+    }
 }

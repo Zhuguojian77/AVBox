@@ -203,6 +203,7 @@ private fun CouiPlayActionContent(text: String, color: Color) {
 fun CouiDetailSecondaryActions(
     onMusic: () -> Unit,
     onCast: () -> Unit,
+    onDownload: () -> Unit,
     onFollow: () -> Unit,
     collected: Boolean,
     onCollect: () -> Unit,

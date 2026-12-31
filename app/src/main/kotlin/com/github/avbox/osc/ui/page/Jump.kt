@@ -16,6 +16,17 @@ fun Context.jumpToDetail(id: String?, sourceKey: String?, title: String?, pictur
     startActivity(Intent(this, DetailActivity::class.java).putExtras(bundle))
 }
 
+/** 从缓存页直接起播某一集（由 DetailActivity 承接全屏播放，不加载网络详情）。 */
+fun Context.jumpToOfflinePlay(groupKey: String, episodeIndex: Int) {
+    val bundle = Bundle()
+    bundle.putString(OFFLINE_PLAY_GROUP_KEY, groupKey)
+    bundle.putInt(OFFLINE_PLAY_EPISODE_INDEX, episodeIndex)
+    startActivity(Intent(this, DetailActivity::class.java).putExtras(bundle))
+}
+
+const val OFFLINE_PLAY_GROUP_KEY = "offlinePlayGroupKey"
+const val OFFLINE_PLAY_EPISODE_INDEX = "offlinePlayEpisodeIndex"
+
 fun Context.jumpToSearch(title: String) {
     PageRoute.SEARCH.start(this, title)
 }

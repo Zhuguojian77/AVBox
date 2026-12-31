@@ -58,6 +58,7 @@ fun CouiPlayerOverlay(
             ),
     ) {
         val iconBox = playerIconBox(maxWidth - playerEdgePadding() * 2)
+        PlayerPathHintLayer(state)
         PlayerTipLayer(state, tipIndicatorSize)
         PlayerSlideVisibility(
             visible = playerTopBarVisible(state.topLeftVisible, state.topRightVisible, state.previewMode),

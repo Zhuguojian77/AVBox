@@ -12,6 +12,7 @@ data class UiSettingsSnapshot(
     val hideStatusBar: Boolean = false,
     val gestureControlDisabled: Boolean = false,
     val incognito: Boolean = false,
+    val episodeNameClean: Boolean = KVKeys.EPISODE_NAME_CLEAN_DEFAULT,
     val longPressSpeed: Int = KVKeys.LONG_PRESS_SPEED_DEFAULT,
     val musicAutoOpenPage: Boolean = true,
     val detailPlayEntryMode: Int = 0,
@@ -70,6 +71,12 @@ object UiSettingsStore {
             transform = { it.copy(incognito = value) },
         )
 
+    fun setEpisodeNameClean(value: Boolean) =
+        slot.set(
+            persist = { KV.put(KVKeys.EPISODE_NAME_CLEAN, it.episodeNameClean) },
+            transform = { it.copy(episodeNameClean = value) },
+        )
+
     fun setLongPressSpeed(value: Int) =
         slot.set(
             persist = { KV.put(KVKeys.LONG_PRESS_SPEED, it.longPressSpeed) },
@@ -110,6 +117,7 @@ object UiSettingsStore {
         hideStatusBar = KV.get(KVKeys.HIDE_STATUS_BAR, false),
         gestureControlDisabled = KV.get(KVKeys.GESTURE_CONTROL_DISABLED, false),
         incognito = KV.get(KVKeys.INCOGNITO, false),
+        episodeNameClean = KV.get(KVKeys.EPISODE_NAME_CLEAN, KVKeys.EPISODE_NAME_CLEAN_DEFAULT),
         longPressSpeed = KV.get(KVKeys.LONG_PRESS_SPEED, KVKeys.LONG_PRESS_SPEED_DEFAULT),
         musicAutoOpenPage = KV.get(KVKeys.MUSIC_AUTO_OPEN_PAGE, true),
         detailPlayEntryMode = KV.get(KVKeys.DETAIL_PLAY_MODE, 0),

@@ -4,6 +4,7 @@ import com.github.avbox.osc.R
 import com.github.avbox.osc.io.FileUtils
 import com.github.avbox.osc.util.AdBlocker
 import com.github.avbox.osc.util.AppLog
+import com.github.avbox.osc.util.BootGuard
 import com.github.avbox.osc.util.KV
 import com.github.avbox.osc.util.KVKeys
 
@@ -42,6 +43,10 @@ internal class VodConfigLoader(
         val apiUrl = runtime.guarded(callback, R.string.toast_config_parse_failed) { KV.get(KVKeys.API_URL, "") } ?: return
         if (apiUrl.isEmpty()) {
             callback.error("-1")
+            return
+        }
+        if (BootGuard.isDisabledSource(apiUrl)) {
+            callback.error(ApiConfig.str(R.string.toast_source_auto_disabled))
             return
         }
         val cacheFile = runtime.guarded(callback, R.string.toast_config_parse_failed) { cache.file(apiUrl) } ?: return

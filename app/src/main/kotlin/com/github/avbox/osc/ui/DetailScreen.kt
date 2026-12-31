@@ -80,8 +80,20 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
         activity = activity,
         vm = vm,
         onPosterPicture = { url -> backdropPic = url },
-        onSeedColor = { argb -> if (argb != null) backdropSeed = argb },
+        onSeedColor = { argb ->
+            if (argb != null) {
+                backdropSeed = argb
+                vm.rememberBackdropSeed(argb)
+            }
+        },
     )
+
+    LaunchedEffect(backdropSeed, backdropSource) {
+        val seed = backdropSeed
+        if (seed != null && backdropSource.isNotEmpty()) {
+            HomeBackdrop.put(backdropSource, seed)
+        }
+    }
 
     DetailPageEffects(
         vm = vm,
@@ -109,6 +121,10 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
     var musicArmed by remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { musicWatch = true }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { musicWatch = false }
+    LaunchedEffect(uiState.episodeNameClean) {
+        container?.refreshPlayTitle()
+    }
+
     LaunchedEffect(playSignal) {
         if (playSignal > 0) musicArmed = true
     }
@@ -174,7 +190,10 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
             onBackdropImage = { image ->
                 scope.launch {
                     val seed = withContext(Dispatchers.Default) { ImagePalette.seedOf(image) }
-                    if (seed != null && backdropSeed == null) backdropSeed = seed
+                    if (seed != null && backdropSeed == null) {
+                        backdropSeed = seed
+                        vm.rememberBackdropSeed(seed)
+                    }
                 }
             },
             onBackdropPic = { backdropPic = it },
@@ -185,6 +204,8 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
         ),
         episodeSheetVisible = episodeSheetVisible,
     )
+
+    OfflineDownloadSheet(vm = vm)
 }
 
 @Composable
@@ -208,6 +229,18 @@ private fun detailUiState(vm: DetailViewModel): DetailUiState {
     val heroBackdrops by vm.tmdbHeroBackdrops.collectAsState()
     val posterPath by vm.tmdbPosterPath.collectAsState()
     val person by vm.tmdbPerson.collectAsState()
+    val episodeNameClean by vm.episodeNameClean.collectAsState()
+    val cleanEpoch by vm.cleanEpoch.collectAsState()
+    val offlineKeys by vm.offlineCachedKeys.collectAsState()
+    val offlineCached by vm.offlineCachedIndices.collectAsState()
+    val offlineQueued by vm.offlineQueuedIndices.collectAsState()
+    val offlineSheet by vm.offlineSheet.collectAsState()
+    val offlineNotice by vm.offlineNotice.collectAsState()
+    val cachedPrefix = vm.sourceKey + "|" + vm.vodId + "|" + (vm.vodInfo?.playFlag ?: "") + "|"
+    val cachedNames = offlineKeys.asSequence()
+        .filter { it.startsWith(cachedPrefix) }
+        .map { it.removePrefix(cachedPrefix) }
+        .toSet()
     return DetailUiState(
         pageState = pageState,
         info = vodUi?.info,
@@ -231,6 +264,13 @@ private fun detailUiState(vm: DetailViewModel): DetailUiState {
         tmdbHeroBackdrops = heroBackdrops,
         tmdbPosterPath = posterPath,
         tmdbPerson = person,
+        episodeNameClean = episodeNameClean,
+        cleanEpoch = cleanEpoch,
+        cachedEpisodeNames = cachedNames,
+        offlineCachedIndices = offlineCached,
+        offlineQueuedIndices = offlineQueued,
+        offlineSheetOpen = offlineSheet,
+        offlineNoticeOpen = offlineNotice,
     )
 }
 
@@ -292,6 +332,14 @@ private fun rememberDetailHost(
 
         override fun onToggleReverse() {
             vm.toggleReverse()
+        }
+
+        override fun onToggleEpisodeNameClean() {
+            vm.toggleEpisodeNameClean()
+        }
+
+        override fun onEpisodeDownloadOpen() {
+            vm.openOfflineSheet()
         }
 
         override fun onPosterPicture(url: String) {

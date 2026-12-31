@@ -50,7 +50,7 @@ object AppDataManager {
                 dbInstance = Room.databaseBuilder<AppDataBase>(dbFile().absolutePath)
                     .setDriver(BundledSQLiteDriver())
                     .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_6, MIGRATION_4_6, MIGRATION_5_6)
                     .build()
             }
             return requireNotNull(dbInstance) { "database instance not created" }

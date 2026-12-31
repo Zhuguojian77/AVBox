@@ -4,6 +4,7 @@ import com.github.avbox.osc.bean.VodInfo
 import com.github.avbox.osc.util.AppLog
 import java.util.ArrayList
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.Pattern
 
 object EpisodeMatcher {
@@ -98,25 +99,62 @@ object EpisodeMatcher {
         return 0
     }
 
+    private val numberCache: MutableMap<String, Int> = ConcurrentHashMap()
+    private const val NumberCacheLimit = 2048
+
     @JvmStatic
     fun extractEpisodeNumber(name: String?): Int {
         if (isBlankOrNull(name)) {
             return -1
         }
         val raw = name ?: return -1
-        try {
-            // 先剥括号：治“[1.3GB]177 4K.mp4 [斗-罗-大陆！2]”尾部标记污染
-            val stripped = parseEpisodeNumber(raw.replace(BRACKET_GROUP, ""))
-            if (stripped >= 0) return stripped
-            // 括号里本身就是集号（【第10集】）时剥完就没了，回退到原文再解析一次
-            return parseEpisodeNumber(raw)
-        } catch (ignored: Exception) {
-            AppLog.d("EpisodeMatcher", "episode number extract failed, name=$name")
-            return -1
-        }
+        numberCache[raw]?.let { return it }
+        val number = parseEpisodeNumber(raw)
+        if (numberCache.size >= NumberCacheLimit) numberCache.clear()
+        numberCache[raw] = number
+        return number
     }
 
-    private fun parseEpisodeNumber(text: String): Int {
+    private fun parseEpisodeNumber(raw: String): Int {
+        try {
+            val cleaned = EpisodeNameCleaner.stripEpisodeNoiseForMatch(raw)
+            parseEpisodeNumberFromCleaned(cleaned)?.let { return it }
+        } catch (ignored: Exception) {
+            AppLog.d("EpisodeMatcher", "episode number extract failed, name=$raw")
+        }
+        try {
+            // 整段被发布组括号包住的集标（如 `【第10集】`）会被净化剥空，回退原文再解析。
+            val stripped = parseEpisodeNumberLegacy(raw.replace(BRACKET_GROUP, ""))
+            if (stripped >= 0) return stripped
+            return parseEpisodeNumberLegacy(raw)
+        } catch (ignored: Exception) {
+            AppLog.d("EpisodeMatcher", "episode number extract failed, name=$raw")
+        }
+        return -1
+    }
+
+    private fun parseEpisodeNumberFromCleaned(cleaned: String): Int? {
+        var text = cleaned.replace(BRACKET_GROUP, "")
+        text = text.replace(YEAR_TOKEN, "")
+        text = text.lowercase(Locale.ROOT).replace(QUALITY_TOKEN, "")
+        text = text.replace(SEASON_RANGE_TOKEN, " ")
+        text = text.replace(SEASON_CN_TOKEN, " ")
+        text = text.replace(SEASON_EN_TOKEN, " ")
+        text = text.replace(SEASON_SHORT_TOKEN, " ")
+        val marked = MARKED_EPISODE.find(text)
+        if (marked != null) {
+            val group = marked.groupValues.drop(1).firstOrNull { it.isNotEmpty() }
+            if (!group.isNullOrEmpty()) return group.toIntOrNull()
+        }
+        val matcher = FALLBACK_EPISODE.matcher(text)
+        if (matcher.find()) {
+            return matcher.group(1)?.toIntOrNull()
+        }
+        val firstDigits = text.split(NON_DIGIT).firstOrNull { it.isNotEmpty() }
+        return firstDigits?.toIntOrNull()
+    }
+
+    private fun parseEpisodeNumberLegacy(text: String): Int {
         var cleaned = text.replace(YEAR_TOKEN, "")
         cleaned = cleaned.lowercase(Locale.ROOT).replace(QUALITY_TOKEN, "")
         cleaned = cleaned.replace(SIZE_TOKEN, "")
@@ -139,10 +177,14 @@ object EpisodeMatcher {
 
     private val SIZE_TOKEN = Regex("\\d+(?:\\.\\d+)?\\s*(?:gb|mb|kb)")
 
-    /**
-     * 集号必须允许出现在串首（`177 4K.mp4`），否则会落到「拼接所有数字」的兜底，
-     * 尾部标记（`斗-罗-大陆！2`）的数字被拼进来变成 1772。
-     */
+    private val SEASON_RANGE_TOKEN = Regex("第\\s*\\d{1,3}\\s*[-~至]\\s*\\d{1,3}\\s*季") // i18n: keep(季范围标记)
+    private val SEASON_CN_TOKEN = Regex("第\\s*(?:\\d{1,3}|[一二三四五六七八九十]{1,3})\\s*季") // i18n: keep(季标记)
+    private val SEASON_EN_TOKEN = Regex("season\\s*\\d{1,3}")
+    private val SEASON_SHORT_TOKEN = Regex("s\\d{1,2}(?=e\\d)")
+    private val MARKED_EPISODE = Regex("(?:第\\s*(\\d{1,4})\\s*[集话話期回]|ep\\s*(\\d{1,4})|e(\\d{1,4})\\b)") // i18n: keep(集标记)
+    private val FALLBACK_EPISODE = Pattern.compile("(?i)(?:^|ep|\\u7b2c|e|[-.\\s])\\s?(\\d{1,4})")
+    private val NON_DIGIT = Regex("\\D+")
+
     private val EPISODE_TOKEN = Pattern.compile("(?i)(?:^|ep|\\u7b2c|e|[-.\\s])\\s?(\\d{1,4})")
 
     private val DIGIT_RUN = Regex("\\d+")

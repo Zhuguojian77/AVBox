@@ -146,6 +146,7 @@ internal fun DetailContent(
                     onPlay = host::onPlay,
                     onMusic = host::onMusic,
                     onCast = host::onCast,
+                    onDownload = host::onEpisodeDownloadOpen,
                     onCollect = host::onCollectToggle,
                     onFollow = { followScheduleOpen = true },
                     state = state,
@@ -313,6 +314,7 @@ private fun DetailInlineHeader(
         DetailActionRow(
             onMusic = host::onMusic,
             onCast = host::onCast,
+            onDownload = host::onEpisodeDownloadOpen,
             onFollow = onFollow,
             modifier = Modifier.padding(top = 12.dp),
             containerColor = inlineScheme.tertiary,

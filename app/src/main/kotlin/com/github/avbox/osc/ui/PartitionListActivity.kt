@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalDensity
 import org.jetbrains.compose.resources.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
 import com.github.avbox.osc.R
 import com.github.avbox.osc.ui.base.BaseActivity
@@ -71,7 +72,7 @@ import com.itos.coui.overlay.CouiOverlayHost
 import com.itos.coui.theme.LocalCouiTextStyle
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.CouiTopAppBarDefaults
-import com.itos.coui.topappbar.LargeTopAppBar
+import com.itos.coui.topappbar.TopAppBar
 import com.itos.coui.topappbar.TopAppBarButton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -201,21 +202,19 @@ private fun PartitionListScreen(mode: String, videosJson: String?, onBack: () ->
 
     val dark = CouiTheme.isDark
     val pageColors = couiSettingsPageColors(dark)
-    val density = LocalDensity.current
-    val scrollBehavior = CouiTopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val topBarInsets = statusBarInsetsIgnoringVisibility().union(WindowInsets.displayCutout)
     val filterActive = remember(level) { vm.sort?.activeFilterSelection()?.isNotEmpty() == true }
 
     Scaffold(
-        modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier.fillMaxSize(),
         containerColor = pageColors.background,
         windowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            LargeTopAppBar(
+            TopAppBar(
                 title = {
                     BasicText(
                         text = title,
-                        style = LocalCouiTextStyle.current,
+                        style = LocalCouiTextStyle.current.copy(fontSize = 20.sp),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -243,15 +242,12 @@ private fun PartitionListScreen(mode: String, videosJson: String?, onBack: () ->
                         }
                     }
                 },
-                scrollBehavior = scrollBehavior,
                 dark = dark,
                 windowInsets = topBarInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
             )
         },
     ) { padding ->
-        val contentPadding = remember(scrollBehavior, padding, density) {
-            scrollBehavior.state.contentPadding(padding, density)
-        }
+        val contentPadding = padding
         val gridPadding = remember(contentPadding) {
             PaddingValues(
                 start = 16.dp,

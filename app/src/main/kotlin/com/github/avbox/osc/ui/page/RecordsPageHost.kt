@@ -8,6 +8,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.github.avbox.osc.ui.OfflineSeriesActivity
+import com.github.avbox.osc.ui.page.toRecord
 import com.github.avbox.osc.util.SubscribeList
 import com.itos.coui.backdrop.CouiBackdrop
 import kotlinx.coroutines.launch
@@ -16,6 +18,7 @@ import kotlinx.coroutines.launch
 fun RecordsPageHost(contentPadding: PaddingValues = PaddingValues(0.dp), backdrop: CouiBackdrop) {
     val historyVm: HistoryViewModel = viewModel()
     val collectVm: CollectViewModel = viewModel()
+    val offlineVm: OfflineViewModel = viewModel()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -36,6 +39,12 @@ fun RecordsPageHost(contentPadding: PaddingValues = PaddingValues(0.dp), backdro
     val collectEdit by collectVm.editMode.collectAsStateWithLifecycle()
     val collectSelected by collectVm.selected.collectAsStateWithLifecycle()
 
+    val offlineCards by offlineVm.cards.collectAsStateWithLifecycle()
+    val offlineLoading by offlineVm.loading.collectAsStateWithLifecycle()
+    val offlinePlacementAnim by offlineVm.placementAnim.collectAsStateWithLifecycle()
+    val offlineEdit by offlineVm.editMode.collectAsStateWithLifecycle()
+    val offlineSelected by offlineVm.selected.collectAsStateWithLifecycle()
+
     val state = RecordsUiState(
         historyItems = historyItems,
         historyIncognito = historyIncognito,
@@ -52,25 +61,43 @@ fun RecordsPageHost(contentPadding: PaddingValues = PaddingValues(0.dp), backdro
         collectColumns = collectColumns,
         collectEdit = collectEdit,
         collectSelected = collectSelected,
+        offlineCards = offlineCards.map { it.toRecord() },
+        offlineLoading = offlineLoading,
+        offlinePlacementAnim = offlinePlacementAnim,
+        offlineEdit = offlineEdit,
+        offlineSelected = offlineSelected,
     )
 
     val actions = RecordsUiActions(
         exitEdit = {
             historyVm.exitEdit()
             collectVm.exitEdit()
+            offlineVm.exitEdit()
         },
         enterHistoryEdit = { historyVm.enterEdit() },
         enterCollectEdit = { collectVm.enterEdit() },
+        enterOfflineEdit = { offlineVm.enterEdit() },
         toggleHistorySelected = { historyVm.toggleSelected(it) },
         toggleCollectSelected = { collectVm.toggleSelected(it) },
+        toggleOfflineSelected = { offlineVm.toggleSelected(it) },
         pruneHistorySelection = { historyVm.pruneSelection(it) },
         pruneCollectSelection = { collectVm.pruneSelection(it) },
+        pruneOfflineSelection = { offlineVm.pruneSelection(it) },
         deleteHistoryItems = { historyVm.deleteSelected(it) },
         deleteCollectItems = { collectVm.deleteSelected(it) },
         clearHistory = { historyVm.deleteAll() },
         clearCollect = { collectVm.deleteAll() },
+        deleteOfflineGroups = { offlineVm.deleteGroups(it) },
+        clearOffline = { offlineVm.deleteAll() },
         openHistoryItem = { item ->
             context.jumpToDetail(item.id, item.sourceKey, item.name, item.pic)
+        },
+        openOfflineItem = { card ->
+            OfflineSeriesActivity.start(
+                context = context,
+                groupKey = card.groupKey,
+                title = card.vodName,
+            )
         },
         openCollectItem = { item ->
             val cid = item.cid.orEmpty()

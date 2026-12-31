@@ -99,6 +99,8 @@ fun configModeTitleRes(mode: ConfigMode): StringResource = when (mode) {
     ConfigMode.Tmdb -> Res.string.common_tmdb
 }
 
+data class PendingSwitch(val item: SubscribeSource, val vod: Boolean)
+
 @Immutable
 data class ConfigManageUiState(
     val vodItems: List<String> = emptyList(),
@@ -119,6 +121,8 @@ data class ConfigManageUiState(
     ),
     val tmdbTesting: TmdbTest = TmdbTest.None,
     val liveApiLineMode: Boolean = false,
+    val disabledUrls: Set<String> = emptySet(),
+    val pendingSwitch: PendingSwitch? = null,
 )
 
 @Immutable
@@ -131,6 +135,8 @@ data class ConfigManageUiActions(
     val toggleSelected: (String) -> Unit,
     val longPressSelect: (String) -> Unit,
     val requestSwitch: (SubscribeSource, Boolean) -> Unit,
+    val cancelPendingSwitch: () -> Unit = {},
+    val enableAndSwitch: (PendingSwitch) -> Unit = {},
     val followLiveNow: () -> Unit,
     val deleteSelected: (SubscribeMode) -> Unit,
     val commitAdd: (Boolean, String, String) -> Unit,

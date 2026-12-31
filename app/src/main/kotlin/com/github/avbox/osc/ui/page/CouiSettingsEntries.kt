@@ -6,7 +6,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.github.avbox.osc.ui.components.CouiSettingsDivider
+import androidx.compose.ui.platform.LocalContext
 import com.github.avbox.osc.ui.components.CouiSettingsGroup
+import com.github.avbox.osc.util.DebugLogExporter
 import com.github.avbox.osc.ui.components.CouiSettingsOptionMenuRow
 import com.github.avbox.osc.ui.components.CouiSettingsRow
 import com.github.avbox.shared.ui.resources.*
@@ -101,6 +103,7 @@ internal fun settingsGroups(
     onOpenClearCache: () -> Unit,
     onOpenAbout: () -> Unit,
 ): List<SettingsGroup> {
+    val settingsContext = LocalContext.current
     val configGroupTitle = stringResource(Res.string.settings_config_manage)
     val configSearchText = listOf(configGroupTitle)
 
@@ -241,6 +244,14 @@ internal fun settingsGroups(
             tone = SettingsIconTone.Blue,
             pressFeedback = !aboutOpen,
             onClick = onOpenAbout,
+        ),
+        SettingsNavEntry(
+            title = stringResource(Res.string.settings_export_log),
+            subtitle = stringResource(Res.string.settings_export_log_subtitle),
+            iconRes = Res.drawable.ic_settings_about,
+            onClick = {
+                DebugLogExporter.share(settingsContext)
+            },
         ),
         SettingsNavEntry(
             title = stringResource(Res.string.settings_github),

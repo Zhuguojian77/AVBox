@@ -13,7 +13,7 @@ android {
     ndkVersion = libs.versions.ndk.get()
 
     defaultConfig {
-        applicationId = "com.github.avbox.osc"
+        applicationId = "com.zpro.avbox"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = 52
@@ -44,14 +44,14 @@ android {
     }
 
     signingConfigs {
-        val storeFilePath = project.findProperty("RELEASE_STORE_FILE") as String?
-        val storeFileResolved = storeFilePath?.let { rootProject.file(it) }
-        if (storeFileResolved != null && storeFileResolved.exists()) {
+        val storeFilePath = project.findProperty("RELEASE_STORE_FILE") as String? ?: ".key/app-release.jks"
+        val storeFileResolved = rootProject.file(storeFilePath)
+        if (storeFileResolved.exists()) {
             create("release") {
                 storeFile = storeFileResolved
-                storePassword = project.findProperty("RELEASE_STORE_PASSWORD") as String?
-                keyAlias = project.findProperty("RELEASE_KEY_ALIAS") as String?
-                keyPassword = project.findProperty("RELEASE_KEY_PASSWORD") as String?
+                storePassword = project.findProperty("RELEASE_STORE_PASSWORD") as String
+                keyAlias = project.findProperty("RELEASE_KEY_ALIAS") as String
+                keyPassword = project.findProperty("RELEASE_KEY_PASSWORD") as String
             }
         }
     }
@@ -59,6 +59,7 @@ android {
     buildTypes {
         debug {
             isMinifyEnabled = false
+            signingConfigs.findByName("release")?.let { signingConfig = it }
         }
         release {
             isMinifyEnabled = true

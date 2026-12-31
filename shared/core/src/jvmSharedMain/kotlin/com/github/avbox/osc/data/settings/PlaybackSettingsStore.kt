@@ -17,6 +17,8 @@ data class PlaybackSettingsSnapshot(
     val autoSwitchLine: Boolean = KVKeys.AUTO_SWITCH_LINE_DEFAULT,
     val bufferTimes: Int = KVKeys.BUFFER_TIMES_DEFAULT,
     val playCache: Boolean = false,
+    val m3u8Purify: Boolean = false,
+    val offlineWifiOnly: Boolean = KVKeys.OFFLINE_WIFI_ONLY_DEFAULT,
     val exoCacheSizeMb: Int = KVKeys.EXO_CACHE_SIZE_MB_DEFAULT,
     val preloadNextEpisode: Boolean = false,
     val preloadDuration: Int = KVKeys.PRELOAD_DURATION_DEFAULT,
@@ -106,6 +108,18 @@ object PlaybackSettingsStore {
             transform = { it.copy(playCache = value) },
         )
 
+    fun setM3u8Purify(value: Boolean) =
+        slot.set(
+            persist = { KV.put(KVKeys.M3U8_PURIFY, it.m3u8Purify) },
+            transform = { it.copy(m3u8Purify = value) },
+        )
+
+    fun setOfflineWifiOnly(value: Boolean) =
+        slot.set(
+            persist = { KV.put(KVKeys.OFFLINE_WIFI_ONLY, it.offlineWifiOnly) },
+            transform = { it.copy(offlineWifiOnly = value) },
+        )
+
     fun setExoCacheSizeMb(value: Int) =
         slot.set(
             persist = { KV.put(KVKeys.EXO_CACHE_SIZE_MB, it.exoCacheSizeMb) },
@@ -166,6 +180,8 @@ object PlaybackSettingsStore {
         autoSwitchLine = KV.get(KVKeys.AUTO_SWITCH_LINE, KVKeys.AUTO_SWITCH_LINE_DEFAULT),
         bufferTimes = KV.get(KVKeys.BUFFER_TIMES, KVKeys.BUFFER_TIMES_DEFAULT),
         playCache = KV.get(KVKeys.PLAY_CACHE, false),
+        m3u8Purify = KV.get(KVKeys.M3U8_PURIFY, false),
+        offlineWifiOnly = KV.get(KVKeys.OFFLINE_WIFI_ONLY, KVKeys.OFFLINE_WIFI_ONLY_DEFAULT),
         exoCacheSizeMb = KV.get(KVKeys.EXO_CACHE_SIZE_MB, KVKeys.EXO_CACHE_SIZE_MB_DEFAULT),
         preloadNextEpisode = KV.get(KVKeys.PRELOAD_NEXT_EPISODE, false),
         preloadDuration = KV.get(KVKeys.PRELOAD_DURATION, KVKeys.PRELOAD_DURATION_DEFAULT),

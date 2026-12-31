@@ -56,6 +56,41 @@ object AppLog {
 
     internal fun shouldRotateLog(sizeBytes: Long): Boolean = sizeBytes >= FILE_LOG_MAX_BYTES
 
+    private class PendingLine(val line: String)
+
+    private val pendingLines = java.util.concurrent.ConcurrentLinkedQueue<PendingLine>()
+
+    private val pendingCount = java.util.concurrent.atomic.AtomicInteger(0)
+
+    private fun writeLine(text: String) {
+        try {
+            val dir = File(PlatformEnv.current().files.filesDir)
+            val file = File(dir, FILE_LOG_NAME)
+            if (shouldRotateLog(file.length())) {
+                val backup = File(dir, FILE_LOG_NAME + FILE_LOG_BACKUP)
+                if (backup.exists()) backup.delete()
+                file.renameTo(backup)
+            }
+            FileWriter(file, true).use { writer -> writer.write(text + "\n") }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    @JvmStatic
+    fun flushNow() {
+        try {
+            val buffer = StringBuilder()
+            while (true) {
+                val item = pendingLines.poll() ?: break
+                pendingCount.decrementAndGet()
+                buffer.append(item.line).append('\n')
+            }
+            if (buffer.isEmpty()) return
+            writeLine(buffer.toString().trimEnd('\n'))
+        } catch (ignored: Throwable) {
+        }
+    }
+
     private fun fileLog(level: String, msg: String?) {
         val current = sink()
         if (!current.debug || msg == null) return
@@ -68,24 +103,20 @@ object AppLog {
         }
         if (!match) return
         val line = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(Date()) + " " + level + " " + msg
+        val item = PendingLine(line)
+        if (pendingCount.get() < 2000) {
+            pendingLines.add(item)
+            pendingCount.incrementAndGet()
+        }
         synchronized(AppLog::class.java) {
             if (fileLogExecutor == null) fileLogExecutor = Executors.newSingleThreadExecutor()
         }
         val executor = fileLogExecutor
         try {
             executor?.execute {
-                try {
-                    val dir = File(PlatformEnv.current().files.filesDir)
-                    val file = File(dir, FILE_LOG_NAME)
-                    if (shouldRotateLog(file.length())) {
-                        val backup = File(dir, FILE_LOG_NAME + FILE_LOG_BACKUP)
-                        if (backup.exists()) backup.delete()
-                        file.renameTo(backup)
-                    }
-                    FileWriter(file, true).use { writer ->
-                        writer.write(line + "\n")
-                    }
-                } catch (ignored: Throwable) {
+                if (pendingLines.remove(item)) {
+                    pendingCount.decrementAndGet()
+                    writeLine(line)
                 }
             }
         } catch (ignored: Throwable) {

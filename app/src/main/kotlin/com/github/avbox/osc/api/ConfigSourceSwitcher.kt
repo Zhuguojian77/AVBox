@@ -1,6 +1,7 @@
 package com.github.avbox.osc.api
 
 import com.github.avbox.osc.util.ApiLineSignal
+import com.github.avbox.osc.util.BootGuard
 import com.github.avbox.osc.util.HistoryHelper
 import com.github.avbox.osc.util.KV
 import com.github.avbox.osc.util.KVKeys
@@ -80,7 +81,7 @@ internal class ConfigSourceSwitcher(private val owner: ApiConfig) {
     private fun firstApiLine(apiLines: ArrayList<String>): String {
         for (line in apiLines) {
             val url = HistoryHelper.apiLineUrl(line)
-            if (url.isNotEmpty()) {
+            if (url.isNotEmpty() && !BootGuard.isDisabledSource(url)) {
                 return url
             }
         }

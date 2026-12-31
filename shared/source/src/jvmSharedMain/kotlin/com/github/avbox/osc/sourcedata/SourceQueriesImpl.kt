@@ -89,6 +89,9 @@ class SourceQueriesImpl(
         detailLoader.invalidate(sourceKey, urlid)
     }
 
+    override fun hasCachedDetail(sourceKey: String?, urlid: String): Boolean =
+        detailLoader.hasCachedDetail(sourceKey, urlid)
+
     override fun cancelDetail() {
         detailChain.cancel()
         detailChain = SupervisorJob(rootJob)

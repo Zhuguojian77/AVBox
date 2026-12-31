@@ -2,6 +2,7 @@ package com.github.avbox.osc.sourcedata
 
 import com.github.avbox.osc.bean.AbsSortXml
 import com.github.avbox.osc.bean.SourceBean
+import com.github.avbox.osc.util.KV
 import java.util.LinkedHashMap
 import java.util.concurrent.ConcurrentHashMap
 
@@ -39,5 +40,10 @@ object SourceRuntimeState {
         }
         extendCache.clear()
         detailCache.clear()
+        DetailResponseCache.clearMemory()
+        DetailResponseCache.clearPersisted(
+            listKeys = { prefix -> KV.keys(prefix) },
+            delete = { key -> KV.delete(key) },
+        )
     }
 }

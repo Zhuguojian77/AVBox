@@ -3,6 +3,7 @@ package com.github.avbox.osc.ui
 import com.github.avbox.osc.bean.AbsXml
 import com.github.avbox.osc.bean.VodInfo
 import com.github.avbox.osc.util.AppLog
+import com.github.avbox.osc.util.EpisodeMatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,6 +19,8 @@ internal interface DetailLoadGateway {
     fun getDetail(sourceKey: String, vodId: String, fallback: Boolean, requestToken: Int)
 
     fun invalidateDetail(sourceKey: String, vodId: String)
+
+    fun hasCachedDetail(sourceKey: String, vodId: String): Boolean = false
 
     fun cancelDetail()
 }
@@ -62,6 +65,8 @@ internal interface DetailLoadHost {
     fun refreshCollectState(sourceKey: String, vodId: String)
 
     fun publishVodInfo(info: VodInfo?)
+
+    fun cacheDetailSnapshot(info: VodInfo) = Unit
 
     fun setPageState(state: DetailPageState)
 
@@ -109,7 +114,9 @@ internal class DetailLoadCoordinator(
             return
         }
         if (force) gateway.invalidateDetail(target.sourceKey, target.vodId)
-        host.setPageState(DetailPageState.Loading)
+        if (target.info == null && !gateway.hasCachedDetail(target.sourceKey, target.vodId)) {
+            host.setPageState(DetailPageState.Loading)
+        }
         gateway.getDetail(target.sourceKey, target.vodId, false, token)
     }
 
@@ -191,6 +198,9 @@ internal class DetailLoadCoordinator(
             val recordId = target.vodId
             scope.launch {
                 val record = withContext(ioContext) { history.read(recordKey, recordId) }
+                val historyEpisodeName = record?.let {
+                    it.playNoteRaw?.takeIf { raw -> raw.isNotEmpty() } ?: it.playNote.takeIf { note -> note.isNotEmpty() }
+                }
                 if (detailToken != buildToken) return@launch
                 val current = host.target()
                 if (current.sourceKey != recordKey || current.vodId != recordId) return@launch
@@ -216,12 +226,16 @@ internal class DetailLoadCoordinator(
                 }
                 val restored = source.restoredSelection(info)
                 info = info.copy(playFlag = restored.first, playIndex = restored.second)
+                if (record != null) {
+                    info = resolveHistoryResume(info, historyEpisodeName, allowLineSwitch = true)
+                }
                 source.resetForBuiltDetail()
                 val playingList = info.seriesMap?.get(info.playFlag)
                 if (!playingList.isNullOrEmpty()) {
                     info = info.copy(playIndex = info.playIndex.coerceIn(0, playingList.size - 1))
                 }
                 host.publishVodInfo(info)
+                host.cacheDetailSnapshot(info)
                 source.onDetailContentReady(info, hasPlayable = !playingList.isNullOrEmpty())
                 host.updateVodName(detailVideo.name)
                 host.setPageState(DetailPageState.Ready)
@@ -236,6 +250,41 @@ internal class DetailLoadCoordinator(
         } else {
             source.onDetailResultEmpty(absXml?.msg, isSourceErrorMsg(absXml?.msg))
         }
+    }
+
+    private fun resolveHistoryResume(info: VodInfo, episodeName: String?, allowLineSwitch: Boolean): VodInfo {
+        if (episodeName.isNullOrEmpty() || info.seriesMap == null) return info
+        val target = EpisodeMatcher.extractEpisodeNumber(episodeName)
+        fun matchIndex(list: List<VodInfo.VodSeries>): Int {
+            if (target > 0) {
+                val byNumber = list.indexOfFirst { EpisodeMatcher.extractEpisodeNumber(it.name) == target }
+                if (byNumber >= 0) return byNumber
+            }
+            val exact = list.indexOfFirst { it.name == episodeName }
+            if (exact >= 0) return exact
+            val key = episodeName.trim()
+            if (key.isEmpty()) return -1
+            return list.indexOfFirst { series ->
+                val name = series.name.orEmpty()
+                name.contains(key) || key.contains(name)
+            }
+        }
+        val flag = info.playFlag
+        val current = info.seriesMap?.get(flag)
+        if (!current.isNullOrEmpty()) {
+            val index = matchIndex(current)
+            if (index >= 0) return info.copy(playIndex = index)
+        }
+        if (!allowLineSwitch) return info
+        for ((candidateFlag, candidateList) in info.seriesMap.orEmpty()) {
+            if (candidateFlag == flag) continue
+            val index = matchIndex(candidateList)
+            if (index >= 0) {
+                AppLog.i("echo-detail resume switch line=$candidateFlag index=$index episode=$episodeName")
+                return info.copy(playFlag = candidateFlag, playIndex = index)
+            }
+        }
+        return info
     }
 
     companion object {

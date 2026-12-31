@@ -16,6 +16,8 @@ interface SourceRegistry {
 
     fun remoteGateway(): RemoteSourceGateway?
 
+    fun invalidateSpider(bean: SourceBean) {}
+
     companion object {
 
         @Volatile

@@ -217,6 +217,7 @@ internal fun DetailHero(
     onPlay: () -> Unit,
     onMusic: () -> Unit,
     onCast: () -> Unit,
+    onDownload: () -> Unit,
     onCollect: () -> Unit,
     onFollow: () -> Unit,
     state: DetailUiState,
@@ -288,6 +289,7 @@ internal fun DetailHero(
                     onCollect = onCollect,
                     onMusic = onMusic,
                     onCast = onCast,
+                    onDownload = onDownload,
                     onFollow = onFollow,
                     captionColor = captionColor,
                     info = state.info,
@@ -381,6 +383,7 @@ internal fun DetailHero(
             onCollect = onCollect,
             onMusic = onMusic,
             onCast = onCast,
+            onDownload = onDownload,
             onFollow = onFollow,
             captionColor = captionColor,
             info = state.info,
@@ -435,6 +438,7 @@ private fun DetailHeroInfoBlock(
     onCollect: () -> Unit,
     onMusic: () -> Unit,
     onCast: () -> Unit,
+    onDownload: () -> Unit,
     onFollow: () -> Unit,
     captionColor: Color,
     info: VodInfo?,
@@ -533,6 +537,7 @@ private fun DetailHeroInfoBlock(
         DetailActionRow(
             onMusic = onMusic,
             onCast = onCast,
+            onDownload = onDownload,
             onFollow = onFollow,
             modifier = Modifier.padding(top = HeroButtonRowSpacing),
             containerColor = expressiveScheme.tertiary,
@@ -690,6 +695,7 @@ internal fun detailExpressiveScheme(): ColorScheme {
 internal fun DetailActionRow(
     onMusic: () -> Unit,
     onCast: () -> Unit,
+    onDownload: () -> Unit,
     onFollow: () -> Unit,
     modifier: Modifier = Modifier,
     containerColor: Color = MaterialTheme.colorScheme.tertiary,
@@ -725,6 +731,13 @@ internal fun DetailActionRow(
                 iconRes = Res.drawable.ic_detail_cast,
                 contentDescription = stringResource(Res.string.common_cast),
                 onClick = onCast,
+            ),
+        )
+        add(
+            ConnectedActionItem(
+                iconRes = Res.drawable.ic_play_cache,
+                contentDescription = stringResource(Res.string.offline_tab),
+                onClick = onDownload,
             ),
         )
         add(

@@ -50,6 +50,8 @@ class DetailActivity : BaseActivity(), PageHost {
     var playContainer: PlayContainer? by mutableStateOf<PlayContainer?>(null)
         private set
     private var appliedFullscreen = false
+    private var fromOfflineCache = false
+    private var pathEntryArmed = false
     private var pendingEpisodeSync = false
     private var videoSizeWatchArmed = false
     private var policyAtFullscreen = Int.MIN_VALUE
@@ -77,6 +79,7 @@ class DetailActivity : BaseActivity(), PageHost {
 
     override fun applyOrientationPolicy() {
         if (pipController.isInPip || pipController.isEntering) return
+        if (appliedFullscreen) return
         super.applyOrientationPolicy()
     }
 
@@ -119,6 +122,12 @@ class DetailActivity : BaseActivity(), PageHost {
                 if (vm.exitingFullscreen.value) return
                 if (vm.fullScreen.value) {
                     if (container != null && container.onBackPressed()) return
+                    if (fromOfflineCache) {
+                        container?.stopForExitFullscreen()
+                        container?.hideTipOnUiThread()
+                        finish()
+                        return
+                    }
                     val target = vm.onFullScreenToggleRequested(false, playbackFacts())
                     if (target != DetailPlayMode.Inline) {
                         container?.stopForExitFullscreen()
@@ -140,7 +149,16 @@ class DetailActivity : BaseActivity(), PageHost {
                 }
             }
         })
-        vm.initFromIntent(intent)
+        val offlineGroup = intent.getStringExtra(com.github.avbox.osc.ui.page.OFFLINE_PLAY_GROUP_KEY)
+        if (!offlineGroup.isNullOrEmpty()) {
+            fromOfflineCache = true
+            vm.startOfflineCachePlay(
+                offlineGroup,
+                intent.getIntExtra(com.github.avbox.osc.ui.page.OFFLINE_PLAY_EPISODE_INDEX, 0),
+            )
+        } else {
+            vm.initFromIntent(intent)
+        }
         findViewById<androidx.compose.ui.platform.ComposeView>(R.id.compose_view).setContent {
             AppThemeHost(manageStatusBarIcons = false) {
                 CouiOverlayHost(isolateSampling = null) {
@@ -229,6 +247,20 @@ class DetailActivity : BaseActivity(), PageHost {
         container.cancelCastWait()
         container.endCastPrepare()
         container.clearCastAbort()
+        val resetPathEntry = !pathEntryArmed
+        pathEntryArmed = true
+        val info = vm.vodInfo
+        if (info != null) {
+            container.scheduler.armPathEntry(
+                if (fromOfflineCache) {
+                    com.github.avbox.osc.player.state.PlaybackEntryKind.Cache
+                } else {
+                    com.github.avbox.osc.player.state.PlaybackEntryKind.Online
+                },
+                info.sourceKey.orEmpty() + "|" + info.id.orEmpty() + "|" + info.playFlag.orEmpty(),
+                resetPathEntry,
+            )
+        }
         val session = vm.preparePlaySession()
         if (session == null) {
             container.clearSourceSwitchTip()
@@ -381,7 +413,8 @@ class DetailActivity : BaseActivity(), PageHost {
     }
 
     private fun enterFullscreenFromDetail() {
-        val policy = orientationPolicyValue()
+        // 播放页默认直接横屏，避免先竖屏再自动旋转
+        val policy = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         policyAtFullscreen = policy
         requestedOrientation = policy
         armVideoSizeWatch()
@@ -394,16 +427,10 @@ class DetailActivity : BaseActivity(), PageHost {
             container.isPlaybackReady() &&
             container.hasVideoSize() &&
             !container.isPortraitVideo()
-        val policy = if (knownLandscape) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else {
-            orientationPolicyValue()
-        }
+        val policy = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         policyAtFullscreen = policy
         requestedOrientation = policy
-        vm.markRotationPending(
-            policy == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE && !PlayerUtils.isLandscapeNow(this),
-        )
+        vm.markRotationPending(!PlayerUtils.isLandscapeNow(this))
         armVideoSizeWatch()
         hideSysBar()
     }

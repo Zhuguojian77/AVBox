@@ -22,6 +22,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.github.avbox.osc.ui.components.couiSettingsPageColors
 import com.github.avbox.osc.ui.platform.navigationBarInsetsIgnoringVisibility
 import com.github.avbox.osc.ui.platform.statusBarInsetsIgnoringVisibility
@@ -41,7 +42,7 @@ import com.itos.coui.scroll.couiVerticalScroll
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.theme.LocalCouiTextStyle
 import com.itos.coui.topappbar.CouiTopAppBarDefaults
-import com.itos.coui.topappbar.LargeTopAppBar
+import com.itos.coui.topappbar.TopAppBar
 import com.itos.coui.topappbar.TopAppBarButton
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -59,23 +60,20 @@ internal fun CouiSettingsScaffold(
 ) {
     val colors = couiSettingsPageColors()
     val scrollState = rememberScrollState()
-    val scrollBehavior = CouiTopAppBarDefaults.exitUntilCollapsedScrollBehavior(
-        canScroll = { scrollState.maxValue > 0 },
-    )
     val density = LocalDensity.current
     val contentInsets = statusBarInsetsIgnoringVisibility()
         .union(navigationBarInsetsIgnoringVisibility())
         .union(WindowInsets.displayCutout)
     Scaffold(
-        modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier.fillMaxSize(),
         containerColor = colors.background,
         windowInsets = contentInsets,
         topBar = {
-            LargeTopAppBar(
+            TopAppBar(
                 title = {
                     BasicText(
                         text = title,
-                        style = LocalCouiTextStyle.current,
+                        style = LocalCouiTextStyle.current.copy(fontSize = 20.sp),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -89,14 +87,11 @@ internal fun CouiSettingsScaffold(
                         )
                     }
                 },
-                scrollBehavior = scrollBehavior,
                 windowInsets = contentInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
             )
         },
     ) { padding ->
-        val contentPadding = remember(scrollBehavior, padding, density) {
-            scrollBehavior.state.contentPadding(padding, density)
-        }
+        val contentPadding = padding
         Column(
             modifier = Modifier
                 .fillMaxSize()

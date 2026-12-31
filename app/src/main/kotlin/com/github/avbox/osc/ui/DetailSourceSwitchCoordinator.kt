@@ -4,6 +4,7 @@ import com.github.avbox.osc.bean.AbsXml
 import com.github.avbox.osc.bean.Movie
 import com.github.avbox.osc.bean.VodInfo
 import com.github.avbox.osc.util.EpisodeMatcher
+import com.github.avbox.osc.util.SourceTitleMatch
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -30,6 +31,10 @@ internal interface DetailSourceDirectory {
     fun searchSources(): List<DetailSearchSource>
 
     fun source(key: String): DetailSearchSource?
+}
+
+internal fun interface DetailSourceProbe {
+    suspend fun hasContent(sourceKey: String, id: String): Boolean
 }
 
 internal interface DetailSearchGateway {
@@ -110,7 +115,10 @@ internal class DetailSourceSwitchCoordinator(
     private val directory: DetailSourceDirectory,
     private val host: DetailSourceHost,
     private val nextSearchGeneration: () -> Int,
+    private val probeGateway: DetailSourceProbe? = null,
 ) : DetailLoadSourcePort {
+
+    private val probeStates = ConcurrentHashMap<String, Boolean>()
 
     private val _sourceChips = MutableStateFlow<List<DetailViewModel.SourceChip>>(emptyList())
     val sourceChips = _sourceChips.asStateFlow()
@@ -349,12 +357,13 @@ internal class DetailSourceSwitchCoordinator(
         val currentSource = host.content().sourceKey
         val videos = info.movie?.videoList.orEmpty()
         val fresh = videos.filter {
-            !it.id.isNullOrEmpty() && it.name?.trim() == searchTitle &&
+            !it.id.isNullOrEmpty() && SourceTitleMatch.isSameTitle(it.name, searchTitle) &&
                 !usedSourceKeys.contains(it.sourceKey) &&
                 it.sourceKey != currentSource
         }.filter { candidateKeys.add(candidateKey(it)) }
         if (fresh.isNotEmpty()) {
             synchronized(fallbackCandidates) { fallbackCandidates.addAll(fresh) }
+            fresh.forEach { probeCandidate(it) }
             publishSourceChips()
             if (fallbackActive && fallbackAutoSwitch && !fallbackLoadingCandidate) loadNextFallbackCandidate()
         }
@@ -367,11 +376,31 @@ internal class DetailSourceSwitchCoordinator(
         val candidates = synchronized(fallbackCandidates) { fallbackCandidates.toList() }
         _sourceChips.value = candidates
             .filter { !usedSourceKeys.contains(it.sourceKey) && it.sourceKey != currentSource }
+            .filter { probeGateway == null || probeStates[candidateKey(it)] == true }
             .map { video ->
                 val key = video.sourceKey.orEmpty()
                 DetailViewModel.SourceChip(key, directory.source(key)?.name ?: key)
             }
             .distinctBy { it.key }
+            .sortedBy { it.key }
+    }
+
+    private fun probeCandidate(video: com.github.avbox.osc.bean.Movie.Video) {
+        val gateway = probeGateway ?: return
+        val key = video.sourceKey.orEmpty()
+        val id = video.id.orEmpty()
+        if (key.isEmpty() || id.isEmpty()) return
+        val ck = candidateKey(video)
+        if (probeStates.containsKey(ck)) return
+        scope.launch {
+            val ok = try {
+                gateway.hasContent(key, id)
+            } catch (th: Throwable) {
+                false
+            }
+            probeStates[ck] = ok
+            publishSourceChips()
+        }
     }
 
     private fun rollbackManualSwitch(reason: String? = null): Boolean {

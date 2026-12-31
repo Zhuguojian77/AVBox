@@ -183,10 +183,23 @@ fun CouiPlaySettingsScreen(
             )
             CouiSettingsDivider(startIndent = CouiPageDefaults.rowPadding)
             CouiSettingsSwitchRow(
+                title = stringResource(Res.string.settings_m3u8_purify),
+                checked = settings.m3u8Purify,
+                onCheckedChange = actions.setM3u8Purify,
+            )
+            CouiSettingsDivider(startIndent = CouiPageDefaults.rowPadding)
+            CouiSettingsSwitchRow(
                 title = stringResource(Res.string.preload_play_cache),
                 subtitle = stringResource(Res.string.preload_play_cache_subtitle),
                 checked = settings.playCache,
                 onCheckedChange = actions.setPlayCache,
+            )
+            CouiSettingsDivider(startIndent = CouiPageDefaults.rowPadding)
+            CouiSettingsSwitchRow(
+                title = stringResource(Res.string.offline_wifi_only),
+                subtitle = stringResource(Res.string.offline_wifi_only_subtitle),
+                checked = settings.offlineWifiOnly,
+                onCheckedChange = actions.setOfflineWifiOnly,
             )
             CouiSettingsDivider(startIndent = CouiPageDefaults.rowPadding)
             CouiSettingsSliderRow(

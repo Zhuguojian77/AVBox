@@ -113,6 +113,7 @@ internal fun CouiDetailContent(
                     onPlay = host::onPlay,
                     onMusic = host::onMusic,
                     onCast = host::onCast,
+                    onDownload = host::onEpisodeDownloadOpen,
                     onCollect = host::onCollectToggle,
                     onFollow = { openFollowSheet() },
                     state = state,
@@ -276,6 +277,7 @@ private fun CouiDetailInlineHeader(
         CouiDetailSecondaryActions(
             onMusic = host::onMusic,
             onCast = host::onCast,
+            onDownload = host::onEpisodeDownloadOpen,
             onFollow = onFollow,
             collected = state.collected,
             onCollect = host::onCollectToggle,

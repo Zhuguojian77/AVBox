@@ -4,6 +4,7 @@ import android.widget.Toast
 import com.github.catvod.Proxy
 import com.github.avbox.osc.R
 import com.github.avbox.osc.api.ApiConfig
+import com.github.avbox.osc.util.BootGuard
 import com.github.avbox.osc.api.BootGeneration
 import com.github.avbox.osc.player.danmu.DanmakuApi
 import com.github.avbox.osc.player.danmu.DanmakuEnv
@@ -176,6 +177,7 @@ object AppBootstrap {
                 if (!offline && !bootGeneration.isLatest(generation)) {
                     return@withLock
                 }
+                if (!offline) BootGuard.disableBootLoopingSource()
                 var dataInitOk = offline
                 var jarInitOk = offline
                 if (!dataInitOk) {

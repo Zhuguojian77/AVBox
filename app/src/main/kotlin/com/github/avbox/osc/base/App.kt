@@ -17,7 +17,11 @@ import com.github.avbox.osc.data.AppDataManager
 import com.github.avbox.osc.data.settings.PlaybackSettingsStore
 import com.github.avbox.osc.io.FileUtils
 import com.github.avbox.osc.io.LocalSourceTree
+import com.github.avbox.osc.util.BootGuard
 import com.github.avbox.osc.net.HttpClients
+import com.github.avbox.osc.offline.OfflineNetworkMonitor
+import com.github.avbox.osc.offline.OfflinePlayback
+import com.github.avbox.osc.offline.OfflineTaskManager
 import com.github.avbox.osc.net.StreamProxy
 import com.github.avbox.osc.net.SuperParse
 import com.github.avbox.osc.platform.AndroidPlatformEnv
@@ -76,6 +80,7 @@ class App : Application() {
         installStrictMode()
         bootMark("installStrictMode")
         AppContextHolder.install(this)
+        BootGuard.install()
         AndroidPlatformUi.install(this)
         Probe.trace("boot:coui") { Coui.initialize(defaultStyle = AvboxCouiStyle()) }
         bootMark("coui")
@@ -112,6 +117,16 @@ class App : Application() {
             Probe.trace("boot:purgeLegacyImageCache") { VodImages.purgeLegacyDiskCaches() }
             FileUtils.migrateLegacySpiderCache()
         }, "exo-cache-boot").start()
+        Thread({
+            try {
+                OfflineTaskManager.recoverOnStart()
+                OfflineNetworkMonitor.start()
+                OfflinePlayback.startObserving()
+                OfflinePlayback.refresh()
+            } catch (th: Throwable) {
+                AppLog.e("App", th)
+            }
+        }, "offline-boot").start()
         bootMark("onCreateDone")
     }
 

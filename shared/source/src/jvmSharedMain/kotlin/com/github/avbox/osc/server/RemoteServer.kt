@@ -24,6 +24,8 @@ import java.net.NetworkInterface
 import java.net.SocketException
 import java.text.SimpleDateFormat
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.Calendar
 import java.util.regex.Pattern
 
@@ -157,6 +159,16 @@ class RemoteServer(port: Int, private val bindHost: String? = null) : NanoHTTPD(
                         return process.doResponse(session, fileName, session.parms, null)
                     }
                 }
+                if (fileName.startsWith("/proxyM3u8")) {
+                    val content = getM3u8Content(session.parms["k"])
+                    if (content == null) {
+                        return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.NOT_FOUND, NanoHTTPD.MIME_PLAINTEXT, "m3u8 slot not found")
+                    }
+                    return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, "application/vnd.apple.mpegurl", content)
+                }
+                if (fileName.startsWith("/cast/")) {
+                    return serveCastFile(session, fileName)
+                }
                 if (fileName.startsWith("/file/")) {
                     try {
                         val f = fileName.substring(6)
@@ -242,6 +254,91 @@ class RemoteServer(port: Int, private val bindHost: String? = null) : NanoHTTPD(
             }
         }
         return createPlainTextResponse(NanoHTTPD.Response.Status.NOT_FOUND, "Not Found")
+    }
+
+    private fun serveCastFile(session: NanoHTTPD.IHTTPSession, uri: String): NanoHTTPD.Response {
+        val token = uri.substringAfter("/cast/").substringBefore('?').trim()
+        val file = CastFileServer.find(token)
+            ?: return NanoHTTPD.newFixedLengthResponse(
+                NanoHTTPD.Response.Status.NOT_FOUND,
+                NanoHTTPD.MIME_PLAINTEXT,
+                "cast file not found",
+            )
+        if (!file.exists() || !file.isFile) {
+            return NanoHTTPD.newFixedLengthResponse(
+                NanoHTTPD.Response.Status.NOT_FOUND,
+                NanoHTTPD.MIME_PLAINTEXT,
+                "cast file missing",
+            )
+        }
+        val total = file.length()
+        if (total <= 0) {
+            return NanoHTTPD.newFixedLengthResponse(
+                NanoHTTPD.Response.Status.NO_CONTENT,
+                NanoHTTPD.MIME_PLAINTEXT,
+                "",
+            )
+        }
+        val mime = mimeOf(file.name)
+        val rangeHeader = session.headers["range"]
+        val start: Long
+        val end: Long
+        if (!rangeHeader.isNullOrBlank()) {
+            val parsed = CastFileServer.parseRange(rangeHeader, total)
+                ?: return NanoHTTPD.newFixedLengthResponse(
+                    NanoHTTPD.Response.Status.RANGE_NOT_SATISFIABLE,
+                    NanoHTTPD.MIME_PLAINTEXT,
+                    "range not satisfiable",
+                )
+            start = parsed.first
+            end = parsed.second
+        } else {
+            start = 0
+            end = total - 1
+        }
+        val length = end - start + 1
+        return try {
+            val input = FileInputStream(file)
+            var skipped = 0L
+            while (skipped < start) {
+                val step = input.skip(start - skipped)
+                if (step <= 0) break
+                skipped += step
+            }
+            val response = if (rangeHeader.isNullOrBlank()) {
+                NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, mime, input, length)
+            } else {
+                NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.PARTIAL_CONTENT, mime, input, length)
+            }
+            response.addHeader("Accept-Ranges", "bytes")
+            response.addHeader("Content-Range", "bytes $start-$end/$total")
+            response.addHeader("Content-Length", length.toString())
+            response
+        } catch (th: Throwable) {
+            AppLog.i("echo-cast: serve failed " + th.message)
+            NanoHTTPD.newFixedLengthResponse(
+                NanoHTTPD.Response.Status.INTERNAL_ERROR,
+                NanoHTTPD.MIME_PLAINTEXT,
+                "cast read failed",
+            )
+        }
+    }
+
+    private fun mimeOf(name: String): String {
+        val lower = name.lowercase()
+        return when {
+            lower.endsWith(".mp4") || lower.endsWith(".m4v") -> "video/mp4"
+            lower.endsWith(".mkv") -> "video/x-matroska"
+            lower.endsWith(".ts") -> "video/mp2t"
+            lower.endsWith(".webm") -> "video/webm"
+            lower.endsWith(".flv") -> "video/x-flv"
+            lower.endsWith(".avi") -> "video/x-msvideo"
+            lower.endsWith(".m3u8") -> "application/vnd.apple.mpegurl"
+            lower.endsWith(".mp3") -> "audio/mpeg"
+            lower.endsWith(".aac") -> "audio/aac"
+            lower.endsWith(".srt") -> "text/plain; charset=utf-8"
+            else -> "application/octet-stream"
+        }
     }
 
     private fun isProxyRequest(fileName: String, params: Map<String, String>?): Boolean {
@@ -375,6 +472,29 @@ class RemoteServer(port: Int, private val bindHost: String? = null) : NanoHTTPD(
     }
 
     companion object {
+        private const val M3U8_SLOT_LIMIT = 8
+        private val m3u8Seq = AtomicInteger(0)
+        private val m3u8Slots = java.util.concurrent.ConcurrentHashMap<String, String>()
+        private val m3u8Order = java.util.concurrent.ConcurrentLinkedQueue<String>()
+
+        @JvmStatic
+        fun putM3u8Content(content: String): String {
+            val key = "${System.currentTimeMillis()}-${m3u8Seq.incrementAndGet()}"
+            m3u8Slots[key] = content
+            m3u8Order.add(key)
+            while (m3u8Order.size > M3U8_SLOT_LIMIT) {
+                val old = m3u8Order.poll() ?: break
+                m3u8Slots.remove(old)
+            }
+            return key
+        }
+
+        @JvmStatic
+        fun getM3u8Content(key: String?): String? {
+            if (key == null) return null
+            return m3u8Slots[key]
+        }
+
         @JvmField
         var serverPort = 9978
 

@@ -18,6 +18,11 @@ object AppGraph {
     }
 
     @JvmStatic
+    val offlineRepository: OfflineRepository by lazy {
+        RoomOfflineRepository { AppDataManager.get().getOfflineEpisodeDao() }
+    }
+
+    @JvmStatic
     val followRepository: FollowRepository by lazy {
         RoomFollowRepository { AppDataManager.get().getVodFollowDao() }
     }

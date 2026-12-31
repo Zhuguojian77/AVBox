@@ -23,6 +23,9 @@ interface PlaybackViewBridge {
 
     fun showTip(msg: String, loading: Boolean, error: Boolean)
 
+    /** 「正在播放缓存 / 正在在线播放」轻提示（顶部药丸，不遮画面）。 */
+    fun showPathHint(path: com.github.avbox.osc.player.state.PlaybackPath) {}
+
     fun hideTipOnUiThread()
 
     fun showErrorWithRetry(err: String, finish: Boolean)

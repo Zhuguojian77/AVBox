@@ -15,6 +15,7 @@ import android.widget.FrameLayout
 import com.github.avbox.osc.ui.platform.PlatformToast
 import com.github.avbox.osc.R
 import com.github.avbox.osc.bean.CastVideo
+import com.github.avbox.osc.bean.VodInfo
 import com.github.avbox.osc.player.ExoPlayer
 import com.github.avbox.osc.player.PlayerKernelView
 import com.github.avbox.osc.player.PageHost
@@ -39,6 +40,7 @@ import com.github.avbox.osc.player.state.hasPrecedingEpisode
 import com.github.avbox.osc.player.core.PlayState
 import com.github.avbox.osc.data.settings.UiSettingsStore
 import com.github.avbox.osc.util.AppLog
+import com.github.avbox.osc.util.EpisodeNameCleaner
 import me.jessyan.autosize.AutoSize
 import me.jessyan.autosize.internal.CustomAdapt
 import java.util.HashMap
@@ -436,9 +438,22 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
     private fun castTitle(): String {
         val vod = scheduler.vod() ?: return "TVBox"
         val series = vod.seriesMap?.get(vod.playFlag)?.getOrNull(vod.playIndex)
-        if (series != null) return vod.name + " " + series.name
+        if (series != null) return vod.name + " " + displayEpisodeName(vod, series)
         val name = vod.name
         return if (name.isNullOrEmpty()) "TVBox" else name
+    }
+
+    private fun displayEpisodeName(vod: VodInfo, series: VodInfo.VodSeries?): String? {
+        val raw = series?.name
+        if (!UiSettingsStore.current.episodeNameClean) return raw
+        val line = vod.seriesMap?.get(vod.playFlag)
+        val names = line?.map { it.name }
+        return EpisodeNameCleaner.clean(raw, names, vod.playIndex)
+    }
+
+    fun refreshPlayTitle() {
+        if (!::scheduler.isInitialized) return
+        scheduler.publishTitle()
     }
 
     private suspend fun castPosition(): Long {
@@ -474,6 +489,10 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
     }
 
     fun setTip(msg: String, loading: Boolean, err: Boolean) = overlays.setTip(msg, loading, err)
+
+    fun showPathHint(path: com.github.avbox.osc.player.state.PlaybackPath) {
+        if (::playerController.isInitialized) playerController.getUiState().showPathHint(path)
+    }
 
     fun hideTip() = overlays.hideTip()
 
@@ -745,7 +764,9 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
         }
         val vod = scheduler.vod()
         val vs = if (vod == null) null else scheduler.currentSeries(vod.playFlag, vod.playIndex)
-        playerController.setTitle(if (vod == null) "" else if (vs == null) vod.name ?: "" else vod.name + " " + vs.name)
+        playerController.setTitle(
+            if (vod == null) "" else if (vs == null) vod.name ?: "" else vod.name + " " + displayEpisodeName(vod, vs),
+        )
     }
 
     fun buildPreloadSnapshot(): PreloadCoordinator.Snapshot? {

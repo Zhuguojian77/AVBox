@@ -56,8 +56,9 @@ object PlaybackProgress {
     fun onProgress(vod: VodInfo?, positionMs: Int, durationMs: Int) {
         val id = currentKey(vod) ?: return
         WatchProgressStore.noteDuration(id, durationMs.toLong())
-        if (WatchProgressRules.decide(positionMs.toLong(), durationMs.toLong()) == WatchDecision.SKIP) return
         val percent = calcPercent(positionMs, durationMs) ?: return
+        EpisodeProgress.save(vod, percent)
+        if (WatchProgressRules.decide(positionMs.toLong(), durationMs.toLong()) == WatchDecision.SKIP) return
         val now = System.currentTimeMillis()
         if (id == lastKey && (percent == lastSavedPercent || now - lastSavedAt < MIN_INTERVAL_MS)) return
         lastKey = id
@@ -68,8 +69,9 @@ object PlaybackProgress {
 
     fun flush(vod: VodInfo?, positionMs: Int, durationMs: Int): Boolean {
         val id = currentKey(vod) ?: return false
-        if (WatchProgressRules.decide(positionMs.toLong(), durationMs.toLong()) == WatchDecision.SKIP) return false
         val percent = calcPercent(positionMs, durationMs) ?: return false
+        EpisodeProgress.save(vod, percent)
+        if (WatchProgressRules.decide(positionMs.toLong(), durationMs.toLong()) == WatchDecision.SKIP) return false
         if (id == lastKey && percent == lastSavedPercent) return false
         val now = System.currentTimeMillis()
         if (!write(id, percent, durationMs, now)) return false
@@ -81,6 +83,7 @@ object PlaybackProgress {
 
     fun markFinished(vod: VodInfo?) {
         val id = currentKey(vod) ?: return
+        EpisodeProgress.save(vod, 100)
         if (id == lastKey && lastSavedPercent == 100) return
         val now = System.currentTimeMillis()
         if (!write(id, 100, 0, now)) return

@@ -33,6 +33,8 @@ interface SourceQueries {
 
     fun invalidateDetail(sourceKey: String?, urlid: String) {}
 
+    fun hasCachedDetail(sourceKey: String?, urlid: String): Boolean = false
+
     fun cancelDetail()
 
     fun getSearch(sourceKey: String?, wd: String?, searchToken: String?)

@@ -44,6 +44,13 @@ data class DetailUiState(
     val tmdbHeroBackdrops: DetailTmdbImages? = null,
     val tmdbPosterPath: DetailTmdbPosterPathState? = null,
     val tmdbPerson: DetailTmdbPersonState? = null,
+    val episodeNameClean: Boolean = true,
+    val cleanEpoch: Int = 0,
+    val cachedEpisodeNames: Set<String> = emptySet(),
+    val offlineCachedIndices: Set<Int> = emptySet(),
+    val offlineQueuedIndices: Set<Int> = emptySet(),
+    val offlineSheetOpen: Boolean = false,
+    val offlineNoticeOpen: Boolean = false,
 )
 
 interface DetailHost {
@@ -73,6 +80,10 @@ interface DetailHost {
     fun onSourceSwitch(sourceKey: String) = Unit
 
     fun onToggleReverse() = Unit
+
+    fun onToggleEpisodeNameClean() = Unit
+
+    fun onEpisodeDownloadOpen() = Unit
 
     fun onPosterPicture(url: String) = Unit
 

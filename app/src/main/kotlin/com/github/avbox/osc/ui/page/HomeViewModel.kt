@@ -14,8 +14,11 @@ import com.github.avbox.osc.bean.Movie
 import com.github.avbox.osc.bean.MovieSort
 import com.github.avbox.osc.bean.SourceBean
 import com.github.avbox.osc.bean.TmdbPosterCache
+import com.github.avbox.osc.sourcedata.HomeSnapshot
+import com.github.avbox.osc.sourcedata.HomeSnapshotStore
 import com.github.avbox.osc.sourcedata.SourceRuntimeState
 import com.github.avbox.osc.sourcedata.SourceQueries
+import com.github.avbox.osc.ui.DetailSnapshotCache
 import com.github.avbox.osc.util.AppContextHolder
 import com.github.avbox.osc.util.KVKeys
 import com.github.avbox.osc.util.HistoryHelper
@@ -132,6 +135,10 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
     private var loadingSourceKey: String? = null
     private var configReloading = false
     private var watchdogJob: Job? = null
+    private var networkSortArrivedGen = -1
+    private var snapshotAppliedGen = -1
+    private var lastRawSort: AbsSortXml? = null
+    private val firstPageCache = HashMap<String, AbsXml>()
 
     private val _activeSortId = MutableStateFlow<String?>(null)
     val activeSortId: StateFlow<String?> = _activeSortId.asStateFlow()
@@ -220,14 +227,22 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
     fun reload() {
         AppLog.i("echo--sort-reload")
         SourceRuntimeState.clearRuntimeCache()
-        loadHome()
+        DetailSnapshotCache.clear()
+        HomeSnapshotStore.remove(snapshotStoreKey(loadingSourceKey))
+        loadHome(useSnapshot = false)
     }
 
     fun switchSource(bean: SourceBean) {
         AppLog.i("echo--sort-switch: key=${bean.key}")
         ApiConfig.get().setSourceBean(bean)
         _currentSource.value = bean
-        loadHome()
+        HomeSnapshotStore.remove(snapshotStoreKey(bean.key))
+        loadHome(useSnapshot = false)
+    }
+
+    private fun snapshotStoreKey(sourceKey: String?): String {
+        val key = sourceKey ?: return ""
+        return KV.get(KVKeys.API_URL, "") + "|" + key
     }
 
     fun switchSubscribe(item: SubscribeSource) {
@@ -249,7 +264,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
      */
     private fun hasConfiguredSource(): Boolean = KV.get(KVKeys.API_URL, "").isNotEmpty()
 
-    fun loadHome() {
+    fun loadHome(useSnapshot: Boolean = true) {
         _sources.value = ApiConfig.get().switchSourceBeanList()
         refreshSubscribes()
         val home = ApiConfig.get().homeSourceBean()
@@ -267,8 +282,88 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         loaders.clear()
         staleLoaders.forEach { it.release() }
         loadGeneration++
+        val gen = loadGeneration
+        networkSortArrivedGen = -1
+        snapshotAppliedGen = -1
+        lastRawSort = null
+        firstPageCache.clear()
         armWatchdog()
+        if (useSnapshot) loadSnapshot(gen)
         sortViewModel.getSort(loadingSourceKey, HomeSettingsStore.current.layout == HomeLayout.Horizontal)
+    }
+
+    private fun loadSnapshot(gen: Int) {
+        val sourceKey = loadingSourceKey ?: return
+        val apiUrl = KV.get(KVKeys.API_URL, "")
+        val storeKey = apiUrl + "|" + sourceKey
+        scope.launch {
+            val snapshot = withContext(Dispatchers.IO) { HomeSnapshotStore.load(storeKey) }
+            if (gen != loadGeneration || networkSortArrivedGen == gen) return@launch
+            applySnapshot(gen, sourceKey, snapshot)
+        }
+    }
+
+    private fun applySnapshot(gen: Int, key: String, snapshot: HomeSnapshot?) {
+        val rawSort = snapshot?.sort ?: return
+        if (rawSort.sourceKey != null && rawSort.sourceKey != key) return
+        val sortList = rawSort.classes?.sortList
+        val adjusted = if (sortList != null) {
+            SortAdjuster.adjustSort(key, sortList, true)
+        } else {
+            SortAdjuster.adjustSort(key, ArrayList(), true)
+        }
+        val visible = adjusted.filter { it.id != "my0" }
+        if (visible.isEmpty()) return
+        _allSorts.value = adjusted
+        val recSort = adjusted.firstOrNull { it.id == "my0" }
+        if (recSort != null) {
+            loadRec(rawSort)
+        } else {
+            _rec.value = Rec(HomePartitionState.Empty, emptyList())
+        }
+        _sorts.value = visible
+        val active = _activeSortId.value?.takeIf { id -> visible.any { it.id == id } } ?: visible.firstOrNull()?.id
+        _activeSortId.value = active
+        val pages = snapshot.pages
+        var missingRequested = false
+        val newPartitions = visible.map { sort ->
+            val sortId = sort.id.orEmpty()
+            val page = pages[sortId]
+            val movie = page?.movie
+            val videos = movie?.videoList.orEmpty()
+            if (videos.isNotEmpty() && page != null) {
+                firstPageCache[sortId] = page
+                HomePartitionUi(sort, HomePartitionState.Ready, videos, HomePartitionUi.FIRST_PAGE + 1, movie?.pagecount ?: 0)
+            } else {
+                val state = if (!missingRequested) {
+                    missingRequested = true
+                    HomePartitionState.Loading
+                } else {
+                    HomePartitionState.Idle
+                }
+                HomePartitionUi(sort, state, emptyList(), HomePartitionUi.FIRST_PAGE, 0)
+            }
+        }
+        _partitions.value = newPartitions
+        sortsLoaded.value = true
+        lastRawSort = rawSort
+        snapshotAppliedGen = gen
+        fillRecFromPartition()
+        if (_rec.value.state != HomePartitionState.Loading) _pageLoading.value = false
+        newPartitions.firstOrNull { it.state == HomePartitionState.Loading }?.let {
+            requestPartition(it, HomePartitionUi.FIRST_PAGE)
+        }
+        AppLog.i(
+            "echo--home-snapshot: applied src=" + key + " sorts=" + visible.size +
+                " cached=" + newPartitions.count { it.state == HomePartitionState.Ready },
+        )
+    }
+
+    private fun scheduleSnapshotSave() {
+        val key = loadingSourceKey ?: return
+        val rawSort = lastRawSort ?: return
+        val apiUrl = KV.get(KVKeys.API_URL, "")
+        HomeSnapshotStore.save(apiUrl + "|" + key, key, rawSort, HashMap(firstPageCache))
     }
 
     private fun onHomeLoadTimeout() {
@@ -356,8 +451,19 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
             AppLog.i("echo--sort-stale-drop: key=$key absKey=${absXml.sourceKey}")
             return
         }
+        val gen = loadGeneration
+        networkSortArrivedGen = gen
+        val snapshotRefresh = snapshotAppliedGen == gen
 
         if (absXml != null && absXml.loadFailed) {
+            if (snapshotRefresh) {
+                if (!sortRetried) {
+                    sortRetried = true
+                    AppLog.i("echo--sort-retry: src=$key")
+                    sortViewModel.getSort(key, HomeSettingsStore.current.layout == HomeLayout.Horizontal)
+                }
+                return
+            }
             if (!sortRetried) {
                 sortRetried = true
                 AppLog.i("echo--sort-retry: src=$key")
@@ -383,6 +489,24 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         }
         _allSorts.value = adjusted
 
+        val visible = adjusted.filter { it.id != "my0" }
+        if (snapshotRefresh && _partitions.value.isNotEmpty() &&
+            visible.mapNotNull { it.id } == _sorts.value.mapNotNull { it.id }
+        ) {
+            val recSort = adjusted.firstOrNull { it.id == "my0" }
+            if (recSort != null) loadRec(absXml)
+            _sorts.value = visible
+            lastRawSort = absXml
+            firstPageCache.keys.retainAll(visible.mapNotNull { it.id }.toSet())
+            scheduleSnapshotSave()
+            val activeNow = _activeSortId.value
+            val target = _partitions.value.firstOrNull { it.sort.id == activeNow } ?: _partitions.value.firstOrNull()
+            if (target != null && target.state == HomePartitionState.Ready) {
+                requestPartition(target, HomePartitionUi.FIRST_PAGE)
+            }
+            return
+        }
+
         val recSort = adjusted.firstOrNull { it.id == "my0" }
         if (recSort != null) {
             loadRec(absXml)
@@ -390,7 +514,6 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
             _rec.value = Rec(HomePartitionState.Empty, emptyList())
         }
 
-        val visible = adjusted.filter { it.id != "my0" }
         if (visible.isEmpty() && absXml != null && absXml.videoList.isNullOrEmpty()) {
             if (!sortRetried) {
                 sortRetried = true
@@ -427,6 +550,9 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         _partitions.value = newPartitions
         AppLog.i("echo--sort-partitions: n=${newPartitions.size}")
         sortsLoaded.value = true
+        lastRawSort = absXml
+        firstPageCache.keys.retainAll(visible.mapNotNull { it.id }.toSet())
+        scheduleSnapshotSave()
         newPartitions
             .filter { it.state == HomePartitionState.Loading }
             .forEach { p -> requestPartition(p, HomePartitionUi.FIRST_PAGE) }
@@ -488,6 +614,10 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         val videos = absXml?.movie?.videoList ?: emptyList()
         AppLog.i("echo--list-result: src=${loadingSourceKey} sort=$sortId pg=$page n=${videos.size}")
         val maxPage = absXml?.movie?.pagecount ?: 0
+        if (page == HomePartitionUi.FIRST_PAGE && absXml != null) {
+            firstPageCache[sortId] = absXml
+            scheduleSnapshotSave()
+        }
         _partitions.value = _partitions.value.map { p ->
             if (p.sort.id != sortId) {
                 p

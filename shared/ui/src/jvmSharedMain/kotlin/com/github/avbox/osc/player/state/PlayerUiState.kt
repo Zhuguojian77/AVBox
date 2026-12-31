@@ -165,6 +165,34 @@ class PlayerUiState {
         paramsTab = tab
     }
 
+    /**
+     * 「正在播放缓存 / 正在在线播放」的轻提示：独立于 tipMsg，
+     * 由顶部药丸层渲染（全屏 tip 会盖住画面，不能复用）。
+     */
+    var pathHint: PlaybackPath? by mutableStateOf(null)
+        private set
+
+    var pathHintSeq: Int by mutableStateOf(0)
+        private set
+
+    /** 到期时刻（wall clock），与组合生命周期解耦，重新组合时过期即收起。 */
+    var pathHintDeadlineMs: Long by mutableStateOf(0L)
+        private set
+
+    fun showPathHint(path: PlaybackPath) {
+        pathHint = path
+        pathHintSeq++
+        pathHintDeadlineMs = System.currentTimeMillis() + PATH_HINT_DURATION_MS
+    }
+
+    fun hidePathHint() {
+        pathHint = null
+    }
+
+    private companion object {
+        const val PATH_HINT_DURATION_MS = 4000L
+    }
+
     var tipMsg: String by mutableStateOf("")
         private set
     var tipLoading: Boolean by mutableStateOf(false)

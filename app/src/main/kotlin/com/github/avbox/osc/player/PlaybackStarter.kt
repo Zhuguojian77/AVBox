@@ -14,6 +14,9 @@ import com.github.avbox.osc.player.thirdparty.PlayerCatalog
 import com.github.avbox.osc.server.ControlManager
 import com.github.avbox.osc.server.ProxySiteKey
 import com.github.avbox.osc.sourcedata.SourceQueries
+import com.github.avbox.osc.offline.OfflinePlayback
+import com.github.avbox.osc.player.usecase.M3u8PurifyUseCase
+import com.github.avbox.osc.data.settings.PlaybackSettingsStore
 import com.github.avbox.osc.util.ImgUtil
 import com.github.avbox.osc.util.AppLog
 import com.github.avbox.osc.util.MD5
@@ -204,6 +207,26 @@ class PlaybackStarter(private val host: Host) {
 
         val seriesUrl = requireNotNull(vs.url)
         val thunderGen = host.resolverCurrentGen()
+        val localFile = if (OfflinePlayback.isLocalPath(seriesUrl)) {
+            seriesUrl
+        } else {
+            OfflinePlayback.cachedFileForName(host.sourceKey(), vod.id, vod.playFlag, vs.name)
+                ?: OfflinePlayback.cachedFileFor(
+                    host.sourceKey(),
+                    vod.id,
+                    vod.playFlag,
+                    vod.playIndex,
+                )
+        }
+        if (!localFile.isNullOrEmpty()) {
+            AppLog.i("echo-offline-play: " + localFile)
+            host.view()?.showParse(false)
+            host.cancelPlayTimeout()
+            val localUri = OfflinePlayback.toPlayableUri(localFile)
+            host.setWebPlayUrl(localUri)
+            playUrl(thunderGen, localUri, null)
+            return
+        }
         val magnetPending = Thunder.isMagnetUrl(seriesUrl)
         if (Thunder.play(seriesUrl, object : Thunder.ThunderCallback {
                 override fun status(code: Int, info: String) {
@@ -263,10 +286,30 @@ class PlaybackStarter(private val host: Host) {
 
     fun playUrl(url: String, headers: HashMap<String, String>?) {
         host.syncDecodeFromGlobal()
+        if (OfflinePlayback.isLocalPath(url)) {
+            host.updateAttemptState { it.copy(localProxySession = false) }
+            goPlayUrl(OfflinePlayback.toPlayableUri(url), null)
+            return
+        }
         val target = attachProxySiteKey(url)
         host.updateAttemptState { it.copy(localProxySession = SourcePolicy.isLocalProxyUrl(target)) }
         SlowOpenSignal.reset()
         host.startSwitchLinePlayTimeout(MediaSources.isoHeaders(headers))
+        if (PlaybackSettingsStore.current.m3u8Purify && !target.startsWith("http://127.0.0.1") && target.contains(".m3u8")) {
+            val ctx = AppContextHolder.context()
+            if (ctx != null) {
+                M3u8PurifyUseCase.cancelActive()
+                M3u8PurifyUseCase(ctx, object : M3u8PurifyUseCase.Callback {
+                    override fun startPlayUrl(url: String?, headers: HashMap<String, String>?) {
+                        goPlayUrl(url ?: target, headers)
+                    }
+
+                    override fun onM3u8ProxyUrl(proxyUrl: String?, sourceUrl: String?) {
+                    }
+                }).playM3u8(target, headers)
+                return
+            }
+        }
         goPlayUrl(target, headers)
     }
 

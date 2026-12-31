@@ -38,6 +38,10 @@ class PlayContainerViewBridge(private val container: PlayContainer) : PlaybackVi
         container.setTip(msg, loading, error)
     }
 
+    override fun showPathHint(path: com.github.avbox.osc.player.state.PlaybackPath) {
+        container.showPathHint(path)
+    }
+
     override fun hideTipOnUiThread() {
         container.hideTipOnUiThread()
     }

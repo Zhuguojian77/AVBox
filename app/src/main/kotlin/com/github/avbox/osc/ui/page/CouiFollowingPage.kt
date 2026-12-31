@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.github.avbox.osc.bean.TmdbPosterCache
 import com.github.avbox.osc.ui.components.LoadState
 import com.github.avbox.osc.ui.components.LoadStateOverlayData
@@ -50,7 +51,7 @@ import com.itos.coui.theme.CouiTheme
 import com.itos.coui.theme.LocalCouiTextStyle
 import com.itos.coui.topappbar.CouiTopAppBarDefaults
 import com.itos.coui.topappbar.CouiTopAppBarScrollBehavior
-import com.itos.coui.topappbar.LargeTopAppBar
+import com.itos.coui.topappbar.TopAppBar
 import com.itos.coui.topappbar.TopAppBarButton
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -100,14 +101,9 @@ fun CouiFollowingPage(
 
     val dark = CouiTheme.isDark
     val pageColors = couiSettingsPageColors(dark)
-    val density = LocalDensity.current
-    val scrollBehavior = CouiTopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-
     Scaffold(
         backdrop = backdrop,
-        modifier = Modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier.fillMaxSize(),
         containerColor = pageColors.background,
         windowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
@@ -115,15 +111,12 @@ fun CouiFollowingPage(
                 state = state,
                 actions = actions,
                 navStart = navStart,
-                scrollBehavior = scrollBehavior,
                 onDeleteSelected = { dialog = CouiFollowingDialog.DeleteSelected(state.selected.size) },
                 onClearAll = { dialog = CouiFollowingDialog.ClearAll },
             )
         },
     ) { padding ->
-        val currentPadding = remember(scrollBehavior, padding, density) {
-            scrollBehavior.state.contentPadding(padding, density)
-        }
+        val currentPadding = padding
         CouiFollowingContent(
             state = state,
             actions = actions,
@@ -158,7 +151,6 @@ private fun CouiFollowingTopBar(
     state: FollowingUiState,
     actions: FollowingUiActions,
     navStart: Dp,
-    scrollBehavior: CouiTopAppBarScrollBehavior,
     onDeleteSelected: () -> Unit,
     onClearAll: () -> Unit,
 ) {
@@ -169,12 +161,12 @@ private fun CouiFollowingTopBar(
     val topBarInsets = statusBarInsetsIgnoringVisibility().union(WindowInsets.displayCutout)
     val canEdit = state.items.isNotEmpty()
 
-    LargeTopAppBar(
+    TopAppBar(
         modifier = Modifier.padding(start = navStart),
         title = {
             BasicText(
                 text = stringResource(Res.string.tab_following),
-                style = LocalCouiTextStyle.current,
+                style = LocalCouiTextStyle.current.copy(fontSize = 20.sp),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -227,7 +219,6 @@ private fun CouiFollowingTopBar(
                 }
             }
         },
-        scrollBehavior = scrollBehavior,
         dark = dark,
         colors = CouiTopAppBarDefaults.colors(
             backgroundColor = pageColors.background,

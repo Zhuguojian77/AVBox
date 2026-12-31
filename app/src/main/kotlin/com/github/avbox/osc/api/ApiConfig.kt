@@ -233,6 +233,10 @@ class ApiConfig private constructor() {
         return spiderLoader.getCSP(sourceBean)
     }
 
+    fun invalidateSpider(sourceBean: SourceBean) {
+        spiderLoader.invalidateSpider(sourceBean)
+    }
+
     fun warmSearchSpiders() {
         val current = state
         warmQueue.warmSearchSpiders(ArrayList(current.sources.values), current.homeSource ?: emptyHome)
@@ -316,6 +320,8 @@ class ApiConfig private constructor() {
                 if (state.loadedLiveConfigUrl != value) state = state.copy(loadedLiveConfigUrl = value)
             }
         }
+
+    fun isVodConfigReady(): Boolean = state.sources.isNotEmpty()
 
     fun getSource(key: String?): SourceBean? {
         if (key == null) return null

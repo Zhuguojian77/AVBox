@@ -27,6 +27,7 @@ data class VodInfo(
     val playFlag: String? = null,
     val playIndex: Int = 0,
     val playNote: String = "",
+    val playNoteRaw: String? = null,
     val sourceKey: String? = null,
     val sourceName: String = "",
     val sourceUnavailable: Boolean = false,

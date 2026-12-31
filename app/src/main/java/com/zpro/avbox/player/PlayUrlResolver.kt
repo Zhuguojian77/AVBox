@@ -132,7 +132,9 @@ class PlayUrlResolver(private val host: Host) {
     @Volatile
     private var loadFoundVideoUrlsHeader: MutableMap<String, HashMap<String, String>> = ConcurrentHashMap()
     private val loadFoundCount = AtomicInteger(0)
-    private var parseThreadPool: ExecutorService? = null
+    private val parsePool: ExecutorService = Executors.newFixedThreadPool(2) { runnable ->
+        Thread(runnable, "play-url-parse").apply { isDaemon = true }
+    }
 
     fun initParse(flag: String?, useParse: Boolean, playUrl: String, url: String) {
         parseFlag = flag
@@ -210,15 +212,6 @@ class PlayUrlResolver(private val host: Host) {
         host.cancelPlayRequest()
         jsonJob?.cancel()
         host.cancelM3u8Purify()
-        val pool = parseThreadPool
-        if (pool != null) {
-            try {
-                pool.shutdown()
-                parseThreadPool = null
-            } catch (th: Throwable) {
-                AppLog.e("PlayUrlResolver", th)
-            }
-        }
     }
 
     fun initParseLoadFound() {
@@ -326,8 +319,7 @@ class PlayUrlResolver(private val host: Host) {
             }
         } else if (pb.type == 2) {
             host.view()?.showTip(str(R.string.player_resolving_url), true, false)
-            val pool = Executors.newSingleThreadExecutor()
-            parseThreadPool = pool
+
             val jxs = LinkedHashMap<String, String>()
             for (p in ApiConfig.get().parseBeanList) {
                 if (p.type == 1) {
@@ -336,7 +328,7 @@ class PlayUrlResolver(private val host: Host) {
                     if (name != null && mixUrl != null) jxs[name] = mixUrl
                 }
             }
-            pool.execute {
+            parsePool.execute {
                 if (!isParseResultCurrent(gen)) return@execute
                 val rs = ApiConfig.get().jsonExt(requireNotNull(pb.url), jxs, requireNotNull(webUrl))
                 if (rs == null || !rs.has("url") || rs.optString("url").isEmpty()) {
@@ -371,8 +363,7 @@ class PlayUrlResolver(private val host: Host) {
 
     private fun parseMix(pb: ParseBean, isSuper: Boolean, gen: Int) {
         host.view()?.showTip(str(R.string.player_resolving_url), true, false)
-        val pool = Executors.newSingleThreadExecutor()
-        parseThreadPool = pool
+
         val jxs = LinkedHashMap<String, HashMap<String, String>>()
         val jsonJxs = LinkedHashMap<String, String>()
         var extendName = ""
@@ -394,7 +385,7 @@ class PlayUrlResolver(private val host: Host) {
         }
         val finalExtendName = extendName
         val parseTargets = SuperParse.buildTargets(jxs, parseFlag + "123")
-        pool.execute {
+        parsePool.execute {
             if (!isParseResultCurrent(gen)) return@execute
             if (isSuper) {
                 val rs = SuperParse.parse(jxs, parseFlag + "123", requireNotNull(webUrl), parseTargets)
@@ -423,7 +414,7 @@ class PlayUrlResolver(private val host: Host) {
                                 loadWebView(mixParseUrl)
                             }
                         }
-                        pool.execute {
+                        parsePool.execute {
                             val res = SuperParse.doJsonJx(parseTargets.jsonJx, requireNotNull(webUrl))
                             rsJsonJX(gen, res, true)
                         }

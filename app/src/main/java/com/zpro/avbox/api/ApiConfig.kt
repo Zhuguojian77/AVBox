@@ -290,17 +290,19 @@ class ApiConfig private constructor() {
             initLiveSettings()
             if (infoJson.has("lives")) {
                 val lives_groups = infoJson.get("lives").asJsonArray
-                var live_group_index = liveGroupIndex
-                if (live_group_index > lives_groups.size() - 1) live_group_index = 0
-                KV.put(KVKeys.LIVE_GROUP_LIST, lives_groups)
-                try {
-                    liveSettingGroups[5].liveSettingItems = ConfigParser.parseLiveSettingItems(lives_groups)
-                } catch (e: Exception) {
-                    AppLog.e("ApiConfig", e)
-                }
+                if (lives_groups.size() > 0) {
+                    var live_group_index = liveGroupIndex
+                    if (live_group_index > lives_groups.size() - 1) live_group_index = 0
+                    KV.put(KVKeys.LIVE_GROUP_LIST, lives_groups)
+                    try {
+                        liveSettingGroups[5].liveSettingItems = ConfigParser.parseLiveSettingItems(lives_groups)
+                    } catch (e: Exception) {
+                        AppLog.e("ApiConfig", e)
+                    }
 
-                val livesOBJ = lives_groups.get(live_group_index).asJsonObject
-                loadLiveApi(livesOBJ)
+                    val livesOBJ = lives_groups.get(live_group_index).asJsonObject
+                    loadLiveApi(livesOBJ)
+                }
             }
         }
 

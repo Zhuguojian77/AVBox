@@ -197,4 +197,28 @@ class DetailResponseCacheTest {
         )
         assertEquals(longBody, restored)
     }
+
+    @Test
+    fun readStale_returnsExpiredBodyWithinMaxWindow() {
+        val key = DetailResponseCache.key("玩偶", "stale1")
+        DetailResponseCache.write(key, longBody, now = 1_000L, store = save)
+        assertEquals(longBody, DetailResponseCache.readStale(key, now = 2_000L, store = ::store))
+        val justExpired = DetailResponseCache.TTL_MS + 5_000L
+        assertNull(DetailResponseCache.read(key, now = justExpired, store = ::store))
+        assertEquals(longBody, DetailResponseCache.readStale(key, now = justExpired, store = ::store))
+        assertNull(
+            DetailResponseCache.readStale(
+                key,
+                now = 1_000L + DetailResponseCache.MAX_STALE_MS + 1,
+                store = ::store,
+            ),
+        )
+    }
+
+    @Test
+    fun readStale_rejectsFutureTimestamp() {
+        val key = DetailResponseCache.key("玩偶", "stale2")
+        DetailResponseCache.write(key, longBody, now = 10_000L, store = save)
+        assertNull(DetailResponseCache.readStale(key, now = 5_000L, store = ::store))
+    }
 }

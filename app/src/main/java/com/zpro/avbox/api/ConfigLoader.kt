@@ -184,7 +184,6 @@ class ConfigLoader(private val owner: ApiConfig) {
                             return
                         }
                         AppLog.debugI("echo-config-refresh: changed " + previous.length + "->" + body.length)
-                        FileUtils.saveCache(cache, body)
                         onChanged(body, previous)
                     }
 
@@ -225,7 +224,6 @@ class ConfigLoader(private val owner: ApiConfig) {
                                 AppLog.debugI("echo-live-refresh: unchanged")
                                 return
                             }
-                            FileUtils.saveCache(cache, body)
                             if (PlaybackPorts.ports?.hasAttachedPage() == true) {
                                 AppLog.debugI("echo-live-refresh: deferred, page attached")
                                 return
@@ -234,15 +232,14 @@ class ConfigLoader(private val owner: ApiConfig) {
                                 owner.parseLiveConfigContent(liveApiUrl, body)
                             } catch (th: Throwable) {
                                 AppLog.e("ApiConfig", th)
-                                AppLog.debugI("echo-live-refresh: parse failed, restore old cache")
-                                if (previous.isNotEmpty()) FileUtils.saveCache(cache, previous)
+                                AppLog.debugI("echo-live-refresh: parse failed, keep old cache")
                                 return
                             }
                             if (!owner.hasLiveConfigResult()) {
-                                AppLog.debugI("echo-live-refresh: parse empty, restore old cache")
-                                if (previous.isNotEmpty()) FileUtils.saveCache(cache, previous)
+                                AppLog.debugI("echo-live-refresh: parse empty, keep old cache")
                                 return
                             }
+                            FileUtils.saveCache(cache, body)
                             AppLog.debugI("echo-live-refresh: changed " + previous.length + "->" + body.length)
                             owner.loadedLiveConfigUrl = liveApiUrl
                         } catch (th: Throwable) {
@@ -261,8 +258,14 @@ class ConfigLoader(private val owner: ApiConfig) {
     }
 
     fun applyRefreshed(apiUrl: String, body: String) {
+        if (apiUrl != KV.get(KVKeys.API_URL, "")) {
+            AppLog.debugI("echo-config-refresh: drop stale apply")
+            return
+        }
         clearApiLinesIfUnmatched(apiUrl)
         owner.parseJson(apiUrl, body)
+        val app = App.getInstance() ?: return
+        FileUtils.saveCache(File(app.getFilesDir().getAbsolutePath() + "/" + MD5.encode(apiUrl)), body)
     }
 
     fun restoreCache(apiUrl: String, body: String) {

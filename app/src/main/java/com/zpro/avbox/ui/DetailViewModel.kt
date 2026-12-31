@@ -540,7 +540,9 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
      * 十几个候选同时打出去会挤占主详情的连接、也让面板结论来得很乱。
      * 串行后同一时刻只有一个探测在飞，结论按顺序逐条补进面板。
      */
-    private val probeLimiter = Semaphore(1)
+    private val probeLimiter = Semaphore(PROBE_CONCURRENCY)
+
+    private var lazySourceSearchTitle: String? = null
 
     /**
      * 切换源期间临时抑制 [publishSourceChips]。
@@ -585,7 +587,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     private var detailProbeToken = -1
 
     /** 探测结果的回调表：token → 收到结果时执行。 */
-    private val probeCallbacks = ConcurrentHashMap<Int, (VodInfo?) -> Unit>()
+    private val probeCallbacks = ConcurrentHashMap<Int, CompletableDeferred<Boolean>>()
 
     /**
      * 探测专用实例，**不与主详情共用通道**。
@@ -611,7 +613,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
                         " videos=${data?.movie?.videoList?.size ?: -1}" +
                         " series=${info?.seriesMap?.size ?: -1}",
                 )
-                probeCallbacks.remove(token)?.invoke(info)
+                probeCallbacks.remove(token)?.complete(info?.seriesMap?.isNotEmpty() == true)
             }
         }
         viewModelScope.launch {
@@ -802,31 +804,39 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         // 必须放在 loadDetail 之前——loadDetail 会发请求，而请求回来前界面就该是完整的。
         val snapshot = DetailSnapshotCache.getEntry(target.sourceKey, target.vodId)
         if (snapshot != null) {
-            publishVodInfo(snapshot.info)
-            sourceKey = snapshot.info.sourceKey ?: sourceKey
-            searchTitle = snapshot.info.name.orEmpty().trim()
-            resetEngineState(keepChips = true)
-            _pageState.value = PageState.Ready
-            bumpRevision()
-            // 取色也一并恢复：背景层用它着色，缺了就会先显示系统 surface 色再切过来，
-            // 表现为「信息背景层闪白一下」。写进 HomeBackdrop 进程缓存后，
-            // DetailScreen 首帧就能直接算对 colorScheme。
-            val pic = snapshot.info.pic
-            if (snapshot.seedArgb != null && !pic.isNullOrEmpty()) {
-                com.zpro.avbox.ui.components.HomeBackdrop.put(pic, snapshot.seedArgb)
+            applySnapshotEntry(target, snapshot)
+        } else {
+            viewModelScope.launch {
+                val disk = withContext(Dispatchers.IO) {
+                    DetailSnapshotCache.getEntryFromDisk(target.sourceKey, target.vodId)
+                }
+                if (disk != null && sourceKey == target.sourceKey && vodId == target.vodId &&
+                    vodInfo == null && _pageState.value is PageState.Loading
+                ) {
+                    applySnapshotEntry(target, disk)
+                }
             }
-            // 预热背景图：把「最终要显示的那张图」提前塞进 Coil 内存缓存。
-            // 背景层是 AsyncImage，哪怕 URL 首帧就正确，解码完成前仍会空一帧 ——
-            // 这就是「还有一点点闪」的来源。预热后同步命中内存缓存，首帧即可出图。
-            preloadHeroBackdrop(snapshot.info)
-            AppLog.i(
-                "echo-detail-snapshot: hit key=${target.sourceKey} id=${target.vodId}" +
-                    " flag=${snapshot.info.playFlag} seed=${snapshot.seedArgb}",
-            )
         }
         loadDetail(target.vodId, target.sourceKey)
         AppLog.i("echo-detail-open collect=$fromCollect key=$sourceKey id=$vodId entry=${if (target.entryOffline) "cache" else "online"} autoPlay=${target.autoPlay}")
-        if (vodName.isNotEmpty()) startSourceSearch()
+    }
+
+    private fun applySnapshotEntry(target: DetailNavStack.Target, snapshot: DetailSnapshotCache.Entry) {
+        publishVodInfo(snapshot.info)
+        sourceKey = snapshot.info.sourceKey ?: sourceKey
+        searchTitle = snapshot.info.name.orEmpty().trim()
+        resetEngineState(keepChips = true)
+        _pageState.value = PageState.Ready
+        bumpRevision()
+        val pic = snapshot.info.pic
+        if (snapshot.seedArgb != null && !pic.isNullOrEmpty()) {
+            com.zpro.avbox.ui.components.HomeBackdrop.put(pic, snapshot.seedArgb)
+        }
+        preloadHeroBackdrop(snapshot.info)
+        AppLog.i(
+            "echo-detail-snapshot: hit key=" + target.sourceKey + " id=" + target.vodId +
+                " flag=" + snapshot.info.playFlag + " seed=" + snapshot.seedArgb,
+        )
     }
 
     private fun cancelInFlightContent() {
@@ -842,6 +852,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         probeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         probeStates.clear()
         probeCallbacks.clear()
+        lazySourceSearchTitle = null
     }
 
     private fun resetContentState(skipLoading: Boolean = false) {
@@ -1887,7 +1898,6 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             publishVodInfo(baseInfo)
             if (searchTitle.isEmpty() && !baseInfo.name.isNullOrEmpty()) {
                 searchTitle = baseInfo.name.orEmpty().trim()
-                startSourceSearch()
             }
             vodName = detailVideo.name ?: vodName
             val basePlayingList = baseInfo.seriesMap?.get(baseInfo.playFlag)
@@ -2032,8 +2042,18 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         return true
     }
 
+    fun ensureSourceSearch() {
+        val title = titleForSearch()
+        if (title.isEmpty()) return
+        if (_sourcesSearching.value && searchTitle == title) return
+        val hasCandidates = synchronized(fallbackCandidates) { fallbackCandidates.isNotEmpty() }
+        if (lazySourceSearchTitle == title && hasCandidates) return
+        lazySourceSearchTitle = title
+        startSourceSearch()
+    }
+
     private fun startSourceSearch() {
-        val title = searchTitle.ifEmpty { vodName.trim() }
+        val title = titleForSearch()
         if (title.isEmpty()) return
         if (_sourcesSearching.value && searchTitle == title) return
         searchTitle = title
@@ -2183,35 +2203,18 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         probeScope.launch {
             probeLimiter.withPermit {
                 val token = nextDetailProbeToken()
-                var settled = false
-                // 结论只落一次：正常回调用它，超时兜底也用它。
-                fun settle(hasContent: Boolean) {
-                    if (settled) return
-                    settled = true
-                    probeCallbacks.remove(token)
-                    probeStates[ck] = if (hasContent) ProbeState.HasContent else ProbeState.NoContent
-                    AppLog.i("echo-detail-probe key=$key id=$id hasContent=$hasContent")
-                    publishSourceChips()
-                }
-                // ⚠️ 必须先注册回调、再发请求：`getDetail` 在 Dispatchers.Main.immediate 上
-                // launch，当前已在主线程时会同步跑完并投递结果 —— 那时若还没注册回调，
-                // 结果就被丢掉了。
-                probeCallbacks[token] = { info -> settle(info?.seriesMap?.isNotEmpty() == true) }
+                val verdict = CompletableDeferred<Boolean>()
+                probeCallbacks[token] = verdict
                 AppLog.i("echo-detail-probe-send token=$token key=$key id=$id")
-                // `fallback = false`：允许命中详情响应缓存 —— 之前进过的源
-                // 通常已有缓存，能立刻得出「有没有片源」，不必再打一次站点。
-                // ⚠️ 走 `probeCaller`（独立实例）：与主详情共用 `detailResult` 时，
-                // replay=1 的通道会让两个请求的响应互相顶掉。
                 probeCaller.getDetail(key, id, false, token)
-                // 兜底超时：源站慢或响应丢失时按「没有片源」处理，不把面板卡住。
-                // 用轮询式短等待而不是 `delay(超时)`：回调先到时能立刻让出 permit，
-                // 串行队列里后面的候选不必陪着等满 8 秒。
-                var waited = 0L
-                while (!settled && waited < PROBE_TIMEOUT_MS) {
-                    delay(PROBE_POLL_MS)
-                    waited += PROBE_POLL_MS
-                }
-                settle(false)
+                val hasContent = try {
+                    withTimeoutOrNull(PROBE_TIMEOUT_MS) { verdict.await() }
+                } finally {
+                    probeCallbacks.remove(token)
+                } ?: false
+                probeStates[ck] = if (hasContent) ProbeState.HasContent else ProbeState.NoContent
+                AppLog.i("echo-detail-probe key=$key id=$id hasContent=$hasContent")
+                publishSourceChips()
             }
         }
     }
@@ -3049,9 +3052,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
          * 慢的源直接当作「暂时不确定」不显示即可，不该拖住面板。
          */
         private const val PROBE_TIMEOUT_MS = 8_000L
-
-        /** 探测等待的轮询粒度：决定「回调先到」时多久能让出串行队列。 */
-        private const val PROBE_POLL_MS = 120L
+        private const val PROBE_CONCURRENCY = 3
 
         private const val SOURCE_EMPTY_MSG = "数据列表" // i18n: keep(源错误消息判据值,只比较不展示)
 

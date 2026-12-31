@@ -511,6 +511,7 @@ internal fun DetailHeroTopActions(
     currentSourceName: String?,
     sourceNames: List<String>,
     onSelectSource: (Int) -> Unit,
+    onSourceMenuOpen: () -> Unit,
     onBack: () -> Unit,
     fallbackColor: Color,
 ) {
@@ -532,6 +533,7 @@ internal fun DetailHeroTopActions(
             currentSourceName = currentSourceName,
             sourceNames = sourceNames,
             onSelect = onSelectSource,
+            onSourceMenuOpen = onSourceMenuOpen,
             fallbackColor = fallbackColor,
         )
     }
@@ -548,6 +550,7 @@ private fun SourceSwitchAction(
     currentSourceName: String?,
     sourceNames: List<String>,
     onSelect: (Int) -> Unit,
+    onSourceMenuOpen: () -> Unit,
     fallbackColor: Color,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -559,7 +562,7 @@ private fun SourceSwitchAction(
             modifier = Modifier
                 .height(DetailSourcePillHeight)
                 .glassTopBarSurface(ContinuousCapsule, fallbackColor)
-                .clickable { expanded = true }
+                .clickable { onSourceMenuOpen(); expanded = true }
                 .padding(horizontal = DetailSourcePillHorizontalPadding),
             verticalAlignment = Alignment.CenterVertically,
         ) {

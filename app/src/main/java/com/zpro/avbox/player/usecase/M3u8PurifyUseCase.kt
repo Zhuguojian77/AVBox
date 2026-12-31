@@ -49,6 +49,12 @@ class M3u8PurifyUseCase(context: Context, private val callback: Callback) {
         }
         cancelActive()
         val round = scope.launch {
+            val cached = cachedPlaylist(url)
+            if (cached != null) {
+                AppLog.i("echo-m3u8-cache: hit")
+                deliverPurified(cached.content, cached.adCount, url, headers, url)
+                return@launch
+            }
             val content = try {
                 request(url, headers)
             } catch (e: CancellationException) {
@@ -65,9 +71,9 @@ class M3u8PurifyUseCase(context: Context, private val callback: Callback) {
             val forwardUrl = extractForwardUrl(url, content)
             if (forwardUrl.isEmpty()) {
                 AppLog.i("echo-m3u81-to-play")
-                processM3u8Content(url, content, headers)
+                processM3u8Content(url, content, headers, url)
             } else {
-                fetchAndProcessForwardUrl(forwardUrl, headers, url)
+                fetchAndProcessForwardUrl(forwardUrl, headers, url, url)
             }
         }
         activeJob = round
@@ -109,7 +115,12 @@ class M3u8PurifyUseCase(context: Context, private val callback: Callback) {
         return !line.startsWith("#") && (line.endsWith(".m3u8") || line.contains(".m3u8?"))
     }
 
-    private suspend fun processM3u8Content(url: String, content: String, headers: HashMap<String, String>?) {
+    private suspend fun processM3u8Content(
+        url: String,
+        content: String,
+        headers: HashMap<String, String>?,
+        cacheKey: String,
+    ) {
         val basePath = getBasePath(url)
         val (purified, adCount) = purifyLock.withLock {
             withContext(Dispatchers.IO) {
@@ -117,16 +128,30 @@ class M3u8PurifyUseCase(context: Context, private val callback: Callback) {
                 result to M3u8.currentAdCount
             }
         }
-        if (purified == null || adCount == 0) {
-            AppLog.i("echo-m3u8内容解析：未检测到广告")
+        if (purified == null) {
+            AppLog.i("echo-m3u8内容解析：无效播放列表，保持原地址")
             deliver { callback.startPlayUrl(url, headers) }
-        } else {
-            val key = RemoteServer.putM3u8Content(purified)
-            val proxyUrl = ControlManager.get().getAddress(true) + "proxyM3u8?k=" + key
-            deliver {
-                callback.onM3u8ProxyUrl(proxyUrl, url)
-                callback.startPlayUrl(proxyUrl, headers)
-            }
+            return
+        }
+        if (adCount == 0) AppLog.i("echo-m3u8内容解析：未检测到广告")
+        deliverPurified(purified, adCount, url, headers, cacheKey)
+    }
+
+    private suspend fun deliverPurified(
+        purified: String,
+        adCount: Int,
+        sourceUrl: String,
+        headers: HashMap<String, String>?,
+        cacheKey: String,
+    ) {
+        val key = RemoteServer.putM3u8Content(purified)
+        val proxyUrl = ControlManager.get().getAddress(true) + "proxyM3u8?k=" + key
+        cachePlaylist(cacheKey, purified, adCount)
+        deliver {
+            callback.onM3u8ProxyUrl(proxyUrl, sourceUrl)
+            callback.startPlayUrl(proxyUrl, headers)
+        }
+        if (adCount > 0) {
             Toast.makeText(context, str(R.string.toast_ads_removed, adCount), Toast.LENGTH_SHORT).show()
         }
     }
@@ -135,6 +160,7 @@ class M3u8PurifyUseCase(context: Context, private val callback: Callback) {
         forwardUrl: String,
         headers: HashMap<String, String>?,
         fallbackUrl: String,
+        cacheKey: String = fallbackUrl,
     ) {
         val content = try {
             request(forwardUrl, headers)
@@ -146,7 +172,33 @@ class M3u8PurifyUseCase(context: Context, private val callback: Callback) {
             return
         }
         AppLog.i("echo-m3u82-to-play")
-        processM3u8Content(forwardUrl, content, headers)
+        processM3u8Content(forwardUrl, content, headers, cacheKey)
+    }
+
+    private class CachedPlaylist(val content: String, val adCount: Int, val at: Long)
+
+    private val cacheLock = Any()
+
+    private val cache = object : LinkedHashMap<String, CachedPlaylist>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedPlaylist>): Boolean =
+            size > MAX_CACHED_PLAYLISTS
+    }
+
+    private fun cachedPlaylist(url: String): CachedPlaylist? = synchronized(cacheLock) {
+        val entry = cache[url] ?: return null
+        val now = System.currentTimeMillis()
+        if (now - entry.at > CACHE_TTL_MS || now < entry.at) {
+            cache.remove(url)
+            null
+        } else {
+            entry
+        }
+    }
+
+    private fun cachePlaylist(url: String, purified: String, adCount: Int) {
+        synchronized(cacheLock) {
+            cache[url] = CachedPlaylist(purified, adCount, System.currentTimeMillis())
+        }
     }
 
     private fun getBasePath(url: String): String {
@@ -166,6 +218,9 @@ class M3u8PurifyUseCase(context: Context, private val callback: Callback) {
     }
 
     companion object {
+
+        private const val MAX_CACHED_PLAYLISTS = 8
+        private const val CACHE_TTL_MS = 60_000L
 
         private val purifyLock = Mutex()
 

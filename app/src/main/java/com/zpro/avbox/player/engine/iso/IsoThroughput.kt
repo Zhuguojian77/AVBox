@@ -125,11 +125,15 @@ object IsoThroughput {
     @Volatile
     private var sessionStart = 0L
 
+    @Volatile
+    private var nextLogCheckAt = 0L
+
     fun beginSession() {
         window.reset()
         bandwidthLog.reset()
         sessionBytes.set(0L)
         sessionStart = 0L
+        nextLogCheckAt = 0L
         targetLength = 0L
     }
 
@@ -139,6 +143,8 @@ object IsoThroughput {
         val now = System.currentTimeMillis()
         if (sessionStart == 0L) sessionStart = now
         sessionBytes.addAndGet(bytes.toLong())
+        if (now < nextLogCheckAt) return
+        nextLogCheckAt = now + LOG_CHECK_INTERVAL_MS
         if (!bandwidthLog.due()) return
         val line = bandwidthLog.record(
             window.bytesPerSecond(),
@@ -158,6 +164,7 @@ object IsoThroughput {
 
     private const val MIN_AVERAGE_SPAN_MS = 3_000L
     private const val MILLIS_PER_SECOND = 1_000L
+    private const val LOG_CHECK_INTERVAL_MS = 200L
 
     fun bytesPerSecond(): Long = window.bytesPerSecond()
 

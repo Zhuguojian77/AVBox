@@ -42,6 +42,8 @@ object LocalProxyGate {
 
     private val permit = Semaphore(1, true)
 
+    private val stateLock = Any()
+
     private val held = AtomicBoolean(false)
 
     @Volatile
@@ -79,19 +81,33 @@ object LocalProxyGate {
             false
         }
         if (!ok) return false
-        holderTag = tag
-        heldSince = System.currentTimeMillis()
-        held.set(true)
+        synchronized(stateLock) {
+            holderTag = tag
+            heldSince = System.currentTimeMillis()
+            held.set(true)
+        }
         return true
     }
 
     /** 释放独占。重复调用无副作用（只有真正持有者才会归还，不会放大许可数）。 */
     fun release() {
-        if (held.compareAndSet(true, false)) {
+        synchronized(stateLock) {
+            if (!held.compareAndSet(true, false)) return
             holderTag = ""
             heldSince = 0L
-            permit.release()
         }
+        permit.release()
+    }
+
+    fun releaseTagged(tag: String): Boolean {
+        synchronized(stateLock) {
+            if (!held.get() || holderTag != tag) return false
+            held.set(false)
+            holderTag = ""
+            heldSince = 0L
+        }
+        permit.release()
+        return true
     }
 
     /** 当前是否被占用。 */

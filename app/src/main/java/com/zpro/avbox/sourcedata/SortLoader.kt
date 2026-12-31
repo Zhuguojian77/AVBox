@@ -151,13 +151,14 @@ class SortLoader(
             postSortFailure(sourceKey)
             return
         }
-        val sortXml = withContext(Dispatchers.IO) { resultParser.sortJson(sortResult, sortJson) }
+        val parsed = withContext(Dispatchers.IO) { resultParser.homeJson(sortJson, sourceBean.key, withRec) }
+        val sortXml = parsed?.first
         attachSortSource(sourceKey, sortXml)
         if (sortXml == null) {
             postSortFailure(sourceKey)
             return
         }
-        val absVideoList = withContext(Dispatchers.IO) { resultParser.json(null, sortJson, sourceBean.key)?.movie?.videoList }
+        val absVideoList = parsed?.second
         if (!withRec) {
             postSortResult(sourceKey, sortXml)
             cacheSort(sourceKey, sortXml)
@@ -230,13 +231,14 @@ class SortLoader(
                         params("extend", extend)
                     }
                 }
-                val sortXml = withContext(Dispatchers.IO) { resultParser.sortJson(sortResult, body) }
+                val parsed = withContext(Dispatchers.IO) { resultParser.homeJson(body, sourceBean.key) }
+                val sortXml = parsed?.first
                 attachSortSource(sourceKey, sortXml)
                 if (sortXml == null) {
                     postSortFailure(sourceKey)
                     return
                 }
-                val absVideoList = withContext(Dispatchers.IO) { resultParser.json(null, body, sourceBean.key)?.movie?.videoList }
+                val absVideoList = parsed?.second
                 if (absVideoList != null && absVideoList.size > 0) {
                     sortXml.videoList = absVideoList
                     postSortResult(sourceKey, sortXml)
@@ -284,13 +286,14 @@ class SortLoader(
                     postSortFailure(sourceKey)
                     return
                 }
-                val sortXml = withContext(Dispatchers.IO) { resultParser.sortJson(sortResult, sortJson) }
+                val parsed = withContext(Dispatchers.IO) { resultParser.homeJson(sortJson, sourceBean.key) }
+                val sortXml = parsed?.first
                 attachSortSource(sourceKey, sortXml)
                 if (sortXml == null) {
                     postSortFailure(sourceKey)
                     return
                 }
-                val absVideoList = withContext(Dispatchers.IO) { resultParser.json(null, sortJson, sourceBean.key)?.movie?.videoList }
+                val absVideoList = parsed?.second
                 if (absVideoList != null && absVideoList.size > 0) {
                     sortXml.videoList = absVideoList
                     postSortResult(sourceKey, sortXml)

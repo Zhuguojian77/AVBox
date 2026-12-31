@@ -6,6 +6,7 @@ import com.zpro.avbox.base.App
 import com.zpro.avbox.sourcedata.OfflinePlayUrlResolver
 import com.zpro.avbox.util.AppContextHolder
 import com.zpro.avbox.util.AppLog
+import com.zpro.avbox.util.HostProxyPort
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
@@ -91,7 +92,7 @@ object OfflineTaskManager {
      * （设备实测：三个并发请求返回的首 2MB 与 `Content-Range` 完全一致，串行则各不相同）。
      * 调大只会让「多集下载成同一份内容」复现。
      */
-    private const val MAX_CONCURRENT_SLOTS = 1
+    private const val MAX_CONCURRENT_SLOTS = 2
 
     private const val MAX_AUTO_RETRY = 3
 
@@ -223,8 +224,9 @@ object OfflineTaskManager {
      */
     private val runningGroups = ConcurrentHashMap<Int, String>()
 
-    private fun busyGroupKeys(): Set<String> =
-        if (runningGroups.isEmpty()) emptySet() else HashSet(runningGroups.values)
+    private val safeConcurrentIds: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+
+    private fun busyGroupKeys(): Set<String> = OfflineQueue.busyGroupsOf(runningGroups, safeConcurrentIds)
 
     val live: StateFlow<Map<Int, OfflineLive>> = _live.asStateFlow()
 
@@ -290,6 +292,9 @@ object OfflineTaskManager {
     private suspend fun sanitizeDoneEpisodes(all: List<OfflineEpisode>): Int {
         var fixed = 0
         val now = System.currentTimeMillis()
+        val stamps = OfflineDoneStampStore.load()
+        var stampsChanged = false
+        val doneIds = HashSet<Int>()
         for (episode in all) {
             if (episode.status != OfflineEpisode.STATUS_DONE) continue
             val path = episode.localFilePath
@@ -297,11 +302,21 @@ object OfflineTaskManager {
             // 本地 m3u8 是降级模式的分片索引，不按单文件验
             if (path.endsWith(OfflineStorage.LOCAL_PLAYLIST, ignoreCase = true)) continue
             val file = File(path)
+            val signature = OfflineDoneStampStore.signature(file)
+            if (stamps[episode.id] == signature) {
+                sanitizeStrikes.remove(episode.id)
+                doneIds.add(episode.id)
+                continue
+            }
             val reason = productProblem(file)
             if (reason == null) {
                 sanitizeStrikes.remove(episode.id)
+                stamps[episode.id] = signature
+                stampsChanged = true
+                doneIds.add(episode.id)
                 continue
             }
+            if (stamps.remove(episode.id) != null) stampsChanged = true
             // 同一集反复被判坏时不再自动重下：否则「删文件 → 重下 → 还是坏」会无限循环
             val strikes = (sanitizeStrikes[episode.id] ?: 0) + 1
             sanitizeStrikes[episode.id] = strikes
@@ -329,6 +344,8 @@ object OfflineTaskManager {
             }
             fixed++
         }
+        if (stamps.keys.retainAll(doneIds)) stampsChanged = true
+        if (stampsChanged) OfflineDoneStampStore.save(stamps)
         return fixed
     }
 
@@ -851,6 +868,7 @@ object OfflineTaskManager {
                 }
                 activeIds.clear()
                 runningGroups.clear()
+                safeConcurrentIds.clear()
                 _runningIds.value = emptySet()
                 queueAt.clear()
                 OfflineHttp.cancelAll()
@@ -937,9 +955,11 @@ object OfflineTaskManager {
                     } finally {
                         markRunning(next.id, false)
                         runningGroups.remove(next.id)
+                        safeConcurrentIds.remove(next.id)
                         queueAt.remove(next.id)
-                        // 先放闸再补槽：pump 里会重新 tryAcquire，顺序反了会把自己挡在门外
-                        OfflineProxyGate.release()
+                        // 先放闸再补槽：pump 里会重新 tryAcquire，顺序反了会把自己挡在门外；
+                        // 用带 tag 释放，避免提前让出闸门后误放另一集持有的闸门
+                        OfflineProxyGate.releaseTagged(next.id)
                         pump()
                         maybeStopService()
                     }
@@ -1267,6 +1287,14 @@ object OfflineTaskManager {
             OfflineEpisode.TYPE_HLS
         } else {
             OfflineEpisode.TYPE_PROGRESSIVE
+        }
+        val directOrHostProxy = !isSessionProxyUrl(finalUrl) || HostProxyPort.isHostProxyUrl(finalUrl)
+        if (directOrHostProxy) {
+            safeConcurrentIds.add(id)
+            if (OfflineProxyGate.releaseTagged(id)) {
+                AppLog.i("echo-offline-task: gate released early id=" + id)
+                pump()
+            }
         }
 
         // 2. 准备目录

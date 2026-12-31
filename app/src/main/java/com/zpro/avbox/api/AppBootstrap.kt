@@ -2,6 +2,7 @@ package com.zpro.avbox.api
 
 import android.widget.Toast
 import com.github.catvod.Proxy
+import com.zpro.avbox.util.HostProxyPort
 import com.zpro.avbox.api.ApiConfig
 import com.zpro.avbox.api.ConfigRepository
 import com.zpro.avbox.base.App
@@ -58,9 +59,15 @@ object AppBootstrap {
             override fun proxyLocal(params: MutableMap<String, String>): Array<Any?>? =
                 ApiConfig.get().proxyLocal(params)
         }
-        ControlManager.onProxyPortReady = { Proxy.set(it) }
+        ControlManager.onProxyPortReady = {
+            Proxy.set(it)
+            HostProxyPort.set(it)
+        }
         val startedPort = ControlManager.get().startedPort()
-        if (startedPort > 0) Proxy.set(startedPort)
+        if (startedPort > 0) {
+            Proxy.set(startedPort)
+            HostProxyPort.set(startedPort)
+        }
     }
 
     fun start() {
@@ -171,8 +178,6 @@ object AppBootstrap {
         }
     }
 
-    private const val CONFIG_CACHE_TTL_MS = 12 * 60 * 60 * 1000L
-
     /** `ConfigLoader` 在发现 API_URL 已被换掉时回的错误码（表示「这次请求作废」而非失败）。 */
     private const val STALE_ERROR = "stale"
 
@@ -267,8 +272,7 @@ object AppBootstrap {
         if (!apiUrl.startsWith("http://") && !apiUrl.startsWith("https://")) return false
         val app = App.getInstance() ?: return false
         val cache = File(app.filesDir, requireNotNull(MD5.encode(apiUrl)) { "md5 of api url failed" })
-        return cache.exists() &&
-            System.currentTimeMillis() - cache.lastModified() < CONFIG_CACHE_TTL_MS
+        return cache.exists()
     }
 
     private suspend fun awaitLoadConfig(forceFresh: Boolean): String? {

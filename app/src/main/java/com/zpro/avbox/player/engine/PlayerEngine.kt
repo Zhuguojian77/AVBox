@@ -69,8 +69,12 @@ data class PlayerEngineConfig(
 ) {
     companion object {
         const val DEFAULT_BUFFER_TIMES = 3
+
+
     }
 }
+
+private const val TARGET_BUFFER_BYTES = 96 * 1024 * 1024
 
 class PlayerEngine(
     context: Context,
@@ -292,6 +296,7 @@ class PlayerEngine(
                 DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
                 DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
             )
+            .setTargetBufferBytes(TARGET_BUFFER_BYTES)
             .build()
         AppLog.i("echo-exo-low-memory-load-control")
 
@@ -340,7 +345,6 @@ class PlayerEngine(
             AppLog.i("echo-iso-play-skip-cache: $playPath")
             return
         }
-        mediaSource = mediaSources.getMediaSource(playPath, copyHeaders(currentHeaders))
         val preloadTarget = config.preloadTargetChecker(playPath, headers)
         val playCacheWanted = useDiskCache && config.playCacheEnabled()
         val mode = SourcePolicy.resolveCacheMode(
@@ -349,21 +353,24 @@ class PlayerEngine(
             preloadTarget = preloadTarget,
             playCacheWanted = playCacheWanted,
         )
-        if (mode == SourcePolicy.CacheMode.NONE) {
-            if (preloadTarget || playCacheWanted) {
-                AppLog.i(
-                    (if (SourcePolicy.isRtmp(playPath)) "echo-play-cache-skip-rtmp: " else "echo-play-cache-skip-local-proxy: ") + playPath,
-                )
+        mediaSource = when (mode) {
+            SourcePolicy.CacheMode.NONE -> {
+                if (preloadTarget || playCacheWanted) {
+                    AppLog.i(
+                        (if (SourcePolicy.isRtmp(playPath)) "echo-play-cache-skip-rtmp: " else "echo-play-cache-skip-local-proxy: ") + playPath,
+                    )
+                }
+                mediaSources.getMediaSource(playPath, copyHeaders(currentHeaders))
             }
-            return
+            SourcePolicy.CacheMode.PRELOAD_TARGET -> {
+                AppLog.i("echo-preload-disk-source: " + playPath)
+                mediaSources.preloadTargetMediaSource(playPath, headers)
+            }
+            SourcePolicy.CacheMode.PLAY_CACHE -> {
+                AppLog.i("echo-play-cache-source: " + playPath)
+                mediaSources.getMediaSource(playPath, headers, true)
+            }
         }
-        val cached = if (mode == SourcePolicy.CacheMode.PRELOAD_TARGET) {
-            mediaSources.preloadTargetMediaSource(playPath, headers)
-        } else {
-            mediaSources.getMediaSource(playPath, headers, true)
-        }
-        mediaSource = cached
-        AppLog.i((if (mode == SourcePolicy.CacheMode.PRELOAD_TARGET) "echo-preload-disk-source: " else "echo-play-cache-source: ") + playPath)
     }
 
     private fun resetSessionFlags() {
@@ -569,6 +576,36 @@ class PlayerEngine(
             return if (total > 0L) total else player.duration
         }
 
+    private class IsoTimelineStarts(val timeline: Timeline, val starts: LongArray, val total: Long)
+
+    @Volatile
+    private var isoTimelineStarts: IsoTimelineStarts? = null
+
+    private fun isoStartsFor(player: ExoPlayer): IsoTimelineStarts? {
+        val timeline = player.currentTimeline
+        val count = timeline.windowCount
+        if (count <= 0) return null
+        val cached = isoTimelineStarts
+        if (cached != null && cached.timeline === timeline && cached.starts.size == count + 1) return cached
+        val starts = LongArray(count + 1) { -1L }
+        val window = Timeline.Window()
+        var total = 0L
+        var allKnown = true
+        for (i in 0 until count) {
+            starts[i] = if (allKnown) total else -1L
+            timeline.getWindow(i, window)
+            if (window.durationMs == C.TIME_UNSET) {
+                allKnown = false
+            } else if (allKnown) {
+                total += window.durationMs
+            }
+        }
+        starts[count] = if (allKnown) total else -1L
+        val built = IsoTimelineStarts(timeline, starts, if (allKnown) total else C.TIME_UNSET)
+        isoTimelineStarts = built
+        return built
+    }
+
     private fun isoWindowOffsetMs(player: ExoPlayer): Long? {
         if (!isoSession && !IsoSessionSignal.escalated()) return null
         IsoPlaylistState.windowStartMs(player.currentMediaItemIndex)?.let { return it }
@@ -577,14 +614,10 @@ class PlayerEngine(
         if (count <= 1) return null
         val index = player.currentMediaItemIndex
         if (index <= 0) return 0L
-        var offset = 0L
-        val window = Timeline.Window()
-        for (i in 0 until index) {
-            timeline.getWindow(i, window)
-            if (window.durationMs == C.TIME_UNSET) return null
-            offset += window.durationMs
-        }
-        return offset
+        val cached = isoStartsFor(player) ?: return null
+        if (index >= cached.starts.size) return null
+        val offset = cached.starts[index]
+        return if (offset < 0L) null else offset
     }
 
     private fun isoTotalDurationMs(player: ExoPlayer): Long {
@@ -593,14 +626,7 @@ class PlayerEngine(
         if (count <= 0) return C.TIME_UNSET
         if (count == 1) return player.duration
         if (!isoSession && !IsoSessionSignal.escalated()) return C.TIME_UNSET
-        var total = 0L
-        val window = Timeline.Window()
-        for (i in 0 until count) {
-            timeline.getWindow(i, window)
-            if (window.durationMs == C.TIME_UNSET) return C.TIME_UNSET
-            total += window.durationMs
-        }
-        return total
+        return isoStartsFor(player)?.total ?: C.TIME_UNSET
     }
 
     val bufferedPercentage: Int

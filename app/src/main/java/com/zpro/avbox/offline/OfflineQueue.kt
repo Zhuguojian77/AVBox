@@ -67,4 +67,16 @@ object OfflineQueue {
      * 串行化后同组一次只跑一集，代价是同剧多集下载变慢，但换来产物确定正确。
      */
     fun claimableByGroup(groupKey: String, busyGroups: Set<String>): Boolean = groupKey !in busyGroups
+
+    fun busyGroupsOf(
+        runningGroups: Map<Int, String>,
+        safeConcurrentIds: Set<Int>,
+    ): Set<String> {
+        if (runningGroups.isEmpty()) return emptySet()
+        val busy = HashSet<String>()
+        for ((id, group) in runningGroups) {
+            if (id !in safeConcurrentIds) busy.add(group)
+        }
+        return busy
+    }
 }

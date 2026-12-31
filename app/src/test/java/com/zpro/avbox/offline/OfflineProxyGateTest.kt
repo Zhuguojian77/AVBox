@@ -65,6 +65,16 @@ class OfflineProxyGateTest {
     }
 
     @Test
+    fun releaseTagged_onlyReleasesOwnHolder() {
+        assertTrue(OfflineProxyGate.tryAcquire(5))
+        assertFalse(OfflineProxyGate.releaseTagged(6))
+        assertTrue(OfflineProxyGate.isBusy())
+        assertTrue(OfflineProxyGate.releaseTagged(5))
+        assertFalse(OfflineProxyGate.isBusy())
+        assertTrue(OfflineProxyGate.tryAcquire(6))
+    }
+
+    @Test
     fun releaseWithoutAcquire_doesNotInflatePermits() {
         // deleteAll 等路径可能在没持有时调用 release：不能因此多出一个许可
         OfflineProxyGate.release()

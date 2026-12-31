@@ -451,12 +451,19 @@ object FileUtils {
             val cacheDir = cache.parentFile
             if (!cacheDir.exists())
                 cacheDir.mkdirs()
-            if (cache.exists())
+            val temp = File(cacheDir, cache.name + ".tmp")
+            FileOutputStream(temp).use { fos ->
+                fos.write(json.toByteArray(Charsets.UTF_8))
+                fos.flush()
+                try {
+                    fos.fd.sync()
+                } catch (ignored: Throwable) {
+                }
+            }
+            if (!temp.renameTo(cache)) {
                 cache.delete()
-            val fos = FileOutputStream(cache)
-            fos.write(json.toByteArray(Charsets.UTF_8))
-            fos.flush()
-            fos.close()
+                if (!temp.renameTo(cache)) temp.delete()
+            }
         } catch (th: Throwable) {
             AppLog.e("FileUtils", th)
         }

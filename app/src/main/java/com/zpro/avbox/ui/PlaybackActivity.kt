@@ -50,6 +50,7 @@ import kotlinx.coroutines.withContext
 class PlaybackActivity : BaseActivity(), PageHost {
 
     companion object {
+        private const val EXTRA_PAYLOAD_ID = "payloadId"
         private const val EXTRA_VOD = "vod"
         private const val EXTRA_SOURCE_KEY = "sourceKey"
         private const val EXTRA_ENTRY = "entry"
@@ -78,11 +79,11 @@ class PlaybackActivity : BaseActivity(), PageHost {
             handover: Boolean = false,
         ) {
             val intent = Intent(context, PlaybackActivity::class.java)
-                .putExtra(EXTRA_VOD, vod)
                 .putExtra(EXTRA_SOURCE_KEY, sourceKey.orEmpty())
                 .putExtra(EXTRA_ENTRY, entry)
                 .putExtra(EXTRA_CACHE_MODE, cacheMode)
                 .putExtra(EXTRA_HANDOVER, handover)
+            PlaybackHandoff.offer(vod)?.let { intent.putExtra(EXTRA_PAYLOAD_ID, it) }
             context.startActivity(intent)
         }
 
@@ -148,7 +149,8 @@ class PlaybackActivity : BaseActivity(), PageHost {
             finish()
             return
         }
-        startVod = intent.getSerializableExtraCompat(EXTRA_VOD)
+        startVod = PlaybackHandoff.resolve(intent.getStringExtra(EXTRA_PAYLOAD_ID))
+            ?: readLegacyVodExtra(intent)
         startSourceKey = intent.getStringExtra(EXTRA_SOURCE_KEY).orEmpty()
         val groupKey = intent.getStringExtra(EXTRA_GROUP_KEY).orEmpty()
         handoverFromDetail = intent.getBooleanExtra(EXTRA_HANDOVER, false)
@@ -698,9 +700,9 @@ class PlaybackActivity : BaseActivity(), PageHost {
 
     override fun onPlaybackLinesExhausted(): Boolean = vm.startFallbackAfterLinesExhausted()
 
-    private fun Intent.getSerializableExtraCompat(key: String): VodInfo? = try {
+    private fun readLegacyVodExtra(intent: Intent): VodInfo? = try {
         @Suppress("DEPRECATION")
-        getSerializableExtra(key) as? VodInfo
+        intent.getSerializableExtra(EXTRA_VOD) as? VodInfo
     } catch (th: Throwable) {
         AppLog.e("PlaybackActivity", "bad vod extra", th)
         null

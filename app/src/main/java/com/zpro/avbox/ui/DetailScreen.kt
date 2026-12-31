@@ -578,6 +578,7 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                         currentSourceName = currentSourceName,
                         sourceNames = sourceOptions,
                         onSelectSource = onSelectStickySource,
+                        onSourceMenuOpen = { vm.ensureSourceSearch() },
                         onBack = { activity.onBackPressedDispatcher.onBackPressed() },
                         scrimAlpha = if (flatHero) 1f else heroProgress.coerceIn(0f, 1f),
                         modifier = Modifier.align(Alignment.TopCenter),
@@ -781,6 +782,7 @@ private fun DetailStickyTopBar(
     currentSourceName: String?,
     sourceNames: List<String>,
     onSelectSource: (Int) -> Unit,
+    onSourceMenuOpen: () -> Unit,
     onBack: () -> Unit,
     scrimAlpha: Float,
     modifier: Modifier = Modifier,
@@ -806,6 +808,7 @@ private fun DetailStickyTopBar(
             currentSourceName = currentSourceName,
             sourceNames = sourceNames,
             onSelectSource = onSelectSource,
+            onSourceMenuOpen = onSourceMenuOpen,
             onBack = onBack,
             fallbackColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = StickyActionAlpha),
         )

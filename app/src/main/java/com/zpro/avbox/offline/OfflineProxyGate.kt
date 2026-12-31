@@ -20,6 +20,9 @@ object OfflineProxyGate {
     /** 释放独占（幂等）。 */
     fun release() = LocalProxyGate.release()
 
+    fun releaseTagged(episodeId: Int): Boolean =
+        LocalProxyGate.releaseTagged("offline:$episodeId")
+
     /** 当前是否被占用。 */
     fun isBusy(): Boolean = LocalProxyGate.isBusy()
 

@@ -30,6 +30,7 @@ internal object DetailResponseCache {
 
     /** 缓存有效期：详情会随站点更新（新集上线），太久会看到过期剧集列表。 */
     const val TTL_MS = 10 * 60 * 1000L
+    const val MAX_STALE_MS = 24 * 60 * 60 * 1000L
 
     /** 低于这个长度的响应体不缓存（空响应 / 错误页）。 */
     const val MIN_CACHEABLE_LENGTH = 64
@@ -66,6 +67,22 @@ internal object DetailResponseCache {
             ?: return null
         if (now - entry.at > TTL_MS || now < entry.at) {
             // 过期（或时间被往回拨）⇒ 丢弃，避免拿到过期剧集或永久命中
+            memory.remove(cacheKey)
+            return null
+        }
+        return entry.body
+    }
+
+    /**
+     * 过期但仍在最大陈旧窗口内的缓存（stale-while-revalidate 用）。
+     */
+    fun readStale(
+        cacheKey: String,
+        now: Long,
+        store: (String) -> Entry?,
+    ): String? {
+        val entry = memory[cacheKey] ?: store(cacheKey)?.also { memory[cacheKey] = it } ?: return null
+        if (now < entry.at || now - entry.at > MAX_STALE_MS) {
             memory.remove(cacheKey)
             return null
         }

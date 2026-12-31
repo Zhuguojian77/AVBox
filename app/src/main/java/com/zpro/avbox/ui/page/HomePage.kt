@@ -152,6 +152,7 @@ fun HomePage(
     val listState = rememberLazyListState()
 
     val pullState = rememberPullToRefreshState()
+    val refreshing by vm.refreshing.collectAsStateWithLifecycle()
 
     val pageLoading by vm.pageLoading.collectAsStateWithLifecycle()
     val sortLoadFailed by vm.sortLoadFailed.collectAsStateWithLifecycle()
@@ -348,6 +349,7 @@ fun HomePage(
                         topPadding = topPad,
                         contentPadding = contentPadding,
                         pullState = pullState,
+                        isRefreshing = refreshing,
                         onCardClick = { video -> handleCardClick(vm, video, context) },
                         onCardLongClick = { video -> vodMenu.show(video) },
                     )
@@ -357,7 +359,7 @@ fun HomePage(
                 modifier = Modifier
                     .fillMaxSize()
                     .pullToRefresh(
-                        isRefreshing = false,
+                        isRefreshing = refreshing,
                         state = pullState,
                         onRefresh = { vm.reload() },
                     ),
@@ -450,6 +452,7 @@ fun HomePage(
                     }
                 }
                 items(partitions, key = { it.sort.id.orEmpty() }) { p ->
+                    LaunchedEffect(p.sort.id) { vm.ensurePartitionLoaded(p.sort.id.orEmpty()) }
                     ProvideTmdbPosterLookup(vm) {
                         PartitionSection(
                             title = p.sort.name ?: "",
@@ -473,7 +476,7 @@ fun HomePage(
         if (sources.isNotEmpty() && homeLayout == HomeSettings.HomeLayout.Horizontal) {
             HomePullRefreshIndicator(
                 state = pullState,
-                isRefreshing = false,
+                isRefreshing = refreshing,
                 topPadding = topPad,
                 modifier = Modifier.align(Alignment.TopCenter),
             )

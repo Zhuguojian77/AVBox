@@ -133,4 +133,21 @@ class OfflineQueueTest {
         assertEquals(true, OfflineQueue.claimableByGroup("a|b|c", setOf("a|b|d")))
         assertEquals(true, OfflineQueue.claimableByGroup("a|b|c", emptySet()))
     }
+
+    @Test
+    fun busyGroupsOf_skipsSafeConcurrentTasks() {
+        val running = mapOf(1 to "g1", 2 to "g2", 3 to "g3")
+        assertEquals(setOf("g1", "g3"), OfflineQueue.busyGroupsOf(running, setOf(2)))
+        assertEquals(emptySet<String>(), OfflineQueue.busyGroupsOf(running, setOf(1, 2, 3)))
+        assertEquals(emptySet<String>(), OfflineQueue.busyGroupsOf(emptyMap(), setOf(1)))
+    }
+
+    @Test
+    fun pickNext_allowsSameGroupWhenOnlySafeTaskRunning() {
+        val groupKey = "src|vid|flag"
+        val list = listOf(episode(1, createTime = 100), episode(2, createTime = 200))
+        val busy = OfflineQueue.busyGroupsOf(mapOf(1 to groupKey), setOf(1))
+        val next = OfflineQueue.pickNext(list, setOf(1), emptyMap(), emptyMap(), 1_000, busy)
+        assertEquals(2, next?.id)
+    }
 }

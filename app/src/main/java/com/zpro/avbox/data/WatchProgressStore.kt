@@ -25,6 +25,8 @@ object WatchProgressStore {
 
     private val lastDurations = ConcurrentHashMap<String, Long>()
 
+    private val memoryPositions = ConcurrentHashMap<String, Long>()
+
     private const val TRIM_INTERVAL_MS = 60_000L
 
     private var lastTrimAt = 0L
@@ -61,6 +63,18 @@ object WatchProgressStore {
     }
 
     @JvmStatic
+    fun memoryProgress(progressKey: String?): Long? {
+        if (progressKey.isNullOrEmpty()) return null
+        return memoryPositions[md5(progressKey)]
+    }
+
+    @JvmStatic
+    fun rememberRead(progressKey: String?, positionMs: Long) {
+        if (progressKey.isNullOrEmpty() || positionMs <= 0L) return
+        memoryPositions.putIfAbsent(md5(progressKey), positionMs)
+    }
+
+    @JvmStatic
     fun ownerOf(vod: VodInfo?): String? {
         if (vod == null) return null
         val source = vod.sourceKey
@@ -82,9 +96,15 @@ object WatchProgressStore {
         }
         if (HistoryHelper.isIncognito()) return false
         if (WatchProgressRules.decide(positionMs, resolveDuration(owner, durationMs)) == WatchDecision.SKIP) return false
+        val hashed = md5(progressKey)
+        memoryPositions[hashed] = positionMs
         return submit {
-            if (isDiscarded(progressKey) || HistoryHelper.isIncognito()) return@submit
-            cache.save(md5(progressKey), positionMs)
+            if (isDiscarded(progressKey) || HistoryHelper.isIncognito()) {
+                memoryPositions.remove(hashed)
+                return@submit
+            }
+            memoryPositions[hashed] = positionMs
+            cache.save(hashed, positionMs)
             remember(owner, progressKey)
         }
     }
@@ -111,11 +131,14 @@ object WatchProgressStore {
     @JvmStatic
     fun clear(owner: String?, progressKey: String?, discard: Boolean = false) {
         if (progressKey.isNullOrEmpty()) return
+        val hashed = md5(progressKey)
+        memoryPositions.remove(hashed)
         submit {
-            cache.delete(md5(progressKey), 0L)
+            cache.delete(hashed, 0L)
+            memoryPositions.remove(hashed)
             forget(owner, progressKey)
             if (discard) {
-                synchronized(indexLock) { discardedKeys.add(md5(progressKey)) }
+                synchronized(indexLock) { discardedKeys.add(hashed) }
             }
         }
     }
@@ -128,10 +151,12 @@ object WatchProgressStore {
         if (HistoryHelper.isIncognito()) return
         if (isDiscarded(toKey)) return
         if (WatchProgressRules.decide(positionMs, 0L) == WatchDecision.SKIP) return
+        val toHash = md5(toKey)
         submit {
             if (isDiscarded(toKey) || HistoryHelper.isIncognito()) return@submit
-            if (cache.get(md5(toKey)) != null) return@submit
-            cache.save(md5(toKey), positionMs)
+            if (memoryPositions.containsKey(toHash) || cache.get(toHash) != null) return@submit
+            memoryPositions[toHash] = positionMs
+            cache.save(toHash, positionMs)
             remember(owner, toKey)
         }
     }
@@ -159,7 +184,9 @@ object WatchProgressStore {
 
     private fun discard(progressKeys: List<String>) {
         if (progressKeys.isEmpty()) return
-        synchronized(indexLock) { progressKeys.forEach { discardedKeys.add(md5(it)) } }
+        val hashed = progressKeys.map { md5(it) }
+        hashed.forEach { memoryPositions.remove(it) }
+        synchronized(indexLock) { discardedKeys.addAll(hashed) }
     }
 
     private fun discardHashed(cacheKeys: List<String>) {
@@ -188,6 +215,7 @@ object WatchProgressStore {
             if (keys.isNotEmpty()) PlaybackPorts.ports?.onProgressKeysCleared(keys)
             val stale = cache.clearAllProgress()
             discardHashed(stale)
+            memoryPositions.clear()
             AppLog.i("echo-progress clear-all titles=" + titles + " eps=" + keys.size + " stale=" + stale.size)
             PlaybackProgress.forgetAll()
             EpisodeTotals.removeAll()
@@ -198,7 +226,11 @@ object WatchProgressStore {
     private fun takeTitleLocked(owner: String): List<String> {
         val indexKey = WatchProgressIndex.keyOf(owner)
         val eps = WatchProgressIndex.decode(KV.get(indexKey, ""))?.eps.orEmpty()
-        eps.forEach { discardedKeys.add(md5(it)) }
+        eps.forEach {
+            val hashed = md5(it)
+            discardedKeys.add(hashed)
+            memoryPositions.remove(hashed)
+        }
         KV.delete(indexKey)
         return eps
     }

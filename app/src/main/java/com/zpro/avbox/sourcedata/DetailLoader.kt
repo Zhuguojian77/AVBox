@@ -89,6 +89,16 @@ class DetailLoader(
         },
     )
 
+    private fun staleCachedBody(cacheKey: String): String? = DetailResponseCache.readStale(
+        cacheKey = cacheKey,
+        now = System.currentTimeMillis(),
+        store = { key ->
+            val body: String = KV.get(key, "")
+            val at: Long = KV.get(DetailResponseCache.atKey(key), 0L)
+            if (body.isEmpty()) null else DetailResponseCache.Entry(body, at)
+        },
+    )
+
     /**
      * 是否已有可用详情缓存。
      *
@@ -116,12 +126,18 @@ class DetailLoader(
     private suspend fun detailFromSpider(sourceBean: SourceBean, id: String, fallback: Boolean, requestToken: Int?) {
         withContext(Dispatchers.IO) {
             val cacheKey = DetailResponseCache.key(sourceBean.key, id)
+            var servedStale = false
             // 手动「重试」走 fallback=true，必须穿透缓存去站点重新拉，否则永远看到同一份旧数据
             if (!fallback) {
                 cachedBody(cacheKey)?.let { hit ->
                     AppLog.i("echo-detail-cache: hit key=" + sourceBean.key + " id=" + id + " len=" + hit.length)
                     resultParser.json(detailResult, hit, sourceBean.key, "", requestToken)
                     return@withContext
+                }
+                staleCachedBody(cacheKey)?.let { stale ->
+                    servedStale = true
+                    AppLog.i("echo-detail-cache: stale-hit key=" + sourceBean.key + " id=" + id + " len=" + stale.length)
+                    resultParser.json(detailResult, stale, sourceBean.key, "", requestToken)
                 }
             }
             val json = BoundedCall.call(Callable<String> {
@@ -138,6 +154,7 @@ class DetailLoader(
             val body = json.orEmpty()
             AppLog.i("echo-detail-body key=" + sourceBean.key + " id=" + id + " len=" + body.length
                     + " fallback=" + fallback + " head=" + body.take(200).replace('\n', ' '))
+            if (servedStale && body.isBlank()) return@withContext
             // 正常响应才缓存：空响应/极短响应是站点故障或下架，缓存后会让失败态持续一段时间
             rememberBody(cacheKey, body)
             // 空响应 = 这个爬虫实例很可能在断网期间 init 失败后被缓存了（详见 JarLoader.invalidateSpider），
@@ -165,6 +182,7 @@ class DetailLoader(
     private suspend fun detailFromApi(sourceBean: SourceBean, id: String, fallback: Boolean, requestToken: Int?) {
         val type = sourceBean.type
         val cacheKey = DetailResponseCache.key(sourceBean.key, id)
+        var servedStale = false
         // 手动重试（fallback=true）穿透缓存
         if (!fallback) {
             cachedBody(cacheKey)?.let { hit ->
@@ -177,6 +195,17 @@ class DetailLoader(
                     }
                 }
                 return
+            }
+            staleCachedBody(cacheKey)?.let { stale ->
+                servedStale = true
+                AppLog.i("echo-detail-cache: stale-hit key=" + sourceBean.key + " id=" + id + " len=" + stale.length)
+                withContext(Dispatchers.IO) {
+                    if (type == 0) {
+                        resultParser.xml(detailResult, stale, sourceBean.key, "", requestToken)
+                    } else {
+                        resultParser.json(detailResult, stale, sourceBean.key, "", requestToken)
+                    }
+                }
             }
         }
 
@@ -196,6 +225,7 @@ class DetailLoader(
                     params("extend", extend)
                 }
             }
+            if (servedStale && body.isBlank()) return
             rememberBody(cacheKey, body)
             withContext(Dispatchers.IO) {
                 if (type == 0) {
@@ -208,6 +238,7 @@ class DetailLoader(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (servedStale) return
             withContext(Dispatchers.IO) { resultParser.json(detailResult, "", sourceBean.key, "", requestToken) }
         }
     }

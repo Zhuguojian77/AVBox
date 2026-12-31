@@ -61,10 +61,11 @@ class PlaybackProgressTracker(private val host: Host) {
 
     private suspend fun readSavedProgress(key: String?): Long {
         if (key.isNullOrEmpty()) return 0L
+        WatchProgressStore.memoryProgress(key)?.let { return it }
         val theCache = WatchProgressStore.submitAndAwait {
             AppGraph.cacheRepository.get(MD5.string2MD5(key))
         } ?: return 0L
-        return when (theCache) {
+        val parsed = when (theCache) {
             is Long -> theCache
             is String -> try {
                 theCache.toLong()
@@ -77,6 +78,8 @@ class PlaybackProgressTracker(private val host: Host) {
                 0L
             }
         }
+        if (parsed > 0L) WatchProgressStore.rememberRead(key, parsed)
+        return parsed
     }
 
     /** 由 `PlaybackStarter` 在设置新进度键时一并传入旧口径键。 */

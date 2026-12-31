@@ -110,6 +110,7 @@ fun HomeGridLayout(
     topPadding: Dp,
     contentPadding: PaddingValues,
     pullState: PullToRefreshState,
+    isRefreshing: Boolean,
     onCardClick: (Movie.Video) -> Unit,
     onCardLongClick: (Movie.Video) -> Unit,
 ) {
@@ -169,7 +170,7 @@ fun HomeGridLayout(
                 modifier = Modifier
                     .fillMaxSize()
                     .pullToRefresh(
-                        isRefreshing = false,
+                        isRefreshing = isRefreshing,
                         state = pullState,
                         onRefresh = { vm.reload() },
                     ),
@@ -280,7 +281,7 @@ fun HomeGridLayout(
         }
         HomePullRefreshIndicator(
             state = pullState,
-            isRefreshing = false,
+            isRefreshing = isRefreshing,
             topPadding = topPadding + HomeGridTabRowHeight,
             modifier = Modifier.align(Alignment.TopCenter),
         )

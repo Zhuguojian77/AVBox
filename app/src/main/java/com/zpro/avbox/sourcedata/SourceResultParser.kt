@@ -6,6 +6,7 @@ import com.zpro.avbox.bean.AbsJson
 import com.zpro.avbox.bean.AbsSortJson
 import com.zpro.avbox.bean.AbsSortXml
 import com.zpro.avbox.bean.AbsXml
+import com.zpro.avbox.bean.Movie
 import com.zpro.avbox.bean.MovieSort
 import com.zpro.avbox.util.AppLog
 import com.google.gson.Gson
@@ -51,6 +52,40 @@ class SourceResultParser(
                 return AbsSortJson().toAbsSortXml()
             }
             val obj = JsonParser.parseString(requireNotNull(json) { "source json missing" }).asJsonObject
+            return parseSortObject(obj)
+        } catch (e: Exception) {
+            val head = if (json == null) "null" else json.substring(0, Math.min(200, json.length))
+            AppLog.i("echo--parse-fail-sortJson: ex=$e head=$head")
+            return null
+        }
+    }
+
+    fun homeJson(json: String?, sourceKey: String?, parseVideos: Boolean = true): Pair<AbsSortXml?, MutableList<Movie.Video>?>? {
+        try {
+            if (TextUtils.isEmpty(json)) {
+                return AbsSortJson().toAbsSortXml() to null
+            }
+            val obj = JsonParser.parseString(requireNotNull(json) { "source json missing" }).asJsonObject
+            val sort = parseSortObject(obj)
+            val videos = if (!parseVideos) null else try {
+                val absJson = gson.fromJson<AbsJson>(obj, object : TypeToken<AbsJson>() {}.type)
+                val data = absJson?.toAbsXml()
+                if (data != null) SourceHelper.absXml(data, sourceKey, "")
+                data?.movie?.videoList
+            } catch (th: Throwable) {
+                AppLog.d("SourceViewModel", "home videos parse failed, continue without videos")
+                null
+            }
+            return sort to videos
+        } catch (e: Exception) {
+            val head = if (json == null) "null" else json.substring(0, Math.min(200, json.length))
+            AppLog.i("echo--parse-fail-sortJson: ex=$e head=$head")
+            return null
+        }
+    }
+
+    private fun parseSortObject(obj: JsonObject): AbsSortXml? {
+        try {
             val sortJson = gson.fromJson<AbsSortJson>(obj, object : TypeToken<AbsSortJson>() {}.type)
             val data = sortJson.toAbsSortXml()
             try {
@@ -84,8 +119,7 @@ class SourceResultParser(
             }
             return data
         } catch (e: Exception) {
-            val head = if (json == null) "null" else json.substring(0, Math.min(200, json.length))
-            AppLog.i("echo--parse-fail-sortJson: ex=$e head=$head")
+            AppLog.i("echo--parse-fail-sortJson: ex=$e")
             return null
         }
     }

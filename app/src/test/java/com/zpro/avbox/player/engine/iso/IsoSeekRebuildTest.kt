@@ -59,14 +59,18 @@ class IsoSeekRebuildTest {
     }
 
     @Test
-    fun isoWithoutPlaylistDurations_blocks() {
+    fun isoWithoutPlaylistDurations_allowsContainerSeek() {
         assertEquals(
-            IsoSeekAction.BLOCK,
+            IsoSeekAction.ALLOW,
             action(isoSession = true, positionMs = 600_000L, seekable = false),
         )
         assertEquals(
             IsoSeekAction.ALLOW,
             action(isoSession = true, positionMs = 0L, seekable = false),
+        )
+        assertEquals(
+            IsoSeekAction.ALLOW,
+            action(isoSession = true, positionMs = 600_000L, seekable = false, rebuildEnabled = false),
         )
     }
 

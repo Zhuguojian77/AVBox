@@ -16,6 +16,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -97,26 +98,26 @@ internal fun playerHintExit(): ExitTransition =
     fadeOut(animationSpec = tween(PLAYER_HINT_OUT_MS, easing = PLAYER_EXIT_EASING))
 
 @Composable
-internal fun playerSideAlpha(visible: Boolean): Float = animateFloatAsState(
+internal fun playerSideAlpha(visible: Boolean): State<Float> = animateFloatAsState(
     targetValue = if (visible) 1f else 0f,
     animationSpec = tween(
         durationMillis = if (visible) PLAYER_SIDE_IN_MS else PLAYER_SIDE_OUT_MS,
         easing = if (visible) PLAYER_ENTER_EASING else PLAYER_EXIT_EASING,
     ),
     label = "playerSideAlpha",
-).value
+)
 
 @Composable
-internal fun playerSideScale(visible: Boolean): Float = animateFloatAsState(
+internal fun playerSideScale(visible: Boolean): State<Float> = animateFloatAsState(
     targetValue = if (visible) 1f else PLAYER_SIDE_SCALE,
     animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow),
     label = "playerSideScale",
-).value
+)
 
-internal fun Modifier.playerSideEffect(alpha: Float, scale: Float): Modifier = graphicsLayer {
-    this.alpha = alpha
-    scaleX = scale
-    scaleY = scale
+internal fun Modifier.playerSideEffect(alpha: State<Float>, scale: State<Float>): Modifier = graphicsLayer {
+    this.alpha = alpha.value
+    scaleX = scale.value
+    scaleY = scale.value
 }
 
 @Composable

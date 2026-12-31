@@ -79,6 +79,27 @@ class TmdbApiTest {
     }
 
     @Test
+    fun normalizeForMatch_foldsRomanNumerals() {
+        assertEquals(
+            TmdbApi.normalizeForMatch("斗罗大陆2：绝世唐门"),
+            TmdbApi.normalizeForMatch("斗罗大陆Ⅱ绝世唐门"),
+        )
+        assertEquals("斗罗大陆2绝世唐门", TmdbApi.normalizeForMatch("斗罗大陆Ⅱ绝世唐门"))
+        assertEquals("唐探3", TmdbApi.normalizeForMatch("唐探Ⅲ"))
+        assertEquals("海贼王12", TmdbApi.normalizeForMatch("海贼王ⅻ"))
+    }
+
+    @Test
+    fun pickBest_matchesRomanNumeralTitle() {
+        val hits = listOf(
+            hit(id = 1, title = "斗罗大陆2绝世唐门·动态漫(合集)", year = 2018),
+            hit(id = 2, title = "斗罗大陆合集篇", year = 2018),
+            hit(id = 3, title = "斗罗大陆Ⅱ绝世唐门", year = 2023),
+        )
+        assertEquals(3, TmdbApi.pickBest(hits, "斗罗大陆2：绝世唐门", 0)?.id)
+    }
+
+    @Test
     fun parseAlternativeTitles_readsTvAndMovieShapes() {
         val tv = """{"id":1,"results":[{"iso_3166_1":"CN","title":"灵异女仆"},{"iso_3166_1":"TW","title":"靈異女僕"}]}"""
         assertEquals(listOf("灵异女仆", "靈異女僕"), TmdbApi.parseAlternativeTitles(tv))

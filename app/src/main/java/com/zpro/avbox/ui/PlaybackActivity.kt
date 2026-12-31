@@ -15,7 +15,6 @@ import com.zpro.avbox.bean.EpisodeItem
 import com.zpro.avbox.bean.EpisodePlaylist
 import com.zpro.avbox.bean.VodInfo
 import com.zpro.avbox.data.AppGraph
-import com.zpro.avbox.data.EpisodeMatcher
 import com.zpro.avbox.data.EpisodeTotals
 import com.zpro.avbox.data.HistoryWriter
 import com.zpro.avbox.event.UiChange
@@ -255,27 +254,22 @@ class PlaybackActivity : BaseActivity(), PageHost {
     private fun adoptOnlineContent(info: VodInfo) {
         val scheduler = playContainer?.scheduler ?: return
         val playing = scheduler.vod() ?: return
-        if (playing.seriesMap == info.seriesMap) {
-            // 已经是源站全量列表：压缩下标映射不再适用，避免把源站集号又折算一次。
+        if (PlaybackContentMatch.sameSeriesMap(playing.seriesMap, info.seriesMap)) {
+            // 播放器里已经是源站全量（两份 map 内容相同）：清掉压缩下标映射即可。
+            // 不能按集号重新对齐：源站混用 `E01` / `S01E01` 时会把同集号的另一条选中。
             cacheSourceIndexes = null
             return
         }
-        val flag = info.playFlag
-        val list = info.seriesMap?.get(flag).orEmpty()
-        if (list.isEmpty()) return
-        // 用集名把「当前播放的那一集」对齐到源站列表。
+        val resolved = PlaybackContentMatch.resolveTarget(playing, info, cacheSourceIndexes) ?: return
+        val flag = resolved.first
+        val targetIndex = resolved.second
         val currentName = playing.seriesMap?.get(playing.playFlag)
-            ?.getOrNull(playing.playIndex)?.name
-        val targetIndex = currentName?.let { name ->
-            EpisodeMatcher.extractEpisodeNumber(name).takeIf { it > 0 }?.let { number ->
-                list.indexOfFirst { EpisodeMatcher.extractEpisodeNumber(it.name) == number }
-            }?.takeIf { it >= 0 }
-        } ?: playing.playIndex.coerceIn(0, list.size - 1)
-        val updated = info.copy(playIndex = targetIndex)
+            ?.getOrNull(playing.playIndex.coerceAtLeast(0))?.name
+        val updated = info.copy(playFlag = flag, playIndex = targetIndex)
         scheduler.adoptContent(updated)
         // 列表已换成源站全量：压缩下标映射失效，后续写历史直接存 playIndex 即可。
         cacheSourceIndexes = null
-        AppLog.i("echo-playback adopt online: $flag/$targetIndex name='${currentName}'")
+        AppLog.i("echo-playback adopt online: $flag/$targetIndex name='$currentName'")
     }
 
     /** 把播放页的入参转成详情页认得的 intent 形状（同一套 target 解析）。 */

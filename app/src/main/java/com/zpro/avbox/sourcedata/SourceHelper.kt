@@ -87,7 +87,8 @@ object SourceHelper {
                             val ss = s.split(Regex("\\$"), 2)
                             if (ss.isNotEmpty()) {
                                 if (ss.size >= 2) {
-                                    infoBeanList.add(Movie.Video.UrlBean.UrlInfo.InfoBean(ss[0], ss[1]))
+                                    val name = if (ss[0].isBlank()) (infoBeanList.size + 1).toString() else ss[0]
+                                    infoBeanList.add(Movie.Video.UrlBean.UrlInfo.InfoBean(name, ss[1]))
                                 } else {
                                     infoBeanList.add(Movie.Video.UrlBean.UrlInfo.InfoBean((infoBeanList.size + 1).toString(), ss[0]))
                                 }

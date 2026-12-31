@@ -16,6 +16,7 @@ internal fun isoSeekAction(
 ): IsoSeekAction {
     if (!isoSession) return IsoSeekAction.ALLOW
     if (positionMs <= toleranceMs && currentMs <= toleranceMs) return IsoSeekAction.ALLOW
-    if (!seekable) return IsoSeekAction.BLOCK
+    // 无播放表（mpls 缺失 / BDAV 裸流）时不拦 seek：交回 media3 容器 seek，最差是无效果
+    if (!seekable) return IsoSeekAction.ALLOW
     return if (rebuildEnabled) IsoSeekAction.REBUILD else IsoSeekAction.BLOCK
 }

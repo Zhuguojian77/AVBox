@@ -28,12 +28,6 @@ import com.zpro.avbox.ui.theme.AVBoxTheme
  */
 @Composable
 internal fun PlayerSurfaceHost(controller: VideoPlayerController) {
-    val cfg = controller.playerConfig
-    val codecFlow = controller.videoCodecFlow
-    val decodeFlow = remember(cfg, codecFlow) { controller.config.decodeChoiceFlow(cfg) }
-    val decodeChoice by decodeFlow.collectAsState(
-        initial = remember(cfg) { controller.config.decodeChoiceNow(cfg) },
-    )
     AVBoxTheme(manageStatusBarIcons = false) {
         Box(
             Modifier
@@ -56,18 +50,29 @@ internal fun PlayerSurfaceHost(controller: VideoPlayerController) {
                 factory = { adopt(controller.lyricView) },
                 modifier = Modifier.fillMaxSize(),
             )
-            PlayerOverlay(
-                state = controller.state,
-                actions = controller.actions,
-                decodeChoice = decodeChoice,
-                gestureHandler = controller.gestureHandler,
-                gestureSession = { w, h, sw, y ->
-                    controller.gestureActions.beginSession(w, h, sw, y)
-                },
-                onTapPending = { controller.onGestureTapPending() },
-            )
+            PlayerOverlayWithDecodeChoice(controller)
         }
     }
+}
+
+@Composable
+private fun PlayerOverlayWithDecodeChoice(controller: VideoPlayerController) {
+    val cfg = controller.playerConfig
+    val codecFlow = controller.videoCodecFlow
+    val decodeFlow = remember(cfg, codecFlow) { controller.config.decodeChoiceFlow(cfg) }
+    val decodeChoice by decodeFlow.collectAsState(
+        initial = remember(cfg) { controller.config.decodeChoiceNow(cfg) },
+    )
+    PlayerOverlay(
+        state = controller.state,
+        actions = controller.actions,
+        decodeChoice = decodeChoice,
+        gestureHandler = controller.gestureHandler,
+        gestureSession = { w, h, sw, y ->
+            controller.gestureActions.beginSession(w, h, sw, y)
+        },
+        onTapPending = { controller.onGestureTapPending() },
+    )
 }
 
 /**

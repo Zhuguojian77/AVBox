@@ -73,6 +73,13 @@ object TmdbApi {
     private const val FULL_WIDTH_END = 0xFF5E
     private const val FULL_WIDTH_OFFSET = 0xFEE0
 
+    private const val ROMAN_UPPER_START = 0x2160
+    private const val ROMAN_UPPER_END = 0x216B
+    private const val ROMAN_LOWER_START = 0x2170
+    private const val ROMAN_LOWER_END = 0x217B
+
+    private val ROMAN_NUMERALS = arrayOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12")
+
     private val TRADITIONAL_REGIONS = setOf("TW", "HK", "MO")
 
     private val MATCH_PUNCTUATION = Regex("""[\s！？!?，,。、；;：:·～~…—－“”‘’"'（）()\[\]【】《》〈〉]+""") // i18n: keep(片名匹配词表)
@@ -181,8 +188,31 @@ object TmdbApi {
         val cleaned = cleanTitle(toHalfWidth(raw?.trim().orEmpty()))
         if (cleaned.isEmpty()) return ""
         // 站点“仙逆剧场弑仙之战” vs TMDB“仙逆剧场版：弑仙之战”：折叠“剧场版→剧场”对齐两侧
-        val folded = cleaned.replace("剧场版", "剧场")
+        val folded = foldRomanNumerals(cleaned.replace("剧场版", "剧场"))
         return MATCH_PUNCTUATION.replace(folded.lowercase(Locale.ROOT), "")
+    }
+
+    /**
+     * 站点用阿拉伯数字（斗罗大陆2），TMDB 站内标题用罗马数字（斗罗大陆Ⅱ），
+     * 完全相等判据要求两侧折成同一形态，否则必然 pick -> none。
+     */
+    internal fun foldRomanNumerals(text: String): String {
+        if (text.isEmpty()) return text
+        val builder = StringBuilder(text.length)
+        for (char in text) {
+            val code = char.code
+            val index = when {
+                code in ROMAN_UPPER_START..ROMAN_UPPER_END -> code - ROMAN_UPPER_START
+                code in ROMAN_LOWER_START..ROMAN_LOWER_END -> code - ROMAN_LOWER_START
+                else -> -1
+            }
+            if (index in ROMAN_NUMERALS.indices) {
+                builder.append(ROMAN_NUMERALS[index])
+            } else {
+                builder.append(char)
+            }
+        }
+        return builder.toString()
     }
 
     internal fun toHalfWidth(text: String): String {

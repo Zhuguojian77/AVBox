@@ -48,6 +48,7 @@ import com.zpro.avbox.player.engine.iso.IsoPlaylistState
 import com.zpro.avbox.player.engine.iso.IsoSeekAction
 import com.zpro.avbox.player.engine.iso.IsoSessionSignal
 import com.zpro.avbox.player.engine.iso.isoSeekAction
+import com.zpro.avbox.player.engine.iso.shouldResetIsoSessionOnHlsRetry
 import com.zpro.avbox.player.core.KernelPlayback
 import com.zpro.avbox.util.AppLog
 import okhttp3.OkHttpClient
@@ -115,6 +116,8 @@ class PlayerEngine(
 
     @Volatile
     private var isoSession = false
+
+    private var isoEscalatedByBdav = false
 
     var useDiskCache = false
 
@@ -376,6 +379,7 @@ class PlayerEngine(
     private fun resetSessionFlags() {
         retriedAsHls = false
         retriedAsBdav = false
+        isoEscalatedByBdav = false
         videoEffectsOpen = false
         pictureHdrSource = false
         lastErrorKindValue = ERROR_KIND_UNKNOWN
@@ -1040,11 +1044,13 @@ class PlayerEngine(
         }
         retriedAsBdav = true
         isoSession = true
-        startPositionMs = 0L
+        isoEscalatedByBdav = true
+        val resumeMs = startPositionMs
         AppLog.i("echo-iso-bdav-retry:$path")
+        if (resumeMs > 0L) AppLog.i("echo-iso-bdav-resume:$resumeMs")
         val bdavSource = mediaSources.bdavMediaSource(path, copyHeaders(currentHeaders))
         mediaSource = bdavSource
-        exo.setMediaSource(bdavSource, 0)
+        exo.setMediaSource(bdavSource, resumeMs)
         startPositionApplied = true
         exo.prepare()
         exo.playWhenReady = true
@@ -1072,6 +1078,11 @@ class PlayerEngine(
         AppLog.i("echo-Exo retry as HLS: $path pos=$resumeMs")
         val hlsSource = mediaSources.hlsMediaSource(path, copyHeaders(currentHeaders)) ?: return false
         mediaSource = hlsSource
+        if (shouldResetIsoSessionOnHlsRetry(isoEscalatedByBdav, error)) {
+            isoSession = false
+            isoEscalatedByBdav = false
+            AppLog.i("echo-iso-session-reset:hls-retry")
+        }
         retryAsHlsListener?.invoke()
         startPositionMs = resumeMs
         exo.setMediaSource(hlsSource, resumeMs)

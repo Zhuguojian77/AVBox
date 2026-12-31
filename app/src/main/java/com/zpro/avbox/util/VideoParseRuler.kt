@@ -1,6 +1,6 @@
 package com.zpro.avbox.util
 
-import android.net.Uri
+import java.net.URI
 import java.util.ArrayList
 import java.util.HashMap
 
@@ -77,9 +77,9 @@ object VideoParseRuler {
             }
             var isVideo = DefaultConfig.isVideoFormat(url)
             if (!HOSTS_RULE.isEmpty() && !isVideo && webUrl != null) {
-                val uri = Uri.parse(webUrl)
-                if (getHostRules(uri.host) != null) {
-                    isVideo = checkVideoForOneHostRules(uri.host, url)
+                val host = hostOf(webUrl)
+                if (getHostRules(host) != null) {
+                    isVideo = checkVideoForOneHostRules(host, url)
                 } else {
                     isVideo = checkVideoForOneHostRules("*", url)
                 }
@@ -127,9 +127,9 @@ object VideoParseRuler {
         try {
             var isFilter = false
             if (!HOSTS_FILTER.isEmpty() && webUrl != null) {
-                val uri = Uri.parse(webUrl)
-                if (getHostFilters(uri.host) != null) {
-                    isFilter = checkIsFilterForOneHostRules(uri.host, url)
+                val host = hostOf(webUrl)
+                if (getHostFilters(host) != null) {
+                    isFilter = checkIsFilterForOneHostRules(host, url)
                 }
             }
             return isFilter
@@ -206,10 +206,24 @@ object VideoParseRuler {
         return HOSTS_EXCLUDE[host]
     }
 
+    private fun hostOf(webUrl: String): String? {
+        try {
+            val host = URI(webUrl).host
+            if (!host.isNullOrEmpty()) return host
+        } catch (ignored: Exception) {
+        }
+        val mark = webUrl.indexOf("://")
+        if (mark < 0) return null
+        val rest = webUrl.substring(mark + 3)
+        val end = rest.indexOfFirst { it == '/' || it == '?' || it == '#' }
+        val authority = if (end < 0) rest else rest.substring(0, end)
+        val hostPart = authority.substringAfterLast('@').substringBefore(':')
+        return hostPart.ifEmpty { null }
+    }
+
     private fun isExcluded(webUrl: String?, url: String): Boolean {
         if (HOSTS_EXCLUDE.isEmpty() || webUrl == null) return false
-        val uri = Uri.parse(webUrl)
-        var excludes = hostExcludes(uri.host)
+        var excludes = hostExcludes(hostOf(webUrl))
         if (excludes == null) excludes = hostExcludes("*")
         if (excludes == null) return false
         for (exclude in excludes) {

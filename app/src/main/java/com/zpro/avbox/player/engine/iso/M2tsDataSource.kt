@@ -143,6 +143,8 @@ internal class M2tsStream(
     private var recoveries = 0
     private val skipBuffer = ByteArray(M2TS_ATS_SIZE)
     private val truncatedLogged = AtomicBoolean(false)
+    private val pmtPids = HashSet<Int>()
+    private val crcCheckedPids = HashSet<Int>()
 
     fun position(): Long = position
 
@@ -181,9 +183,14 @@ internal class M2tsStream(
         }
         recoveries = 0
         upstreamRemaining -= read
+        val packetStart = position
         position += read
         bytesRemaining -= read
         IsoThroughput.onRead(read)
+        if (read >= M2TS_TS_SIZE && packetStart % M2TS_TS_SIZE == 0L) {
+            val packetPid = ((buffer[offset + 1].toInt() and 0x1F) shl 8) or (buffer[offset + 2].toInt() and 0xFF)
+            if (packetPid == 0 || pmtPids.contains(packetPid)) repairPsi(buffer, offset, packetPid)
+        }
         if (bytesRemaining > 0L && position % M2TS_TS_SIZE == 0L) {
             skipRemaining = M2TS_ATS_SIZE
         }
@@ -244,6 +251,61 @@ internal class M2tsStream(
         upstreamRemaining = if (opened == C.LENGTH_UNSET.toLong()) span.length else minOf(opened, span.length)
         skipRemaining = 0
         return upstreamRemaining > 0L
+    }
+
+    private fun repairPsi(buffer: ByteArray, offset: Int, pid: Int) {
+        if (buffer[offset] != TS_SYNC_BYTE) return
+        val pusi = (buffer[offset + 1].toInt() shr 6) and 1
+        if (pusi != 1) return
+        val pointer = buffer[offset + 4].toInt() and 0xFF
+        val start = offset + 5 + pointer
+        val limit = offset + M2TS_TS_SIZE
+        if (start + 3 > limit) return
+        val tableId = buffer[start].toInt() and 0xFF
+        if (tableId == 0xFF) return
+        val sectionLength = ((buffer[start + 1].toInt() and 0x0F) shl 8) or (buffer[start + 2].toInt() and 0xFF)
+        if (sectionLength <= 4) return
+        val sectionEnd = start + 3 + sectionLength
+        if (sectionEnd > limit) return
+        val crcAt = sectionEnd - 4
+        val got = ((buffer[crcAt].toInt() and 0xFF) shl 24) or
+            ((buffer[crcAt + 1].toInt() and 0xFF) shl 16) or
+            ((buffer[crcAt + 2].toInt() and 0xFF) shl 8) or
+            (buffer[crcAt + 3].toInt() and 0xFF)
+        val calc = mpegCrc32(buffer, start, crcAt)
+        if (got == calc) {
+            if (crcCheckedPids.add(pid)) AppLog.i("echo-iso-ts-crc-ok:pid=$pid:table=$tableId")
+        } else {
+            buffer[crcAt] = ((calc ushr 24) and 0xFF).toByte()
+            buffer[crcAt + 1] = ((calc ushr 16) and 0xFF).toByte()
+            buffer[crcAt + 2] = ((calc ushr 8) and 0xFF).toByte()
+            buffer[crcAt + 3] = (calc and 0xFF).toByte()
+            if (crcCheckedPids.add(pid)) {
+                AppLog.i("echo-iso-ts-crc-fix:pid=$pid:table=$tableId:len=$sectionLength")
+            }
+        }
+        if (tableId == 0x00) collectPmtPids(buffer, start, crcAt)
+    }
+
+    private fun collectPmtPids(buffer: ByteArray, start: Int, crcAt: Int) {
+        var index = start + 8
+        while (index + 3 < crcAt) {
+            val program = ((buffer[index].toInt() and 0xFF) shl 8) or (buffer[index + 1].toInt() and 0xFF)
+            val pid = ((buffer[index + 2].toInt() and 0x1F) shl 8) or (buffer[index + 3].toInt() and 0xFF)
+            if (program != 0 && pid in 1..0x1FFE) pmtPids.add(pid)
+            index += 4
+        }
+    }
+
+    private fun mpegCrc32(data: ByteArray, start: Int, end: Int): Int {
+        var crc = -1
+        for (index in start until end) {
+            crc = crc xor ((data[index].toInt() and 0xFF) shl 24)
+            repeat(8) {
+                crc = if (crc < 0) (crc shl 1) xor 0x04C11DB7 else crc shl 1
+            }
+        }
+        return crc
     }
 
     private companion object {

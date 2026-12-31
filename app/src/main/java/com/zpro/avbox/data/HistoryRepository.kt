@@ -46,7 +46,11 @@ interface HistoryRepository {
     suspend fun deleteVodRecord(sourceKey: String?, vodInfo: VodInfo)
 
     suspend fun deleteVodRecordAll()
+
+    suspend fun getVodRecordRefs(cid: String?): List<HistoryRecordRef>
 }
+
+data class HistoryRecordRef(val sourceKey: String?, val vodId: String?)
 
 internal class RoomHistoryRepository(
     private val records: () -> VodRecordDao,
@@ -172,4 +176,7 @@ internal class RoomHistoryRepository(
     override suspend fun deleteVodRecordAll() {
         records().deleteAll(CurrentSubscription.cid())
     }
+
+    override suspend fun getVodRecordRefs(cid: String?): List<HistoryRecordRef> =
+        records().getAll(cid, Int.MAX_VALUE).map { HistoryRecordRef(it.sourceKey, it.vodId) }
 }

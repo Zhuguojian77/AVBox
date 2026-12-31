@@ -23,6 +23,8 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+private const val PY_SORT_TIMEOUT_MS = 30_000L
+
 class SortLoader(
     private val gson: Gson,
     private val extendCache: ConcurrentHashMap<String, String>,
@@ -139,12 +141,17 @@ class SortLoader(
     }
 
     private suspend fun sortFromSpider(sourceKey: String, sourceBean: SourceBean, withRec: Boolean) {
+        val timeoutMs = if (sourceBean.api.orEmpty().contains(".py")) {
+            PY_SORT_TIMEOUT_MS
+        } else {
+            sourceBean.playTimeoutSeconds() * 1000L
+        }
         val sortJson = withContext(Dispatchers.IO) {
             BoundedCall.call(Callable<String> {
                 val sp = ApiConfig.get().getCSP(sourceBean)
                 val json = SpiderReaper.track(sp) { sp.homeContent(true) }
                 json
-            }, sourceBean.playTimeoutSeconds() * 1000L, "echo--getSort--" + sourceBean.key)
+            }, timeoutMs, "echo--getSort--" + sourceBean.key)
         }
         if (sortJson == null) {
             AppLog.i("echo--getSort-spider-null:$sourceKey")

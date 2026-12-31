@@ -75,6 +75,7 @@ class LivePlayActivity : BaseActivity() {
     private var sourceSwitchJob: Job? = null
     private val livePlayerManager = LivePlayerManager()
     private var exitingLivePlay = false
+    private var pausedToBackground = false
     private var nowday = Date()
 
     private val epgController = LiveEpgController(object : LiveEpgController.Host {
@@ -208,28 +209,65 @@ class LivePlayActivity : BaseActivity() {
         super.onResume()
         applyStatusBarAppearance()
         exitingLivePlay = false
-        val takenOverByVod = PlaybackService.peek()?.enterLiveState() ?: false
+        val fromBackground = pausedToBackground
+        pausedToBackground = false
+        val engine = PlaybackService.peek()
+        if (engine == null || engine.isReleased() || engine.player() !== kernelView) {
+            recoverLiveEngine()
+            return
+        }
+        val takenOverByVod = engine.enterLiveState()
         rebindLiveControllerIfNeeded()
         if (takenOverByVod) {
             replayCurrentChannelAfterTakeover()
         } else {
+            engine.consumeServiceLostKeep(false)
+            if (fromBackground) rebuildRenderViewAfterBackground()
             kernelView?.resume()
         }
     }
 
     override fun onPause() {
         super.onPause()
-        if (!exitingLivePlay) kernelView?.pause()
+        if (!exitingLivePlay) {
+            pausedToBackground = true
+            kernelView?.pause()
+        }
     }
 
     override fun onDestroy() {
         super.onDestroy()
         overlay.hideSwitchChannelSnapshot()
-        PlaybackService.peek()?.exitLive()
+        releaseLivePlayback()
         kernelView = null
         handler.removeCallbacksAndMessages(null)
         epgController.cancelAll()
         channelSourceLoader.cancelAll()
+    }
+
+    private fun recoverLiveEngine() {
+        AppLog.i("echo-p4 live engine lost, rebuild")
+        kernelView?.releaseController()
+        val view = PlaybackService.engine(this).also { it.enterLive() }.player()
+        livePlayerManager.init(view)
+        view.setProgressSink(null)
+        kernelView = view
+        rebindLiveControllerIfNeeded()
+        replayCurrentChannelAfterTakeover()
+    }
+
+    private fun rebuildRenderViewAfterBackground() {
+        val view = kernelView ?: return
+        if (view.mediaPlayer == null) return
+        if (KV.get(KVKeys.PLAY_RENDER, 1) != 1) return
+        view.rebuildRenderView(1)
+        AppLog.i("echo-p4 rebuild live render view after background")
+    }
+
+    private fun releaseLivePlayback() {
+        val eng = PlaybackService.peek()
+        if (eng != null && !eng.isReleased() && eng.player() === kernelView) eng.exitLive()
+        else kernelView?.release()
     }
 
     private fun initVideoView() {
@@ -268,7 +306,7 @@ class LivePlayActivity : BaseActivity() {
 
     internal fun releasePlayerKernel() {
         val eng = PlaybackService.peek()
-        if (eng != null && !eng.isReleased()) eng.releasePlayer()
+        if (eng != null && !eng.isReleased() && eng.player() === kernelView) eng.releasePlayer()
         else kernelView?.release()
     }
 

@@ -77,10 +77,13 @@ object WatchProgressStore {
     @JvmStatic
     fun ownerOf(vod: VodInfo?): String? {
         if (vod == null) return null
-        val source = vod.sourceKey
-        val id = vod.id
-        if (source.isNullOrEmpty() || id.isNullOrEmpty()) return null
-        return source + "|" + id
+        return ownerOf(vod.sourceKey, vod.id)
+    }
+
+    @JvmStatic
+    fun ownerOf(sourceKey: String?, vodId: String?): String? {
+        if (sourceKey.isNullOrEmpty() || vodId.isNullOrEmpty()) return null
+        return sourceKey + "|" + vodId
     }
 
     @JvmStatic
@@ -173,6 +176,31 @@ object WatchProgressStore {
             PlaybackProgress.forget(owner)
             EpisodeTotals.remove(owner)
             EpisodeProgress.remove(owner)
+        }
+    }
+
+    @JvmStatic
+    fun clearOwners(owners: Collection<String?>) {
+        val targets = LinkedHashSet<String>()
+        for (owner in owners) {
+            if (!owner.isNullOrEmpty()) targets.add(owner)
+        }
+        if (targets.isEmpty()) return
+        val targetList = targets.toList()
+        submit {
+            val cleared = ArrayList<String>()
+            for (owner in targetList) {
+                cleared.addAll(clearTitleLocked(owner))
+            }
+            discard(cleared)
+            AppLog.i("echo-progress clear-owners count=" + targetList.size + " eps=" + cleared.size)
+            PlaybackPorts.ports?.discardStartedContentOf(targetList)
+            if (cleared.isNotEmpty()) PlaybackPorts.ports?.onProgressKeysCleared(cleared)
+            for (owner in targetList) {
+                PlaybackProgress.forget(owner)
+                EpisodeTotals.remove(owner)
+                EpisodeProgress.remove(owner)
+            }
         }
     }
 

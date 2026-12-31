@@ -11,6 +11,7 @@ import com.zpro.avbox.bean.VodInfo
 import com.zpro.avbox.event.UiChange
 import com.zpro.avbox.event.UiEvents
 import com.zpro.avbox.data.AppGraph
+import com.zpro.avbox.data.CurrentSubscription
 import com.zpro.avbox.data.EpisodeTotals
 import com.zpro.avbox.data.HistoryRepository
 import com.zpro.avbox.data.OfflineEpisode
@@ -224,9 +225,13 @@ class HistoryViewModel(
     fun deleteAll() {
         _placementAnim.value = false
         viewModelScope.launch(Dispatchers.IO) {
+            val cid = CurrentSubscription.cid()
+            val refs = runCatching { history.getVodRecordRefs(cid) }.getOrDefault(emptyList())
             history.deleteVodRecordAll()
-            WatchProgressStore.clearAll()
-            TrackMemory.deleteAll()
+            WatchProgressStore.clearOwners(refs.map { WatchProgressStore.ownerOf(it.sourceKey, it.vodId) })
+            refs.forEach { ref ->
+                TrackMemory.delete(TrackMemory.contentKey(ref.sourceKey, ref.vodId))
+            }
         }
     }
 

@@ -18,6 +18,7 @@ import com.zpro.avbox.util.PlayerUtils
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -155,6 +156,8 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
     internal fun decodeChoiceFlow(cfg: JSONObject?): Flow<ParamsChoice> =
         combine(pendingDecode, host.videoCodecFlow) { pending, info ->
             buildDecodeChoice(pending, info, configuredExo(cfg))
+        }.distinctUntilChanged { old, new ->
+            old.options == new.options && old.selected == new.selected
         }
 
     internal fun decodeChoiceNow(cfg: JSONObject?): ParamsChoice =
